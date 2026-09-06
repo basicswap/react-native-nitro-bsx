@@ -1,0 +1,11 @@
+BasedOnStyle: LLVM
+IndentWidth: 4
+BreakBeforeBraces: Custom
+BraceWrapping:
+    AfterFunction: true
+    AfterControlStatement: false
+IndentAccessModifiers: false
+IndentCaseLabels: true
+ColumnLimit: 100
+BreakStringLiterals: false
+ReflowComments: false

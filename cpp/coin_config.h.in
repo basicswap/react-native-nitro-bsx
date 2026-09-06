@@ -1,0 +1,12 @@
+/*Copyright (c) 2026 The Basicswap developers
+  Distributed under the MIT software license, see the accompanying
+  file LICENSE or http://www.opensource.org/licenses/mit-license.php.*/
+
+#pragma once
+
+#cmakedefine01 BSX_COIN_BTC
+#cmakedefine01 BSX_COIN_LTC
+#cmakedefine01 BSX_COIN_PART
+#cmakedefine01 BSX_COIN_FIRO
+#cmakedefine01 BSX_COIN_XMR
+#cmakedefine01 BSX_WALLET_XMR

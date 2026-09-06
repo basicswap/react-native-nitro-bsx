@@ -1,0 +1,141 @@
+/*Copyright (c) 2026 The Basicswap developers
+  Distributed under the MIT software license, see the accompanying
+  file LICENSE or http://www.opensource.org/licenses/mit-license.php.*/
+
+#include "engine/xmr_engine_c.h"
+#include "engine/xmr_engine.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+
+struct xe_engine {
+    std::unique_ptr<bsx::XmrEngine> m_engine;
+};
+
+namespace {
+
+char *copy(const std::string &s)
+{
+    char *out = (char *)malloc(s.size() + 1);
+    if (out) {
+        memcpy(out, s.c_str(), s.size() + 1);
+    }
+    return out;
+}
+
+int fail(char **error, const std::string &message)
+{
+    if (error) {
+        *error = copy(message);
+    }
+    return 1;
+}
+
+std::vector<unsigned char> bytes(const unsigned char *data, size_t len)
+{
+    return std::vector<unsigned char>(data, data + len);
+}
+
+} // namespace
+
+extern "C" {
+
+int xe_open(xe_engine **out, const char *config_json, const char *password, size_t password_len,
+            char **error)
+{
+    try {
+        const nlohmann::json config = nlohmann::json::parse(config_json, nullptr, false);
+        if (config.is_discarded()) {
+            return fail(error, "The config is not json");
+        }
+        const SecureString pw(password ? password : "", password ? password_len : 0);
+        auto handle = std::make_unique<xe_engine>();
+        std::string message;
+        if (0 != bsx::XmrEngine::open(handle->m_engine, config, pw, message)) {
+            return fail(error, message);
+        }
+        *out = handle.release();
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+void xe_close(xe_engine *engine) { delete engine; }
+
+int xe_add_lock_watch(xe_engine *engine, const unsigned char *key, size_t key_len,
+                      const unsigned char *view_key, const unsigned char *spend_pubkey,
+                      uint64_t start_height, char **error)
+{
+    try {
+        const bsx::secure_bytes view(view_key, view_key + 32);
+        std::string message;
+        if (0 != engine->m_engine->addLockWatch(bytes(key, key_len), view, bytes(spend_pubkey, 32),
+                                                start_height, message)) {
+            return fail(error, message);
+        }
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_remove_watch(xe_engine *engine, const unsigned char *key, size_t key_len, char **error)
+{
+    try {
+        std::string message;
+        if (0 != engine->m_engine->removeWatch(bytes(key, key_len), message)) {
+            return fail(error, message);
+        }
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_watch_outputs(xe_engine *engine, const unsigned char *key, size_t key_len, char **json,
+                     char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 != engine->m_engine->watchOutputs(out, bytes(key, key_len), message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_status(xe_engine *engine, char **json)
+{
+    try {
+        nlohmann::json out;
+        engine->m_engine->status(out);
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &) {
+        return 1;
+    }
+}
+
+int xe_rekey(xe_engine *engine, const char *password, size_t password_len, char **error)
+{
+    try {
+        const SecureString pw(password ? password : "", password ? password_len : 0);
+        std::string message;
+        if (0 != engine->m_engine->rekey(pw, message)) {
+            return fail(error, message);
+        }
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+void xe_free(char *str) { free(str); }
+
+} // extern "C"

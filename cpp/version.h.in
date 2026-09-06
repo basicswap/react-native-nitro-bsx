@@ -1,0 +1,12 @@
+#pragma once
+
+#define MBSX_PROTOCOL_VERSION 12
+#define MBSX_MIN_PROTOCOL_VERSION 12
+
+#define NitroBSX_VERSION_MAJOR @NitroBSX_VERSION_MAJOR@
+#define NitroBSX_VERSION_MINOR @NitroBSX_VERSION_MINOR@
+#define NitroBSX_VERSION_PATCH @NitroBSX_VERSION_PATCH@
+#define NitroBSX_VERSION "@NitroBSX_VERSION@"
+// The version alone on a tagged build, with the commit appended otherwise, so a
+// running binary names the source it came from.
+#define NitroBSX_VERSION_FULL "@NitroBSX_VERSION_FULL@"

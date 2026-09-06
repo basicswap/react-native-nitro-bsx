@@ -1,0 +1,186 @@
+name: CI
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  merge_group:
+    types:
+      - checks_requested
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Lint files
+        run: bun run lint
+
+      - name: Typecheck files
+        run: bun run typecheck
+
+      - name: Check lib and nitrogen are built from src
+        run: |
+          bun run prepare
+          git diff --exit-code -- lib nitrogen
+          test -z "$(git status --porcelain -- lib nitrogen)"
+
+  format-cpp:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Pinned: clang-format versions format differently
+      - name: Install clang-format
+        run: pipx install clang-format==23.1.5
+
+      - name: Check the C++ formatting
+        run: |
+          git ls-files -z -- 'cpp/*.cpp' 'cpp/*.h' 'cpp/*.hpp' 'cpp/*.c' \
+            ':!cpp/contrib' ':!cpp/tests/munit.*' |
+            xargs -0 clang-format --style=file --dry-run --Werror
+
+  test-cpp:
+    name: test-cpp (XMR ${{ matrix.xmr }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        xmr: [OFF, ON]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The standalone clang build links libc++ (cpp/CMakeLists.txt), which the image lacks
+      - name: Install libc++
+        run: sudo apt-get update && sudo apt-get install -y libc++-dev libc++abi-dev
+
+      - name: Build the core's tests
+        run: |
+          cmake -S cpp -B build/cpp-tests -DBUILD_STANDALONE=ON -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-Werror=thread-safety \
+            -DBSX_COIN_XMR=${{ matrix.xmr }} -DBSX_WALLET_XMR=${{ matrix.xmr }}
+          cmake --build build/cpp-tests -j "$(nproc)" --target test_mbsx
+
+      - name: Run the core's tests
+        run: build/cpp-tests/tests/test_mbsx
+
+  test-engine:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build and install the Monero engine
+        env:
+          CC: clang
+          CXX: clang++
+          CMAKE_ARGS: -DCMAKE_CXX_FLAGS=-Werror=thread-safety
+        run: pip install ./python pytest
+
+      - name: Fetch monerod
+        run: |
+          curl -fsSL -o monero.tar.bz2 https://downloads.getmonero.org/cli/monero-linux-x64-v0.18.5.4.tar.bz2
+          echo "ba2928962c101b609434bf8c1b43ad59ebe96c5525977284ca599d8bf0f02d10  monero.tar.bz2" | sha256sum -c
+          mkdir monero && tar -xjf monero.tar.bz2 -C monero --strip-components=1
+
+      - name: Run the engine's tests
+        env:
+          MONERO_BIN_DIR: ${{ github.workspace }}/monero
+        run: cd "$RUNNER_TEMP" && python -m pytest -q "$GITHUB_WORKSPACE/python/tests"
+
+  build-library:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Build package
+        run: bun run prepare
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Install JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Finalize Android SDK
+        run: |
+          /bin/bash -c "yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null"
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches
+          key: ${{ runner.os }}-gradle-${{ hashFiles('example/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Build example for Android
+        env:
+          JAVA_OPTS: "-XX:MaxHeapSize=6g"
+        run: |
+          cd example
+          bun run build:android
+
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Build the core for iOS
+        run: scripts/build-ios.sh
+
+      - name: Cache cocoapods
+        id: cocoapods-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            **/ios/Pods
+          key: ${{ runner.os }}-cocoapods-${{ hashFiles('example/ios/Podfile.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cocoapods-
+
+      - name: Install cocoapods
+        if: steps.cocoapods-cache.outputs.cache-hit != 'true'
+        run: |
+          cd example/ios
+          pod install
+        env:
+          NO_FLIPPER: 1
+
+      - name: Build example for iOS
+        run: |
+          cd example
+          bun run build:ios

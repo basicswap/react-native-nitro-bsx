@@ -1,0 +1,138 @@
+# Copyright (c) 2026 The Basicswap developers
+# Distributed under the MIT software license, see the accompanying
+# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+
+import ctypes
+import json
+import os
+import sys
+
+LIB_NAME = (
+    "libmbsx_xmr_engine.dylib" if sys.platform == "darwin" else "libmbsx_xmr_engine.so"
+)
+LIB_ENV = "MBSX_XMR_ENGINE_LIB"
+
+
+class EngineError(Exception):
+    pass
+
+
+def libraryPath(lib_path: str | None = None) -> str:
+    if lib_path:
+        return lib_path
+    return os.environ.get(LIB_ENV) or os.path.join(os.path.dirname(__file__), LIB_NAME)
+
+
+def loadLibrary(lib_path: str | None = None) -> ctypes.CDLL:
+    lib = ctypes.CDLL(libraryPath(lib_path))
+    out = ctypes.POINTER(ctypes.c_void_p)
+    handle = ctypes.c_void_p
+    signatures = {
+        "xe_open": [
+            ctypes.POINTER(handle),
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            out,
+        ],
+        "xe_close": [handle],
+        "xe_add_lock_watch": [
+            handle,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_uint64,
+            out,
+        ],
+        "xe_remove_watch": [handle, ctypes.c_char_p, ctypes.c_size_t, out],
+        "xe_watch_outputs": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
+        "xe_status": [handle, out],
+        "xe_rekey": [handle, ctypes.c_char_p, ctypes.c_size_t, out],
+        "xe_free": [ctypes.c_void_p],
+    }
+    for name, argtypes in signatures.items():
+        fn = getattr(lib, name)
+        fn.argtypes = argtypes
+        fn.restype = None if name in ("xe_close", "xe_free") else ctypes.c_int
+    return lib
+
+
+class XmrEngine:
+    def __init__(self, config: dict, password: str = "", lib_path: str | None = None):
+        self._lib = loadLibrary(lib_path)
+        self._handle = ctypes.c_void_p()
+        pw: bytes = password.encode()
+        self._call(
+            "xe_open",
+            ctypes.byref(self._handle),
+            json.dumps(config).encode(),
+            pw,
+            len(pw),
+        )
+
+    def _take(self, ptr: ctypes.c_void_p) -> str:
+        if not ptr.value:
+            return ""
+        try:
+            return ctypes.string_at(ptr.value).decode()
+        finally:
+            self._lib.xe_free(ptr)
+
+    def _call(self, name: str, *args, result: bool = False) -> str:
+        error = ctypes.c_void_p()
+        out = ctypes.c_void_p()
+        extra = (
+            (ctypes.byref(out), ctypes.byref(error))
+            if result
+            else (ctypes.byref(error),)
+        )
+        rv: int = getattr(self._lib, name)(*args, *extra)
+        if rv != 0:
+            message: str = self._take(error)
+            raise EngineError(f"{name}: {message or 'failed'}")
+        return self._take(out) if result else ""
+
+    def close(self) -> None:
+        if self._handle:
+            self._lib.xe_close(self._handle)
+            self._handle = ctypes.c_void_p()
+
+    def __del__(self):
+        self.close()
+
+    def addLockWatch(
+        self, key: bytes, view_key: bytes, spend_pubkey: bytes, start_height: int
+    ) -> None:
+        """view_key big endian, as basicswap holds it."""
+        if len(view_key) != 32 or len(spend_pubkey) != 32:
+            raise EngineError(
+                "A watch needs a 32 byte view key and a 32 byte spend pubkey"
+            )
+        self._call(
+            "xe_add_lock_watch",
+            self._handle,
+            key,
+            len(key),
+            view_key,
+            spend_pubkey,
+            start_height,
+        )
+
+    def removeWatch(self, key: bytes) -> None:
+        self._call("xe_remove_watch", self._handle, key, len(key))
+
+    def watchOutputs(self, key: bytes) -> dict:
+        return json.loads(
+            self._call("xe_watch_outputs", self._handle, key, len(key), result=True)
+        )
+
+    def status(self) -> dict:
+        out = ctypes.c_void_p()
+        if self._lib.xe_status(self._handle, ctypes.byref(out)) != 0:
+            raise EngineError("xe_status: failed")
+        return json.loads(self._take(out))
+
+    def rekey(self, password: str) -> None:
+        pw: bytes = password.encode()
+        self._call("xe_rekey", self._handle, pw, len(pw))

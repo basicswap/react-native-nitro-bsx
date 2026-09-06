@@ -1,0 +1,99 @@
+// No buildscript block: the android and kotlin plugins come from the consuming
+// project's classpath, which is where their versions are pinned. Declaring them
+// here resolves to a version-less coordinate and fails.
+apply plugin: "com.android.library"
+// For NitroBSXPackage and the kotlin sources nitrogen generates.
+apply plugin: "org.jetbrains.kotlin.android"
+
+// Nitro's generated gradle adds the kotlin sources it emits for autolinking.
+apply from: "../nitrogen/generated/android/NitroBSX+autolinking.gradle"
+
+// The consuming app is the gradle root, so its ext values are used when present.
+// The fallbacks keep this module buildable on its own.
+def safeExtGet(prop, fallback) {
+  rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
+}
+
+// Must match what the app and the other native modules build, because nitro is
+// consumed as another project's build output rather than a published prefab:
+// an abi the app did not ask for has no libNitroModules.so to link against.
+def reactNativeArchitectures() {
+  def value = project.getProperties().get("reactNativeArchitectures")
+  return value ? value.split(",") : ["armeabi-v7a", "arm64-v8a", "x86", "x86_64"]
+}
+
+android {
+  namespace "com.nitrobsx"
+  ndkVersion safeExtGet("ndkVersion", "27.1.12297006")
+  buildToolsVersion safeExtGet("buildToolsVersion", "36.0.0")
+  compileSdk safeExtGet("compileSdkVersion", 36)
+
+  defaultConfig {
+    minSdkVersion safeExtGet("minSdkVersion", 26)
+    ndk {
+      abiFilters(*reactNativeArchitectures())
+    }
+    externalNativeBuild {
+      cmake {
+        // Matches the flags the core is built with in cpp/CMakeLists.txt.
+        cppFlags "-frtti -fexceptions -std=c++20 -DANDROID"
+        arguments "-DANDROID_STL=c++_shared", "-DBSX_COIN_XMR=ON", "-DBSX_WALLET_XMR=ON"
+      }
+    }
+  }
+
+  externalNativeBuild {
+    cmake {
+      path "CMakeLists.txt"
+    }
+  }
+
+  buildTypes {
+    debug {
+      externalNativeBuild {
+        cmake {
+          // The debug rpc listener, for test_glueserver.py.  Debug only, and
+          // compiled out of release rather than disabled: a shipping wallet must
+          // not contain a listener at all, however it is gated at runtime.
+          arguments "-DBSX_DEBUG_RPC=ON"
+        }
+      }
+    }
+  }
+
+  buildFeatures {
+    prefab true
+  }
+
+  packagingOptions {
+    // The core and its libwebsockets/mbedtls dependencies are built here; the
+    // app supplies the react-native and nitro ones.
+    excludes = [
+      "META-INF",
+      "META-INF/**",
+      "**/libc++_shared.so",
+      "**/libfbjni.so",
+      "**/libjsi.so",
+      "**/libreactnative.so",
+      "**/libNitroModules.so",
+    ]
+  }
+}
+
+repositories {
+  google()
+  mavenCentral()
+}
+
+dependencies {
+  implementation "com.facebook.react:react-android"
+  implementation project(":react-native-nitro-modules")
+  // NotificationCompat, for the foreground service. Declared rather than taken
+  // transitively from react-android, which does not put it on our classpath.
+  // Gradle resolves to the highest version in the graph, so a newer one in the
+  // app still wins.
+  implementation "androidx.core:core-ktx:${safeExtGet('androidxCoreVersion', '1.13.1')}"
+  // The wake runs as an expedited job: a foreground service started from the
+  // alarm's broadcast is refused from android 12 on.
+  implementation "androidx.work:work-runtime-ktx:${safeExtGet('androidxWorkVersion', '2.9.1')}"
+}

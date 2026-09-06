@@ -1,0 +1,132 @@
+# Copyright (c) 2026 The Basicswap developers
+# Distributed under the MIT software license, see the accompanying
+# file LICENSE or http://www.opensource.org/licenses/mit-license.php.
+
+import multiprocessing
+import threading
+
+from mbsx_engine.engine import EngineError, XmrEngine
+
+CALLS = ("addLockWatch", "removeWatch", "watchOutputs", "status", "rekey")
+
+
+def serve(conn, config: dict, password: str, lib_path: str | None) -> None:
+    try:
+        engine = XmrEngine(config, password, lib_path)
+    except EngineError as e:
+        conn.send(("error", str(e)))
+        return
+    conn.send(("ok", None))
+    try:
+        while True:
+            try:
+                name, args = conn.recv()
+            except EOFError:
+                return
+            if name not in CALLS:
+                conn.send(("error", f"Unknown call {name}"))
+                continue
+            try:
+                conn.send(("ok", getattr(engine, name)(*args)))
+            except EngineError as e:
+                conn.send(("error", str(e)))
+    finally:
+        engine.close()
+
+
+class EngineProcess:
+    """XmrEngine in a child process; a call it dies in fails, the next restarts it."""
+
+    def __init__(
+        self,
+        config: dict,
+        password: str = "",
+        lib_path: str | None = None,
+        timeout: float = 60.0,
+    ):
+        self._config = config
+        self._password = password
+        self._lib_path = lib_path
+        self._timeout = timeout
+        self._ctx = multiprocessing.get_context("spawn")
+        self._lock = threading.Lock()
+        self._proc = None
+        self._conn = None
+        with self._lock:
+            self._start()
+
+    def _start(self) -> None:
+        parent, child = self._ctx.Pipe()
+        proc = self._ctx.Process(
+            target=serve,
+            args=(child, self._config, self._password, self._lib_path),
+            daemon=True,
+        )
+        proc.start()
+        child.close()
+        self._proc, self._conn = proc, parent
+        self._receive("start")
+
+    def _stop(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+        if self._proc is not None:
+            self._proc.join(5)
+            if self._proc.is_alive():
+                self._proc.kill()
+                self._proc.join()
+        self._proc, self._conn = None, None
+
+    def _receive(self, name: str):
+        try:
+            if not self._conn.poll(self._timeout):
+                raise EngineError(f"{name}: no answer in {self._timeout}s")
+            status, value = self._conn.recv()
+        except (EOFError, OSError) as e:
+            self._stop()
+            raise EngineError(f"{name}: the engine process ended: {e}") from e
+        except EngineError:
+            self._stop()
+            raise
+        if status != "ok":
+            if name == "start":
+                self._stop()
+            raise EngineError(value)
+        return value
+
+    def _call(self, name: str, *args):
+        with self._lock:
+            if self._proc is None or not self._proc.is_alive():
+                self._stop()
+                self._start()
+            try:
+                self._conn.send((name, args))
+            except (BrokenPipeError, OSError) as e:
+                self._stop()
+                raise EngineError(f"{name}: the engine process ended: {e}") from e
+            return self._receive(name)
+
+    def pid(self) -> int | None:
+        return None if self._proc is None else self._proc.pid
+
+    def close(self) -> None:
+        with self._lock:
+            self._stop()
+
+    def addLockWatch(
+        self, key: bytes, view_key: bytes, spend_pubkey: bytes, start_height: int
+    ) -> None:
+        self._call("addLockWatch", key, view_key, spend_pubkey, start_height)
+
+    def removeWatch(self, key: bytes) -> None:
+        self._call("removeWatch", key)
+
+    def watchOutputs(self, key: bytes) -> dict:
+        return self._call("watchOutputs", key)
+
+    def status(self) -> dict:
+        return self._call("status")
+
+    def rekey(self, password: str) -> None:
+        self._call("rekey", password)
+        self._password = password

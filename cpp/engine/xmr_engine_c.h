@@ -1,0 +1,35 @@
+/*Copyright (c) 2026 The Basicswap developers
+  Distributed under the MIT software license, see the accompanying
+  file LICENSE or http://www.opensource.org/licenses/mit-license.php.*/
+
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define XE_API __attribute__((visibility("default")))
+
+typedef struct xe_engine xe_engine;
+
+// Each returns 0 on success; *error, or *json, is a string the caller frees with xe_free
+XE_API int xe_open(xe_engine **out, const char *config_json, const char *password,
+                   size_t password_len, char **error);
+XE_API void xe_close(xe_engine *engine);
+XE_API int xe_add_lock_watch(xe_engine *engine, const unsigned char *key, size_t key_len,
+                             const unsigned char *view_key, const unsigned char *spend_pubkey,
+                             uint64_t start_height, char **error);
+XE_API int xe_remove_watch(xe_engine *engine, const unsigned char *key, size_t key_len,
+                           char **error);
+XE_API int xe_watch_outputs(xe_engine *engine, const unsigned char *key, size_t key_len,
+                            char **json, char **error);
+XE_API int xe_status(xe_engine *engine, char **json);
+XE_API int xe_rekey(xe_engine *engine, const char *password, size_t password_len, char **error);
+XE_API void xe_free(char *str);
+
+#ifdef __cplusplus
+}
+#endif

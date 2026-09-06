@@ -1,0 +1,19 @@
+{
+  "cxxNamespace": ["nitrobsx"],
+  "ios": {
+    "iosModuleName": "NitroBSX"
+  },
+  "android": {
+    "androidNamespace": ["nitrobsx"],
+    "androidCxxLibName": "NitroBSX"
+  },
+  "autolinking": {
+    "NitroBSX": {
+      "all": {
+        "language": "c++",
+        "implementationClassName": "HybridNitroBSX"
+      }
+    }
+  },
+  "ignorePaths": ["node_modules", "example", "lib", "cpp/contrib"]
+}

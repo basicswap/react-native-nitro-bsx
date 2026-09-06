@@ -1,0 +1,18 @@
+[build-system]
+requires = ["scikit-build-core>=0.10"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "mbsx-engine"
+version = "0.1.0"
+description = "The mbsx module's Monero scan for basicswap nodes"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+
+[tool.scikit-build]
+cmake.source-dir = "../cpp"
+cmake.build-type = "Release"
+cmake.define = { BUILD_XMR_ENGINE = "ON" }
+build.targets = ["mbsx_xmr_engine"]
+install.components = ["engine"]
+wheel.packages = ["mbsx_engine"]

@@ -1,0 +1,139 @@
+/*Copyright (c) 2026 The Basicswap developers
+  Distributed under the MIT software license, see the accompanying
+  file LICENSE or http://www.opensource.org/licenses/mit-license.php.*/
+
+#pragma once
+
+#include "bsx/swap.h"
+#include "bsx_db.h"
+#include "coins/xmr/xmr.h"
+#include "crypto/secure_bytes.h"
+#include "view_key_chain.h"
+#include "wallet/xmr/builder.h"
+
+#include <contrib/nlohmann/json.hpp>
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace bsx {
+namespace xmr {
+
+// The module's own Monero wallet; each call takes the db lock held and the db open
+class AccountWallet {
+  public:
+    static constexpr uint32_t DEFAULT_GAP_LIMIT{64};
+    // A restart scans again from this far below the height last scanned, for a reorg
+    static constexpr int64_t RESCAN_DEPTH{10};
+    static constexpr int64_t SEARCH_RETRY_SECONDS{60};
+    // A spend's height while its tx waits in a pool
+    static constexpr int64_t PENDING_HEIGHT{-1};
+
+    // restore_time is the restored phrase's birthday, 0 for a new wallet
+    AccountWallet(BSXDB &db, const Interface &ci, int64_t watch_id, int64_t search_id,
+                  const secure_bytes &view_key, const secure_bytes &spend_key, int64_t restore_time,
+                  std::function<int64_t()> next_id);
+    void assertDbLockHeld() const ASSERT_CAPABILITY(m_db->m_mtx_db) {}
+    void setGapLimit(uint32_t gap_limit) { m_gap_limit = gap_limit; }
+    int coinType() const { return m_ci.coinType(); }
+    int64_t watchId() const { return m_watch_id; }
+
+    int update(ViewKeyChain &chain, int64_t now) REQUIRES(m_db->m_mtx_db);
+    void balance(WalletBalance &balance) const;
+    bool synced() const { return m_synced; }
+    // The first subaddress given out that nothing has paid, or with new_address the next one
+    int receiveAddress(std::string &address, bool new_address) REQUIRES(m_db->m_mtx_db);
+    // One entry per tx, newest first: what it paid the wallet less what it spent
+    void history(nlohmann::json &transactions) const;
+    // An unfinished send to address, stored or not yet
+    bool sendingTo(const std::string &address) const;
+    // -1 until the chain has given it
+    int64_t startHeight() const { return m_start_height; }
+    bool takeBalanceChanged() { return std::exchange(m_balance_changed, false); }
+    // Builds and sends over the updates that follow; each outcome comes from takeSendEvents
+    int send(nlohmann::json &jr, ViewKeyChain &chain, const std::string &address, int64_t amount,
+             bool subtract_fee, bool spend_all, uint32_t priority, bool dry_run)
+        REQUIRES(m_db->m_mtx_db);
+    std::vector<nlohmann::json> takeSendEvents() { return std::exchange(m_send_events, {}); }
+
+    uint64_t m_tx_weight_target{txWeightTarget()};
+
+  private:
+    using OutPoint = std::pair<std::vector<unsigned char>, int>;
+    // One tx of a send; a send's parts are all built before the first is sent, then sent in turn
+    struct Part {
+        enum class Stages { WAITING, BUILDING, BUILT, SENDING, SENT, MINED, FAILED };
+        Stages m_stage{Stages::BUILDING};
+        int64_t m_id{0};
+        std::vector<OutPoint> m_inputs;
+        ViewKeySpend m_spend;
+        std::vector<unsigned char> m_txid, m_tx_data;
+        uint64_t m_amount{0};
+        uint64_t m_fee{0};
+        // The height enough daemons were first found without it, or -1
+        int64_t m_unseen_at{-1};
+    };
+    struct Send {
+        std::string m_address;
+        std::vector<Part> m_parts;
+        // A plain send over several txs: what the address gets in all, from which the last
+        // part's share is set once the others are built
+        uint64_t m_total{0};
+        // Followed again after a restart, its part in a send no longer known
+        bool m_numbered{true};
+    };
+
+    int load() REQUIRES(m_db->m_mtx_db);
+    int findStart(ViewKeyChain &chain, int64_t now) REQUIRES(m_db->m_mtx_db);
+    int window(ViewKeyWallet &wallet);
+    std::string savedBelow(int64_t height) const;
+    int reconcile(ViewKeyChain &chain) REQUIRES(m_db->m_mtx_db);
+    int addressOf(std::string &address, uint32_t minor) const;
+    std::string kvKey(const char *what) const;
+    void trackPending(ViewKeyChain &chain);
+    int stepSends(ViewKeyChain &chain, int64_t now) REQUIRES(m_db->m_mtx_db);
+    int markSent(const Send &send, const Part &part, int64_t now) REQUIRES(m_db->m_mtx_db);
+    int unmarkSent(const std::vector<unsigned char> &txid) REQUIRES(m_db->m_mtx_db);
+    void partEvent(const Send &send, size_t index, nlohmann::json event);
+    void failPart(ViewKeyChain &chain, Send &send, size_t index, const std::string &error);
+
+    BSXDB *m_db;
+    const Interface &m_ci;
+    int64_t m_watch_id;
+    int64_t m_search_id;
+    secure_bytes m_view_key, m_spend_key;
+    int64_t m_restore_time;
+    uint32_t m_gap_limit{DEFAULT_GAP_LIMIT};
+
+    bool m_loaded{false};
+    bool m_watching{false};
+    bool m_synced{false};
+    bool m_balance_changed{false};
+    bool m_searching{false};
+    int64_t m_search_after{0};
+    int64_t m_issued{0};
+    int64_t m_start_height{-1};
+    int64_t m_resume_height{-1};
+    // The watch's own start, which must stay put for the chain to keep what it found
+    int64_t m_watch_start{-1};
+    // The earliest payment past the subaddresses given out, until the keys it adds are watched
+    std::optional<uint64_t> m_keys_from;
+    std::vector<std::vector<unsigned char>> m_pubkeys;
+    std::vector<secure_bytes> m_keys;
+    std::vector<XmrWalletOutput> m_outputs;
+    std::set<OutPoint> m_spendable;
+    std::function<int64_t()> m_next_id;
+    bool m_tracking{false};
+    std::map<int64_t, Send> m_sends;
+    std::map<std::vector<unsigned char>, WalletSend> m_sent;
+    std::vector<nlohmann::json> m_send_events;
+};
+
+} // namespace xmr
+} // namespace bsx

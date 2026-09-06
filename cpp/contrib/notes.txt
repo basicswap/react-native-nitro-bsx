@@ -1,0 +1,96 @@
+Where the vendored copies come from.
+
+mbedtls: ./update_mbedtls.sh
+
+    https://github.com/Mbed-TLS/mbedtls/releases
+
+secp256k1 is a fork.
+
+    https://github.com/tecnovert/secp256k1/tree/mbsx
+
+unilib 3.2.0, Unicode 13.0.0, MPL-2.0 under the notice in each file.  Patched:
+normalisation takes U32String, the secure_allocator string from
+cpp/support/allocators/secure.h, so a mnemonic is never normalised on the
+ordinary heap.  Upstream's std::u32string signatures would undo that silently,
+so updating is a three-way merge against the tag this came from, not a copy.
+Only utf8::decode, uninorms::nfkd and utf8::encode are used, by mnemonic.cpp.
+
+    https://github.com/ufal/unilib/tree/v3.2.0
+
+SQLite3 Multiple Ciphers, stock v2.5.1, which bundles sqlite 3.53.4.  Only
+sqlite3mc_amalgamation.c, sqlite3mc_amalgamation.h and sqlite3.h are taken from
+the release's amalgamation zip (sha256
+4125f8ff275ea953dabb3289331b20a0e76d4fc060f57148f4a5df3bf3b0d5e0, as in its
+SHA256SUMS), and the build flags, chacha20 the only cipher, are in
+cpp/CMakeLists.txt rather than the source.
+
+    https://github.com/utelle/SQLite3MultipleCiphers/releases/tag/v2.5.1
+
+nlohmann/json, stock 3.12.0.  json.hpp and json_fwd.hpp are release assets;
+LICENSE.MIT exists only in the tag.  json.hpp is the amalgamated header, so the
+include/ tree is unused.
+
+    https://github.com/nlohmann/json/releases/tag/v3.12.0
+
+monero, a subset of v0.18.5.4 (commit 85f036ba7019cd36f08e8a38a27c37ea7b522618),
+BSD-3 under monero/LICENSE.  The files keep Monero's own paths, so updating is a
+three-way merge against the tag, not a copy.
+- With BSX_COIN_XMR: src/crypto's ed25519 arithmetic, keccak, hash, tree-hash
+  and crypto.cpp; src/ringct's types, ops and crypto ops; src/serialization's core
+  and archives; src/common/base58; and the headers they need from src/common,
+  src/cryptonote_config.h and epee (int-util, span, memwipe, mlocker,
+  warnings).
+- With BSX_WALLET_XMR as well: rctSigs, bulletproofs, bulletproofs_plus and
+  multiexp from src/ringct; src/device's interface, registry and default
+  device; src/crypto's chacha.h and wallet/crypto.h; src/common/aligned; and
+  epee's misc_language.h.  src/crypto/wallet/ops.h is the file Monero's CMake
+  generates from empty.h.in when it builds without supercop.
+Patched to take boost, libsodium and cryptonote_basic out:
+- warnings.h: its own stringize macro for BOOST_PP_STRINGIZE.
+- generic-ops.h: libsodium's crypto_verify_n as crypto::verify_32 for
+  crypto_verify_32, and std::hash over the bytes in siphash_to_size_t, which no
+  longer reads crypto_siphash_key.
+- rctTypes.h: crypto::verify_32 for crypto_verify_32.
+- crypto.h, crypto.cpp, bulletproofs.cc, bulletproofs_plus.cc, device.hpp,
+  device_default.hpp, device_default.cpp, misc_language.h: std types for
+  boost's optional, mutex, recursive_mutex, lock_guard, shared_ptr and
+  value_initialized.
+- cryptonote_config.h: std::array<uint8_t, 16> for boost::uuids::uuid.
+- mlocker.h, mlocker.cpp: std::mutex for boost::mutex, and a std::lock_guard
+  named critical_region_var for each CRITICAL_REGION_LOCAL.
+- serialization.h, binary_archive.h, json_archive.h: std type traits for
+  boost's, a byte reversal on big-endian hosts for
+  boost::endian::little_to_native_inplace, and if constexpr where
+  serialize_uint shifts a one-byte type.
+- variant.h: only the variant_serialization_traits template that VARIANT_TAG
+  specialises; the boost::variant reader and writer are gone.
+- rctOps.cpp: std::to_string for boost::lexical_cast, and no
+  cryptonote_format_utils.h, which it didn't use.
+- rctSigs.cpp: device.hpp and serialization/crypto.h for
+  cryptonote_format_utils.h and common/util.h, and cn_fast_hash for
+  cryptonote::get_blob_hash.
+- device.hpp: std::string for epee::wipeable_string in the PIN and passphrase
+  callbacks, and no get_subaddress, which returns a cryptonote type by value.
+- device_default.hpp, device_default.cpp: no get_subaddress, and the methods
+  that need cryptonote_basic (the chacha key, the subaddress keys, open_tx, the
+  prefix hash, the output ephemeral keys) refuse, as get_public_address already
+  did: dfns() where they return bool, its message thrown where they don't.
+Patched for libc++, which deprecates std::is_pod from C++20:
+- memwipe.h: std::is_trivial and std::is_standard_layout, which are what
+  std::is_pod means.
+Patched for UBSan, since a left shift of a negative value is undefined in C:
+- crypto-ops.c: each left shift of a signed value (the carries, limbs and
+  signum terms) is a multiplication by the same power of two.  fe_tobytes
+  multiplies h4 by an unsigned one, since a limb up to 2^26 times 64 passes
+  INT_MAX; s[12] keeps only its low byte.
+monero/bsx is ours, not Monero's.  hex.h has only epee's to_hex::formatted,
+since epee's own hex.h needs hex.cpp and more of epee.  misc_log_ex.h maps
+Monero's log macros to LOGE, LOGW and LOGI, and has epee's assert, TRY_ENTRY and
+CATCH_ENTRY macros.  random.cpp takes Monero's random bytes from
+bsx::get_strong_random_bytes instead of random.c's keccak generator, so
+add_extra_entropy has nothing to add to and does nothing.  common/perf_timer.h
+times nothing, and common/threadpool.h runs each job in the caller's thread.
+
+    https://github.com/monero-project/monero/releases/tag/v0.18.5.4
+    sha256 a9514399f085a05101c84bf905bc17eae96db2215922f8023b492795259c215f,
+    GitHub's tarball of the tag

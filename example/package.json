@@ -1,0 +1,51 @@
+{
+  "name": "react-native-nitro-bsx-example",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "android": "react-native run-android",
+    "ios": "react-native run-ios",
+    "start": "react-native start",
+    "build:android": "cd android && ./gradlew assembleDebug --no-daemon --console=plain -PreactNativeArchitectures=arm64-v8a",
+    "build:ios": "cd ios && xcodebuild -workspace NitroBSXExample.xcworkspace -scheme NitroBSXExample -configuration Debug -sdk iphonesimulator CC=clang CPLUSPLUS=clang++ LD=clang LDPLUSPLUS=clang++ GCC_OPTIMIZATION_LEVEL=0 GCC_PRECOMPILE_PREFIX_HEADER=YES ASSETCATALOG_COMPILER_OPTIMIZATION=time DEBUG_INFORMATION_FORMAT=dwarf COMPILER_INDEX_STORE_ENABLE=NO",
+    "generate-protos": "@bufbuild/buf generate"
+  },
+  "dependencies": {
+    "@dr.pogodin/react-native-fs": "2.40.2",
+    "@react-navigation/drawer": "7.9.9",
+    "@react-navigation/native": "7.2.2",
+    "react": "19.2.0",
+    "react-native": "0.83.9",
+    "react-native-element-dropdown": "2.12.4",
+    "react-native-gesture-handler": "2.31.1",
+    "react-native-keychain": "10.0.0",
+    "react-native-nitro-modules": "0.36.3",
+    "react-native-reanimated": "4.3.0",
+    "react-native-safe-area-context": "5.7.0",
+    "react-native-screens": "4.24.0",
+    "react-native-worklets": "0.8.1"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "@babel/preset-env": "7.26.0",
+    "@react-native-community/cli": "20.0.0",
+    "@react-native-community/cli-platform-android": "20.0.0",
+    "@react-native-community/cli-platform-ios": "20.0.0",
+    "@react-native/babel-preset": "0.83.9",
+    "@react-native/metro-babel-transformer": "0.83.9",
+    "@react-native/metro-config": "0.83.9",
+    "@react-native/typescript-config": "0.83.9",
+    "babel-plugin-module-resolver": "^5.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "codegenConfig": {
+    "name": "NativeLocalStorageSpec",
+    "type": "modules",
+    "jsSrcsDir": "specs",
+    "android": {
+      "javaPackageName": "com.nativelocalstorage"
+    }
+  }
+}
