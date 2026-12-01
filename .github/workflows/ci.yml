@@ -163,7 +163,6 @@ jobs:
         run: scripts/build-ios.sh
 
       - name: Cache cocoapods
-        id: cocoapods-cache
         uses: actions/cache@v4
         with:
           path: |
@@ -173,7 +172,6 @@ jobs:
             ${{ runner.os }}-cocoapods-
 
       - name: Install cocoapods
-        if: steps.cocoapods-cache.outputs.cache-hit != 'true'
         run: |
           cd example/ios
           pod install
