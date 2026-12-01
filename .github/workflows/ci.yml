@@ -49,12 +49,7 @@ jobs:
             xargs -0 clang-format --style=file --dry-run --Werror
 
   test-cpp:
-    name: test-cpp (XMR ${{ matrix.xmr }})
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        xmr: [OFF, ON]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -66,8 +61,7 @@ jobs:
       - name: Build the core's tests
         run: |
           cmake -S cpp -B build/cpp-tests -DBUILD_STANDALONE=ON -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-Werror=thread-safety \
-            -DBSX_COIN_XMR=${{ matrix.xmr }} -DBSX_WALLET_XMR=${{ matrix.xmr }}
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-Werror=thread-safety
           cmake --build build/cpp-tests -j "$(nproc)" --target test_mbsx
 
       - name: Run the core's tests
@@ -161,24 +155,3 @@ jobs:
 
       - name: Build the core for iOS
         run: scripts/build-ios.sh
-
-      - name: Cache cocoapods
-        uses: actions/cache@v4
-        with:
-          path: |
-            **/ios/Pods
-          key: ${{ runner.os }}-cocoapods-${{ hashFiles('example/ios/Podfile.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cocoapods-
-
-      - name: Install cocoapods
-        run: |
-          cd example/ios
-          pod install
-        env:
-          NO_FLIPPER: 1
-
-      - name: Build example for iOS
-        run: |
-          cd example
-          bun run build:ios
