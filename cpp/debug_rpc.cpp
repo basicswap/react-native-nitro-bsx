@@ -322,6 +322,24 @@ int process_rpc_message(bsx::BSXModule &module, std::vector<unsigned char> &msg_
         }
         str_response = strprintf("{\"result\":%s}", jr.dump());
         return 0;
+    } else if (method == "paydepositfromwallet") {
+        if (!jparams.contains("deposit_id")) {
+            str_response = "{\"error\":\"deposit_id parameter not found\"}";
+            return 0;
+        }
+        std::vector<unsigned char> deposit_id;
+        if (0 != bsx::decode_hex(deposit_id, jparams["deposit_id"].get<std::string>())) {
+            return 3;
+        }
+        nlohmann::json jr;
+        if (0 != module.payDepositFromWallet(jr, deposit_id, jparams.value("dry_run", false))) {
+            str_response =
+                strprintf("{\"error\":%s}",
+                          nlohmann::json(jr.value("error", "payDepositFromWallet failed")).dump());
+            return 0;
+        }
+        str_response = strprintf("{\"result\":%s}", jr.dump());
+        return 0;
     } else if (method == "requestdepositagain" || method == "setdepositrefundaddress") {
         const bool again = method == "requestdepositagain";
         if (!jparams.contains("deposit_id") ||
@@ -402,6 +420,30 @@ int process_rpc_message(bsx::BSXModule &module, std::vector<unsigned char> &msg_
         }
         // As a string: the value is 64 bit and json numbers are not.
         str_response = strprintf("{\"result\":{\"balance\":\"%ld\"}}", (long)balance);
+        return 0;
+    } else if (method == "getbalances") {
+        nlohmann::json jr;
+        if (0 != module.getBalances(jr)) {
+            str_response = strprintf(
+                "{\"error\":%s}", nlohmann::json(jr.value("error", "getBalances failed")).dump());
+            return 0;
+        }
+        str_response = strprintf("{\"result\":%s}", jr.dump());
+        return 0;
+    } else if (method == "getreceiveaddress") {
+        if (!jparams.contains("coin")) {
+            str_response = "{\"error\":\"coin parameter not found\"}";
+            return 0;
+        }
+        const int coin_type = Coins::from_str(jparams["coin"].get<std::string>().c_str());
+        nlohmann::json jr;
+        if (0 != module.getReceiveAddress(jr, coin_type, jparams.value("new_address", false))) {
+            str_response =
+                strprintf("{\"error\":%s}",
+                          nlohmann::json(jr.value("error", "getReceiveAddress failed")).dump());
+            return 0;
+        }
+        str_response = strprintf("{\"result\":%s}", jr.dump());
         return 0;
     } else if (method == "initswap") {
         bsx::SwapOptions swap_options;
