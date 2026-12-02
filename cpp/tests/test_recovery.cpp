@@ -1213,7 +1213,113 @@ MunitResult test_a_pending_recovery_keeps_the_app_active(const MunitParameter pa
     return MUNIT_OK;
 }
 
+static void expireAt(bsx::BSXModule &m, int64_t now) NO_THREAD_SAFETY_ANALYSIS;
+
+static void expireAt(bsx::BSXModule &m, int64_t now)
+{
+    BSX_SCOPED_LOCK lock(m.m_mtx_db);
+    munit_assert_int(0, ==, m.expireSwapData(now));
+}
+
+MunitResult test_a_queued_recovery_holds_off_expiry(const MunitParameter params[],
+                                                    void *data) NO_THREAD_SAFETY_ANALYSIS
+{
+    bsx::BSXModule m;
+    start(m, "later", 0x5c);
+    const int64_t now = m.getTime();
+    const bsx::RequestId request_id(28, 0x61);
+    bsx::npb::SwapSetup setup;
+    setup.swap_request_id = request_id;
+    std::vector<unsigned char> setup_payload{bsx::npb::GLUE_SWAP_SETUP};
+    munit_assert_int(0, ==, setup.to_bytes(setup_payload, true));
+    const std::vector<unsigned char> setup_msg_id(28, 0x62);
+    std::vector<unsigned char> swap_id;
+    munit_assert_int(0, ==,
+                     bsx::npb::payloadId(swap_id, bsx::npb::GLUE_SWAP_SETUP, setup_msg_id,
+                                         setup_payload.data() + 1, setup_payload.size() - 1));
+    {
+        BSX_SCOPED_LOCK lock(m.m_mtx_db);
+        munit_assert_int(0, ==, m.openDB());
+        std::vector<unsigned char> stored_id(request_id);
+        bsx::db::SwapRequestData request;
+        request.m_protocol_version = MBSX_PROTOCOL_VERSION;
+        request.m_created_at = now - 7200;
+        request.m_request_id = stored_id.data();
+        request.m_state = bsx::SwapRequestStates::ACCEPT_SENT;
+        bsx::npb::SwapRequest sr;
+        sr.coin_type_from = LTC;
+        sr.coin_type_to = BTC;
+        sr.expire_at = now - 3600;
+        int64_t rowid;
+        munit_assert_int(0, ==, m.saveSwapRequest(rowid, request, sr, {}));
+        bsx::SwapInfo swap_info;
+        swap_info.m_swap_id = swap_id;
+        swap_info.m_request_id = request_id;
+        swap_info.m_coin_from = LTC;
+        swap_info.m_coin_to = BTC;
+        swap_info.m_state = bsx::SwapStates::RECEIVED;
+        swap_info.m_expire_at = now - 3600;
+        munit_assert_int(0, ==, m.saveSwapInfo(rowid, swap_info));
+        bsx::Action recovery;
+        recovery.m_linked_type = bsx::Concepts::SWAP_REQUEST;
+        recovery.m_linked_id = request_id;
+        recovery.m_created_at = now;
+        recovery.m_trigger_at = now;
+        recovery.m_action_type = bsx::ActionTypes::RECOVER_SWAP;
+        munit_assert_int(0, ==, m.saveAction(rowid, recovery));
+        munit_assert_int(0, ==, m.closeDB());
+    }
+    auto states = [&]() {
+        BSX_SCOPED_LOCK lock(m.m_mtx_db);
+        munit_assert_int(0, ==, m.openDB());
+        std::vector<bsx::SwapRequestInfo> requests;
+        munit_assert_int(0, ==, m.getSwapRequestList(requests, &request_id));
+        munit_assert_size(requests.size(), ==, 1);
+        bsx::SwapInfo swap_info;
+        std::vector<std::string> fields = {"state"};
+        munit_assert_int(0, ==, m.loadSwapInfo(swap_info, swap_id, &fields));
+        munit_assert_int(0, ==, m.closeDB());
+        return std::pair{requests[0].m_state, swap_info.m_state};
+    };
+
+    expireAt(m, now);
+    munit_assert_int(states().first, ==, bsx::SwapRequestStates::ACCEPT_SENT);
+    munit_assert_int(states().second, ==, bsx::SwapStates::RECEIVED);
+
+    bsx::BSXModule::RecoveredSwap recovered;
+    recovered.m_glue_messages.emplace_back(setup_msg_id, setup_payload);
+    std::vector<unsigned char> pending_id;
+    {
+        BSX_SCOPED_LOCK lock(m.m_mtx_db);
+        munit_assert_false(m.recoveredSignPending(pending_id, recovered));
+        recovered.m_sign_payload = {bsx::npb::GLUE_SWAP_SIGN};
+        munit_assert_true(m.recoveredSignPending(pending_id, recovered));
+    }
+    munit_assert(pending_id == swap_id);
+
+    {
+        BSX_SCOPED_LOCK lock(m.m_mtx_db);
+        munit_assert_int(0, ==, m.openDB());
+        munit_assert_int(
+            0, ==,
+            m.removeActions({bsx::FilterData("action_type", (int)bsx::ActionTypes::RECOVER_SWAP)}));
+        munit_assert_int(0, ==, m.closeDB());
+    }
+    expireAt(m, now);
+    munit_assert_int(states().first, ==, bsx::SwapRequestStates::EXPIRED);
+    munit_assert_int(states().second, ==, bsx::SwapStates::EXPIRED);
+    {
+        BSX_SCOPED_LOCK lock(m.m_mtx_db);
+        munit_assert_false(m.recoveredSignPending(pending_id, recovered));
+    }
+
+    m.finalise();
+    return MUNIT_OK;
+}
+
 static MunitTest tests[] = {
+    {(char *)"test_a_queued_recovery_holds_off_expiry", test_a_queued_recovery_holds_off_expiry,
+     NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_a_pending_recovery_keeps_the_app_active",
      test_a_pending_recovery_keeps_the_app_active, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_recovery_asks_after_a_restore", test_recovery_asks_after_a_restore, NULL, NULL,
