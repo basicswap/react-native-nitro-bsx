@@ -7,6 +7,7 @@
 #include "fake_nostr_relay.h"
 #include "network/nostr_event.h"
 #include "network/nostr_relay.h"
+#include "network/nostr_transport.h"
 #include "util/random.h"
 
 #include <chrono>
@@ -148,7 +149,7 @@ static MunitResult test_nostr_relay_resubscribes(const MunitParameter params[], 
     munit_assert_true(
         waitFor([&] { return fake.connections() == 1 && countReqs(fake, "s") == 1; }));
 
-    fake.dropClient();
+    fake.dropClients();
     munit_assert_true(waitFor([&] { return !relay.isConnected(); }));
     munit_assert_int(1, ==, relay.publish(bsx::nostr::Event()));
 
@@ -296,6 +297,157 @@ static MunitResult test_nostr_derived_key(const MunitParameter params[], void *d
     return MUNIT_OK;
 }
 
+namespace {
+
+std::vector<unsigned char> randomMessage(size_t len)
+{
+    std::vector<unsigned char> msg(len);
+    munit_assert_int(0, ==, bsx::get_strong_random_bytes(msg.data(), msg.size()));
+    return msg;
+}
+
+bsx::secure_bytes keyBytes(const unsigned char *seckey)
+{
+    return bsx::secure_bytes(seckey, seckey + 32);
+}
+
+struct Party {
+    unsigned char seckey[32];
+    std::string pubkey;
+    std::unique_ptr<bsx::nostr::NostrTransport> transport;
+};
+
+void makeParties(const secp256k1_context *ctx, Party &app, Party &glue,
+                 const std::vector<std::string> &relays)
+{
+    for (Party *party : {&app, &glue}) {
+        randomKey(ctx, party->seckey);
+        munit_assert_int(0, ==, bsx::nostr::xonlyPubkey(party->pubkey, ctx, party->seckey));
+        party->transport =
+            std::make_unique<bsx::nostr::NostrTransport>(ctx, std::make_shared<bsx::TimeKeeper>());
+    }
+    for (auto [self, peer] : {std::pair{&app, &glue}, std::pair{&glue, &app}}) {
+        bsx::nostr::TransportOptions options;
+        options.relays = relays;
+        options.seckey = keyBytes(self->seckey);
+        options.peer_pubkey = peer->pubkey;
+        munit_assert_int(0, ==, self->transport->configure(options));
+        munit_assert_int(0, ==, self->transport->connect());
+    }
+    munit_assert_true(
+        waitFor([&] { return app.transport->isConnected() && glue.transport->isConnected(); }));
+}
+
+} // namespace
+
+static MunitResult test_nostr_parts(const MunitParameter params[], void *data)
+{
+    const std::vector<unsigned char> msg = randomMessage(70000);
+    std::vector<std::vector<unsigned char>> parts;
+    munit_assert_int(0, ==, bsx::nostr::splitMessage(parts, msg.data(), msg.size(), 32000, 200000));
+    munit_assert_size(parts.size(), ==, 3);
+    munit_assert_size(parts[2].size(), ==, bsx::nostr::PART_HEADER_SIZE + 70000 - 64000);
+    munit_assert_int(1, ==, bsx::nostr::splitMessage(parts, msg.data(), msg.size(), 32000, 60000));
+    munit_assert_int(0, ==, bsx::nostr::splitMessage(parts, msg.data(), msg.size(), 32000, 200000));
+
+    bsx::nostr::PartAssembler assembler;
+    std::vector<std::vector<unsigned char>> complete;
+    munit_assert_int(0, ==, assembler.add(parts[2], 100, complete));
+    munit_assert_int(0, ==, assembler.add(parts[0], 100, complete));
+    munit_assert_int(0, ==, assembler.add(parts[0], 100, complete));
+    munit_assert_size(complete.size(), ==, 0);
+    munit_assert_int(0, ==, assembler.add(parts[1], 100, complete));
+    munit_assert_size(complete.size(), ==, 1);
+    munit_assert_true(complete[0] == msg);
+    // A late copy of a delivered message is not delivered again
+    munit_assert_int(0, ==, assembler.add(parts[1], 100, complete));
+    munit_assert_size(complete.size(), ==, 1);
+
+    std::vector<unsigned char> corrupt = randomMessage(40000);
+    munit_assert_int(
+        0, ==, bsx::nostr::splitMessage(parts, corrupt.data(), corrupt.size(), 32000, 200000));
+    parts[1].back() ^= 1;
+    munit_assert_int(0, ==, assembler.add(parts[0], 100, complete));
+    munit_assert_int(1, ==, assembler.add(parts[1], 100, complete));
+    munit_assert_size(complete.size(), ==, 1);
+
+    std::vector<unsigned char> bad = parts[0];
+    bad[0] = 2;
+    munit_assert_int(1, ==, assembler.add(bad, 100, complete));
+    bad = parts[0];
+    bad[1] = bad[2];
+    munit_assert_int(1, ==, assembler.add(bad, 100, complete));
+    munit_assert_int(1, ==, assembler.add(std::vector<unsigned char>(19, 1), 100, complete));
+
+    munit_assert_int(
+        0, ==, bsx::nostr::splitMessage(parts, corrupt.data(), corrupt.size(), 32000, 200000));
+    munit_assert_int(0, ==, assembler.add(parts[0], 100, complete));
+    munit_assert_size(assembler.pending(), ==, 1);
+    assembler.expire(100 + assembler.m_timeout_seconds + 1);
+    munit_assert_size(assembler.pending(), ==, 0);
+    return MUNIT_OK;
+}
+
+static MunitResult test_nostr_transport_round_trip(const MunitParameter params[], void *data)
+{
+    Ctx c;
+    FakeNostrRelay fake;
+    Party app, glue;
+    makeParties(c.ctx, app, glue, {fake.url()});
+
+    const std::vector<unsigned char> small = randomMessage(300);
+    const std::vector<unsigned char> large = randomMessage(100000);
+    munit_assert_int(0, ==, app.transport->send(small));
+    munit_assert_int(0, ==, glue.transport->send(large));
+
+    std::vector<unsigned char> got;
+    munit_assert_true(waitFor([&] { return glue.transport->popReceived(got); }));
+    munit_assert_true(got == small);
+    munit_assert_true(waitFor([&] { return app.transport->popReceived(got); }));
+    munit_assert_true(got == large);
+    munit_assert_false(app.transport->popReceived(got));
+    munit_assert_false(glue.transport->popReceived(got));
+
+    // Signed by another key: refused whichever relay hands it over
+    unsigned char other[32];
+    randomKey(c.ctx, other);
+    std::vector<std::vector<unsigned char>> parts;
+    munit_assert_int(0, ==,
+                     bsx::nostr::splitMessage(parts, small.data(), small.size(), 32000, 200000));
+    bsx::nostr::Event forged;
+    forged.created_at = 1700000000;
+    forged.kind = bsx::nostr::EVENT_KIND;
+    forged.tags = {{"p", app.pubkey}, {"t", bsx::nostr::GLUE_TAG}};
+    forged.content = "AA==";
+    unsigned char aux[32] = {};
+    munit_assert_int(0, ==, bsx::nostr::sign(forged, c.ctx, other, aux));
+    fake.sendRaw(nlohmann::json::array({"EVENT", "mbsx", bsx::nostr::toJson(forged)}).dump());
+    munit_assert_false(waitFor([&] { return app.transport->popReceived(got); }, 300));
+
+    app.transport->finalise();
+    glue.transport->finalise();
+    munit_assert_false(app.transport->isConnected());
+    munit_assert_int(1, ==, app.transport->send(small));
+    return MUNIT_OK;
+}
+
+static MunitResult test_nostr_transport_dedupes(const MunitParameter params[], void *data)
+{
+    Ctx c;
+    FakeNostrRelay one, two;
+    Party app, glue;
+    makeParties(c.ctx, app, glue, {one.url(), two.url()});
+    munit_assert_true(waitFor([&] { return one.connections() == 2 && two.connections() == 2; }));
+
+    const std::vector<unsigned char> msg = randomMessage(50000);
+    munit_assert_int(0, ==, app.transport->send(msg));
+    std::vector<unsigned char> got;
+    munit_assert_true(waitFor([&] { return glue.transport->popReceived(got); }));
+    munit_assert_true(got == msg);
+    munit_assert_false(waitFor([&] { return glue.transport->popReceived(got); }, 300));
+    return MUNIT_OK;
+}
+
 static MunitTest tests[] = {
     {(char *)"nostr_serialise", test_nostr_serialise, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"nostr_sign_verify", test_nostr_sign_verify, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
@@ -307,6 +459,11 @@ static MunitTest tests[] = {
     {(char *)"nostr_relay_resubscribes", test_nostr_relay_resubscribes, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"nostr_relay_ignores_malformed", test_nostr_relay_ignores_malformed, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"nostr_parts", test_nostr_parts, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"nostr_transport_round_trip", test_nostr_transport_round_trip, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"nostr_transport_dedupes", test_nostr_transport_dedupes, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {NULL, NULL, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL}};
 

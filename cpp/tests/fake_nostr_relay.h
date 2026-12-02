@@ -16,13 +16,13 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <map>
 #include <mutex>
-#include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
-// One client at a time: each EVENT is acked and echoed to that client's own subscriptions
+// Each EVENT is acked and delivered to every matching subscription (kinds, authors, #p, since)
 class FakeNostrRelay {
   public:
     FakeNostrRelay()
@@ -36,7 +36,7 @@ class FakeNostrRelay {
         addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         socklen_t addr_len = sizeof(addr);
         munit_assert(0 == bind(m_listener, (struct sockaddr *)&addr, sizeof(addr)));
-        munit_assert(0 == listen(m_listener, 4));
+        munit_assert(0 == listen(m_listener, 8));
         munit_assert(0 == getsockname(m_listener, (struct sockaddr *)&addr, &addr_len));
         m_port = ntohs(addr.sin_port);
         m_thread = std::thread([this] { serve(); });
@@ -45,10 +45,13 @@ class FakeNostrRelay {
     ~FakeNostrRelay()
     {
         m_stop = true;
-        dropClient();
+        dropClients();
         ::shutdown(m_listener, SHUT_RDWR);
         ::close(m_listener);
         m_thread.join();
+        for (auto &client : m_client_threads) {
+            client.join();
+        }
     }
 
     std::string url() const { return "ws://127.0.0.1:" + std::to_string(m_port) + "/"; }
@@ -60,23 +63,25 @@ class FakeNostrRelay {
         return m_received;
     }
 
-    void dropClient()
+    void dropClients()
     {
         std::lock_guard<std::mutex> lock(m_mtx);
-        if (m_client >= 0) {
-            ::shutdown(m_client, SHUT_RDWR);
+        for (const auto &[fd, subscriptions] : m_clients) {
+            ::shutdown(fd, SHUT_RDWR);
         }
     }
 
     void sendRaw(const std::string &text)
     {
         std::lock_guard<std::mutex> lock(m_mtx);
-        if (m_client >= 0) {
-            writeText(m_client, text);
+        for (const auto &[fd, subscriptions] : m_clients) {
+            writeText(fd, text);
         }
     }
 
   private:
+    using Subscriptions = std::map<std::string, nlohmann::json>;
+
     void serve()
     {
         while (!m_stop) {
@@ -84,18 +89,23 @@ class FakeNostrRelay {
             if (fd < 0) {
                 return;
             }
-            if (upgrade(fd)) {
-                {
-                    std::lock_guard<std::mutex> lock(m_mtx);
-                    m_client = fd;
-                }
-                ++m_connections;
-                frames(fd);
-            }
-            std::lock_guard<std::mutex> lock(m_mtx);
-            m_client = -1;
-            ::close(fd);
+            m_client_threads.emplace_back([this, fd] { client(fd); });
         }
+    }
+
+    void client(int fd)
+    {
+        if (upgrade(fd)) {
+            {
+                std::lock_guard<std::mutex> lock(m_mtx);
+                m_clients[fd] = {};
+            }
+            ++m_connections;
+            frames(fd);
+        }
+        std::lock_guard<std::mutex> lock(m_mtx);
+        m_clients.erase(fd);
+        ::close(fd);
     }
 
     static bool upgrade(int fd)
@@ -135,7 +145,6 @@ class FakeNostrRelay {
     void frames(int fd)
     {
         std::vector<unsigned char> in;
-        std::set<std::string> subscriptions;
         for (;;) {
             unsigned char buffer[4096];
             const ssize_t n = ::recv(fd, buffer, sizeof(buffer), 0);
@@ -159,13 +168,47 @@ class FakeNostrRelay {
                     return;
                 }
                 if (opcode == bsx::ws::Opcodes::TEXT) {
-                    handle(fd, std::string(payload.begin(), payload.end()), subscriptions);
+                    handle(fd, std::string(payload.begin(), payload.end()));
                 }
             }
         }
     }
 
-    void handle(int fd, const std::string &text, std::set<std::string> &subscriptions)
+    static bool contains(const nlohmann::json &values, const nlohmann::json &value)
+    {
+        for (const auto &v : values) {
+            if (v == value) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static bool matches(const nlohmann::json &filter, const nlohmann::json &event)
+    {
+        if (filter.contains("kinds") && !contains(filter["kinds"], event["kind"])) {
+            return false;
+        }
+        if (filter.contains("authors") && !contains(filter["authors"], event["pubkey"])) {
+            return false;
+        }
+        if (filter.contains("since") && event["created_at"] < filter["since"]) {
+            return false;
+        }
+        if (filter.contains("#p")) {
+            bool found = false;
+            for (const auto &tag : event["tags"]) {
+                found =
+                    found || (tag.size() >= 2 && tag[0] == "p" && contains(filter["#p"], tag[1]));
+            }
+            if (!found) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void handle(int fd, const std::string &text)
     {
         std::lock_guard<std::mutex> lock(m_mtx);
         m_received.push_back(text);
@@ -175,13 +218,25 @@ class FakeNostrRelay {
         }
         const std::string type = j[0].get<std::string>();
         if (type == "REQ") {
-            subscriptions.insert(j[1].get<std::string>());
+            nlohmann::json filters = nlohmann::json::array();
+            for (size_t i = 2; i < j.size(); ++i) {
+                filters.push_back(j[i]);
+            }
+            m_clients[fd][j[1].get<std::string>()] = filters;
         } else if (type == "CLOSE") {
-            subscriptions.erase(j[1].get<std::string>());
+            m_clients[fd].erase(j[1].get<std::string>());
         } else if (type == "EVENT") {
             writeText(fd, nlohmann::json::array({"OK", j[1]["id"], true, ""}).dump());
-            for (const std::string &sub_id : subscriptions) {
-                writeText(fd, nlohmann::json::array({"EVENT", sub_id, j[1]}).dump());
+            for (const auto &[client_fd, subscriptions] : m_clients) {
+                for (const auto &[sub_id, filters] : subscriptions) {
+                    bool any = false;
+                    for (const auto &filter : filters) {
+                        any = any || matches(filter, j[1]);
+                    }
+                    if (any) {
+                        writeText(client_fd, nlohmann::json::array({"EVENT", sub_id, j[1]}).dump());
+                    }
+                }
             }
         }
     }
@@ -208,9 +263,10 @@ class FakeNostrRelay {
     int m_listener{-1};
     uint16_t m_port{0};
     std::thread m_thread;
+    std::vector<std::thread> m_client_threads;
     std::atomic<bool> m_stop{false};
     std::atomic<int> m_connections{0};
     std::mutex m_mtx;
-    int m_client{-1};
+    std::map<int, Subscriptions> m_clients;
     std::vector<std::string> m_received;
 };

@@ -125,6 +125,7 @@ set(cpp_source_files
     network/http_client.cpp
     network/nostr_event.cpp
     network/nostr_relay.cpp
+    network/nostr_transport.cpp
     network/pem.cpp
     network/socks5.cpp
     network/tls_transport.cpp
