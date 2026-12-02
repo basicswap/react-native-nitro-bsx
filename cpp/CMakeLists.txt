@@ -23,6 +23,7 @@ add_custom_target(mbsx_version ALL
 
 option(BUILD_STANDALONE "Build standalone target" OFF)
 option(BUILD_XMR_ENGINE "Build the Monero engine library basicswap loads" OFF)
+option(BSX_SECP256K1_TESTS "Build secp256k1's own tests" OFF)
 # Compiled out when off, not disabled: a release build must not contain it.
 option(BSX_DEBUG_RPC "Build the debug rpc listener" OFF)
 option(BUILD_WASM "Build for webassembly" OFF)
@@ -221,10 +222,10 @@ if(BSX_COIN_XMR)
 endif()
 
 set(SECP256K1_EXPERIMENTAL ON CACHE BOOL "" FORCE)
-# The package leaves out secp256k1's tests and benchmarks
+# The package leaves out secp256k1's benchmarks, and its tests unless CI asks for them
 set(SECP256K1_BUILD_BENCHMARK OFF CACHE BOOL "" FORCE)
-set(SECP256K1_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(SECP256K1_BUILD_EXHAUSTIVE_TESTS OFF CACHE BOOL "" FORCE)
+set(SECP256K1_BUILD_TESTS ${BSX_SECP256K1_TESTS} CACHE BOOL "" FORCE)
+set(SECP256K1_BUILD_EXHAUSTIVE_TESTS ${BSX_SECP256K1_TESTS} CACHE BOOL "" FORCE)
 set(SECP256K1_BUILD_CTIME_TESTS OFF CACHE BOOL "" FORCE)
 set(SECP256K1_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 if(BUILD_XMR_ENGINE)

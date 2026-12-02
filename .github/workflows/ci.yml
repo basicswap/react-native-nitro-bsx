@@ -61,11 +61,15 @@ jobs:
       - name: Build the core's tests
         run: |
           cmake -S cpp -B build/cpp-tests -DBUILD_STANDALONE=ON -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-Werror=thread-safety
-          cmake --build build/cpp-tests -j "$(nproc)" --target test_mbsx
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-Werror=thread-safety \
+            -DBSX_SECP256K1_TESTS=ON
+          cmake --build build/cpp-tests -j "$(nproc)" --target test_mbsx noverify_tests tests exhaustive_tests
 
       - name: Run the core's tests
         run: build/cpp-tests/tests/test_mbsx
+
+      - name: Run secp256k1's tests
+        run: ctest --test-dir build/cpp-tests/contrib/secp256k1 -j "$(nproc)" --output-on-failure
 
   test-engine:
     runs-on: ubuntu-latest
