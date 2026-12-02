@@ -508,9 +508,11 @@ class BSXModule : public BSXContext, public BSXDB {
     int replayRecoveredSetup(std::vector<unsigned char> &swap_id, const RecoveredSwap &recovered,
                              int64_t height_from, int64_t height_to)
         REQUIRES(m_mtx_swap_state, m_mtx_db);
-    // In one action run: the setup's and request's expiries are past, so expireSwapData ends them
-    void replayRecoveredSwap(const std::vector<unsigned char> &swap_id,
-                             const RecoveredSwap &recovered)
+    bool recoveredSignPending(std::vector<unsigned char> &swap_id, const RecoveredSwap &recovered)
+        REQUIRES(m_mtx_swap_state, m_mtx_db);
+    // Past its expiries: the queued recovery holds off expireSwapData, so SIGN_LATER retries it
+    int replayRecoveredSwap(const std::vector<unsigned char> &swap_id,
+                            const RecoveredSwap &recovered)
         LOCKS_EXCLUDED(m_mtx_swap_state, m_mtx_db);
     int holdRecoveredRelease(const std::vector<unsigned char> &swap_id,
                              const std::vector<unsigned char> &data)

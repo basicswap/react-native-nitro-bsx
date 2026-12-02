@@ -561,13 +561,16 @@ int BSXDB::getExpiredIds(std::vector<RequestId> &request_ids,
     swap_ids.clear();
     sqlite3_stmt *stmt;
 
+    // A recovery replays a request and its swap long after their expiries
     const char *sql_requests =
         "SELECT swap_request_id FROM swaprequests r"
         " WHERE expire_at > 0 AND expire_at <= @now"
         " AND (state IN (@state_sent, @state_offer_received)"
         "  OR (state = @state_accept_sent AND NOT EXISTS (SELECT 1"
         "   FROM swapinfo s WHERE s.request_id = r.swap_request_id"
-        "   AND s.state NOT IN (@swap_received, @swap_rejected, @swap_expired))));";
+        "   AND s.state NOT IN (@swap_received, @swap_rejected, @swap_expired))))"
+        " AND NOT EXISTS (SELECT 1 FROM actions a WHERE a.linked_id = r.swap_request_id"
+        "  AND a.action_type = @recover_swap);";
     int rc = sqlite3_prepare_v2(m_db, sql_requests, -1, &stmt, 0);
     if (rc != SQLITE_OK) {
         LOGE("Failed to prepare statement: %s", sqlite3_errmsg(m_db));
@@ -579,7 +582,8 @@ int BSXDB::getExpiredIds(std::vector<RequestId> &request_ids,
         0 != bindInt(stmt, "@state_accept_sent", SwapRequestStates::ACCEPT_SENT) ||
         0 != bindInt(stmt, "@swap_received", SwapStates::RECEIVED) ||
         0 != bindInt(stmt, "@swap_rejected", SwapStates::REJECTED) ||
-        0 != bindInt(stmt, "@swap_expired", SwapStates::EXPIRED)) {
+        0 != bindInt(stmt, "@swap_expired", SwapStates::EXPIRED) ||
+        0 != bindInt(stmt, "@recover_swap", ActionTypes::RECOVER_SWAP)) {
         LOGE("Failed to bind parameters.");
         sqlite3_finalize(stmt);
         return 1;
@@ -599,7 +603,10 @@ int BSXDB::getExpiredIds(std::vector<RequestId> &request_ids,
     // acceptance and runs to an ending of its own, as in basicswap.
     const char *sql_swaps = "SELECT swap_id FROM swapinfo"
                             " WHERE expire_at > 0 AND expire_at <= @now"
-                            " AND state IN (@state_receiving, @state_received);";
+                            " AND state IN (@state_receiving, @state_received)"
+                            " AND NOT EXISTS (SELECT 1 FROM actions a"
+                            "  WHERE a.linked_id = swapinfo.request_id"
+                            "  AND a.action_type = @recover_swap);";
     rc = sqlite3_prepare_v2(m_db, sql_swaps, -1, &stmt, 0);
     if (rc != SQLITE_OK) {
         LOGE("Failed to prepare statement: %s", sqlite3_errmsg(m_db));
@@ -607,7 +614,8 @@ int BSXDB::getExpiredIds(std::vector<RequestId> &request_ids,
     }
     if (0 != bindInt64(stmt, "@now", now) ||
         0 != bindInt(stmt, "@state_receiving", SwapStates::RECEIVING) ||
-        0 != bindInt(stmt, "@state_received", SwapStates::RECEIVED)) {
+        0 != bindInt(stmt, "@state_received", SwapStates::RECEIVED) ||
+        0 != bindInt(stmt, "@recover_swap", ActionTypes::RECOVER_SWAP)) {
         LOGE("Failed to bind parameters.");
         sqlite3_finalize(stmt);
         return 1;

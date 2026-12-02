@@ -6202,7 +6202,7 @@ int BSXModule::signSwapSetup(nlohmann::json &ai, const std::vector<unsigned char
         }
         str_error = e.what();
         if (sign_later) {
-            // Left in RECEIVED, so sendSwapSign asks again until the offer expires
+            // Left in RECEIVED, so sendSwapSign or the recovery asks again
             waitingForHostSignature(swap_info.m_swap_id, swap_info.m_expire_at - getTime(),
                                     str_error);
             ai["error"] = str_error;
@@ -6210,7 +6210,7 @@ int BSXModule::signSwapSetup(nlohmann::json &ai, const std::vector<unsigned char
             setSwapError(swap_info, "", str_error);
         }
         closeDB();
-        return 1;
+        return sign_later ? BaseWallet::SIGN_LATER : 1;
     }
     if (replay) {
         const npb::SwapSign &sent = replay->m_sign;
@@ -19776,10 +19776,13 @@ int BSXModule::recoverSwap(Action &action)
     int rv;
     {
         BSX_SCOPED_LOCK2(m_mtx_swap_state, m_mtx_db);
-        rv = rebuildRecoveredSwap(swap_id, recovered, derived, script_to);
+        rv = recoveredSignPending(swap_id, recovered)
+                 ? ReturnTypes::REMOVE
+                 : rebuildRecoveredSwap(swap_id, recovered, derived, script_to);
     }
-    if (rv == ReturnTypes::REMOVE && !swap_id.empty()) {
-        replayRecoveredSwap(swap_id, recovered);
+    if (rv == ReturnTypes::REMOVE && !swap_id.empty() &&
+        replayRecoveredSwap(swap_id, recovered) == BaseWallet::SIGN_LATER) {
+        return ReturnTypes::RETRY;
     }
     return rv;
 }
@@ -20050,8 +20053,35 @@ int BSXModule::replayRecoveredSetup(std::vector<unsigned char> &swap_id,
     return ReturnTypes::REMOVE;
 }
 
-void BSXModule::replayRecoveredSwap(const std::vector<unsigned char> &swap_id,
-                                    const RecoveredSwap &recovered)
+bool BSXModule::recoveredSignPending(std::vector<unsigned char> &swap_id,
+                                     const RecoveredSwap &recovered)
+{
+    if (recovered.m_sign_payload.empty()) {
+        return false;
+    }
+    const auto setup =
+        std::find_if(recovered.m_glue_messages.begin(), recovered.m_glue_messages.end(),
+                     [](const auto &message) { return message.second[0] == npb::GLUE_SWAP_SETUP; });
+    std::vector<unsigned char> setup_id;
+    if (setup == recovered.m_glue_messages.end() ||
+        0 != npb::payloadId(setup_id, npb::GLUE_SWAP_SETUP, setup->first, setup->second.data() + 1,
+                            setup->second.size() - 1) ||
+        0 != openDB()) {
+        return false;
+    }
+    SwapInfo swap_info;
+    std::vector<std::string> fields = {"state"};
+    const bool pending = 0 == loadSwapInfo(swap_info, setup_id, &fields) &&
+                         swap_info.m_state == SwapStates::RECEIVED;
+    closeDB();
+    if (pending) {
+        swap_id = std::move(setup_id);
+    }
+    return pending;
+}
+
+int BSXModule::replayRecoveredSwap(const std::vector<unsigned char> &swap_id,
+                                   const RecoveredSwap &recovered)
 {
     const std::string swap_hex = hex_str(swap_id);
     SignReplay replay;
@@ -20059,7 +20089,7 @@ void BSXModule::replayRecoveredSwap(const std::vector<unsigned char> &swap_id,
     if (0 != replay.m_sign.from_bytes(recovered.m_sign_payload.data() + 1,
                                       recovered.m_sign_payload.size() - 1)) {
         LOGE("Swap recovery: swap %s's sign is unreadable", swap_hex.c_str());
-        return;
+        return 1;
     }
     if (!recovered.m_release_payload.empty()) {
         npb::SwapRelease release;
@@ -20067,15 +20097,19 @@ void BSXModule::replayRecoveredSwap(const std::vector<unsigned char> &swap_id,
                                     recovered.m_release_payload.size() - 1) ||
             release.swap_id != swap_id) {
             LOGE("Swap recovery: swap %s's release is not its own", swap_hex.c_str());
-            return;
+            return 1;
         }
         replay.m_otves_l = release.lock_tx_a_spend_otves_l;
     }
     nlohmann::json ai;
-    if (0 != signSwapSetup(ai, swap_id, &replay)) {
+    const int signed_rv = signSwapSetup(ai, swap_id, &replay);
+    if (signed_rv == BaseWallet::SIGN_LATER) {
+        return signed_rv;
+    }
+    if (signed_rv != 0) {
         LOGE("Swap recovery: swap %s not signed again: %s", swap_hex.c_str(),
              bsx::json_error(ai, "sign failed").c_str());
-        return;
+        return 1;
     }
     for (const auto &[msg_id, data] : recovered.m_glue_messages) {
         int rv{0};
@@ -20098,6 +20132,7 @@ void BSXModule::replayRecoveredSwap(const std::vector<unsigned char> &swap_id,
         }
     }
     LOGI("Swap recovery: swap %s resumed", swap_hex.c_str());
+    return 0;
 }
 
 int BSXModule::holdRecoveredRelease(const std::vector<unsigned char> &swap_id,
