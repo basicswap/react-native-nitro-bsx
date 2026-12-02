@@ -677,16 +677,28 @@ int Chain::startSpend(int64_t id, const ViewKeySpend &spend)
         existing->second.m_subtract_fee == spend.m_subtract_fee) {
         return 0;
     }
-    const auto wallet = m_wallets.find(spend.m_source);
-    if ((wallet == m_wallets.end() && m_locks.count(spend.m_source) == 0) || !m_current.m_count ||
-        spend.m_inputs.empty() || (spend.m_amount == 0 && !spend.m_outputs.empty()) ||
-        (spend.m_amount == 0 && spend.m_subtract_fee)) {
+    const auto refuse = [&](const std::string &reason) {
+        LOGW("Chain::startSpend %lld refused: %s; trusted count %llu, anchor %d, tip %lld",
+             (long long)id, reason.c_str(), (unsigned long long)trustedCount(),
+             (int)m_scanner.anchorState(),
+             m_current.m_count ? (long long)*m_current.m_count : -1LL);
         return 1;
+    };
+    const auto wallet = m_wallets.find(spend.m_source);
+    if (wallet == m_wallets.end() && m_locks.count(spend.m_source) == 0) {
+        return refuse(strprintf("unknown source %lld", (long long)spend.m_source));
+    }
+    if (!m_current.m_count) {
+        return refuse("no chain tip");
+    }
+    if (spend.m_inputs.empty() || (spend.m_amount == 0 && !spend.m_outputs.empty()) ||
+        (spend.m_amount == 0 && spend.m_subtract_fee)) {
+        return refuse("no inputs or no amount");
     }
     Sweep sweep;
     uint32_t tier = 0;
     if (0 != feeRate(tier, sweep.m_base_fee, sweep.m_quantization_mask, spend.m_priority)) {
-        return 1;
+        return refuse("no fee rate");
     }
     const std::vector<ScannedOutput> found = m_scanner.outputs(spend.m_source);
     for (const auto &[txid, index] : spend.m_inputs) {
@@ -694,14 +706,22 @@ int Chain::startSpend(int64_t id, const ViewKeySpend &spend)
             return o.m_output.index == index && txid.size() == o.m_txid.size() &&
                    std::equal(txid.begin(), txid.end(), o.m_txid.begin());
         });
-        if (it == found.end() || !canSpend(*it, trustedCount(), sweep.m_base_fee)) {
-            return 1;
+        if (it == found.end()) {
+            return refuse(strprintf("input %s:%u not scanned", hex_str(txid), (unsigned)index));
+        }
+        if (!canSpend(*it, trustedCount(), sweep.m_base_fee)) {
+            return refuse(strprintf(
+                "input %s:%u at height %llu, unlock time %llu, amount %llu "
+                "not spendable",
+                hex_str(txid), (unsigned)index, (unsigned long long)it->m_height,
+                (unsigned long long)it->m_unlock_time, (unsigned long long)it->m_output.amount));
         }
         sweep.m_inputs.push_back(*it);
         if (wallet != m_wallets.end()) {
             const size_t address = it->m_output.spend_pubkey_index;
             if (address >= wallet->second.m_spend_keys.size()) {
-                return 1;
+                return refuse(
+                    strprintf("input %s:%u has no spend key", hex_str(txid), (unsigned)index));
             }
             sweep.m_input_keys.push_back(wallet->second.m_spend_keys[address]);
         }
