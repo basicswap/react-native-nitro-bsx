@@ -5,6 +5,7 @@
 #pragma once
 
 #include "crypto/secure_bytes.h"
+#include "network/bridge_link.h"
 #include "network/nostr_relay.h"
 #include "support/coop.h"
 #include "util/mutex.h"
@@ -38,6 +39,8 @@ struct TransportOptions {
     TlsOptions tls_options{VerifyCertsMode::STRICT};
     ProxyOptions proxy;
     CertVerifier cert_verifier;
+    // Per relay, before it connects: the trust anchors for that host
+    std::function<int(const std::string &host, uint16_t port, TlsOptions &tls)> prepare_tls;
 };
 
 int splitMessage(std::vector<std::vector<unsigned char>> &parts, const unsigned char *data,
@@ -68,22 +71,22 @@ class PartAssembler {
 };
 
 // Messages go to every connected relay; what comes back is verified and deduplicated before reassembly
-class NostrTransport : public TimeBase {
+class NostrTransport : public BridgeLink {
   public:
     NostrTransport(const secp256k1_context *ctx, std::shared_ptr<TimeKeeper> time_keeper)
-        : TimeBase(std::move(time_keeper)), m_ctx(ctx)
+        : BridgeLink(std::move(time_keeper)), m_ctx(ctx)
     {
     }
     ~NostrTransport() { finalise(); }
 
     int configure(const TransportOptions &options);
-    int connect();
-    int finalise();
-    int send(const std::vector<unsigned char> &msg);
-    bool isConnected() const { return m_connected; }
-    bool hasReceived();
-    bool popReceived(std::vector<unsigned char> &msg);
-    void setStateCallback(std::function<void(bool)> cb) { m_on_state = std::move(cb); }
+    int connect() override;
+    int finalise() override;
+    int send(const std::vector<unsigned char> &msg) override;
+    bool isConnected() const override { return m_connected; }
+    bool hasReceived() override;
+    bool popReceived(std::vector<unsigned char> &msg) override;
+    bool maintain(int64_t now) override;
     const std::string &pubkey() const { return m_pubkey; }
 
     static constexpr size_t MAX_RECEIVED{32};
@@ -103,7 +106,7 @@ class NostrTransport : public TimeBase {
     std::vector<CoopThread> m_threads;
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_connected{false};
-    std::function<void(bool)> m_on_state;
+    int64_t m_last_connect_attempt{0};
     BSX_MUTEX m_mtx_state;
 
     BSX_MUTEX m_mtx_received;

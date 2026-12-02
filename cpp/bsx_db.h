@@ -26,6 +26,7 @@ namespace bsx {
 
 // The restore's birthday, a unix time, kept once per db
 static constexpr const char *RESTORE_BIRTHDAY_KEY = "restore_birthday";
+static constexpr const char *NOSTR_KEY_KEY = "nostr_key";
 
 class TimeKeeper;
 

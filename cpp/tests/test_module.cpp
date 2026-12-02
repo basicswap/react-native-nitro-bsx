@@ -11,11 +11,14 @@
 #include "crypto/util.h"
 #include "electrum.h"
 #include "fake_http_server.h"
+#include "fake_nostr_relay.h"
 #include "messages_npb.h"
 #include "network/ca_roots.h"
+#include "network/nostr_transport.h"
 #include "node_client.h"
 #include "util/int.h"
 #include "util/log.h"
+#include "util/random.h"
 #include "util/str.h"
 #include "wallet/debug_wallet.h"
 
@@ -24,9 +27,18 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <secp256k1.h>
 #include <string>
+#include <thread>
 
 static bsx::BSXModule module;
+
+static bsx::Bridge &wsBridge(bsx::BSXModule &m)
+{
+    auto *bridge = dynamic_cast<bsx::Bridge *>(m.m_bridge.get());
+    munit_assert_not_null(bridge);
+    return *bridge;
+}
 
 static void *setup_module_in(const char *datadir)
 {
@@ -956,10 +968,10 @@ MunitResult test_proxy_config(const MunitParameter params[], void *data)
     munit_assert(0 == m.initialise(/* start_thread */ false));
     munit_assert(m.m_settings.m_proxy.inUse());
     munit_assert_int64(m.m_settings.m_max_fee_bps, ==, default_max_fee_bps + 1);
-    munit_assert_string_equal(m.m_bridge.m_host.c_str(), "glue.example");
-    munit_assert_int(m.m_bridge.m_port, ==, 9443);
-    munit_assert_true(m.m_bridge.m_use_ssl);
-    munit_assert(bsx::VerifyCertsMode::STRICT == m.m_bridge.m_tls_options.mode);
+    munit_assert_string_equal(wsBridge(m).m_host.c_str(), "glue.example");
+    munit_assert_int(wsBridge(m).m_port, ==, 9443);
+    munit_assert_true(wsBridge(m).m_use_ssl);
+    munit_assert(bsx::VerifyCertsMode::STRICT == wsBridge(m).m_tls_options.mode);
     m.finalise();
     f.open(dir + "/config.json");
     f << "{\"chain\":\"regtest\",\"client\":\"test\"}";
@@ -968,10 +980,10 @@ MunitResult test_proxy_config(const MunitParameter params[], void *data)
     munit_assert(0 == m.initialise(/* start_thread */ false));
     munit_assert(false == m.m_settings.m_proxy.inUse());
     munit_assert_int64(m.m_settings.m_max_fee_bps, ==, default_max_fee_bps);
-    munit_assert_string_equal(m.m_bridge.m_host.c_str(), "127.0.0.1");
-    munit_assert_int(m.m_bridge.m_port, ==, 9002);
-    munit_assert_false(m.m_bridge.m_use_ssl);
-    munit_assert(bsx::VerifyCertsMode::PINNED == m.m_bridge.m_tls_options.mode);
+    munit_assert_string_equal(wsBridge(m).m_host.c_str(), "127.0.0.1");
+    munit_assert_int(wsBridge(m).m_port, ==, 9002);
+    munit_assert_false(wsBridge(m).m_use_ssl);
+    munit_assert(bsx::VerifyCertsMode::PINNED == wsBridge(m).m_tls_options.mode);
     munit_assert_string_equal(m.m_settings.m_datadir.c_str(), dir.c_str());
     munit_assert_int(m.m_settings.m_chain_type, ==, bsx::ChainParams::REGTEST);
     m.finalise();
@@ -1215,7 +1227,7 @@ MunitResult test_configured_server_pins(const MunitParameter params[], void *dat
         m.m_bridge_enabled = false;
         writeGlueKey(dir);
         const int rv = m.initialise(false);
-        glue_anchors = m.m_bridge.m_tls_options.ca_pem;
+        glue_anchors = wsBridge(m).m_tls_options.ca_pem;
         m.finalise();
         return rv;
     };
@@ -2838,15 +2850,15 @@ MunitResult test_startup_steps(const MunitParameter params[], void *data)
         munit_assert(expected == m.m_steps);
 
         m.m_bridge_enabled = true;
-        m.m_bridge.m_host = "127.0.0.1";
-        m.m_bridge.m_port = 1;
-        m.m_bridge.m_use_ssl = false;
+        wsBridge(m).m_host = "127.0.0.1";
+        wsBridge(m).m_port = 1;
+        wsBridge(m).m_use_ssl = false;
         m.m_startup_bridge = true;
         m.m_running = true;
         m.update();
         munit_assert_size(8, ==, m.m_steps.size());
         munit_assert_string_equal("ready", m.m_steps.back().c_str());
-        m.m_bridge.m_last_connection_attempt = 0;
+        wsBridge(m).m_last_connection_attempt = 0;
         m.update();
         m.m_running = false;
         munit_assert_size(8, ==, m.m_steps.size());
@@ -2907,18 +2919,114 @@ MunitResult test_chain_work_without_the_glue(const MunitParameter params[], void
     munit_assert_size(pending(), ==, 1);
 
     m.m_bridge_enabled = true;
-    m.m_bridge.m_host = "127.0.0.1";
-    m.m_bridge.m_port = 1;
-    m.m_bridge.m_use_ssl = false;
+    wsBridge(m).m_host = "127.0.0.1";
+    wsBridge(m).m_port = 1;
+    wsBridge(m).m_use_ssl = false;
     m.m_running = true;
     const auto started = std::chrono::steady_clock::now();
     m.update();
     const auto took = std::chrono::steady_clock::now() - started;
     m.m_running = false;
-    munit_assert_false(m.m_bridge.isConnected());
+    munit_assert_false(wsBridge(m).isConnected());
     munit_assert_size(pending(), ==, 0);
     munit_assert(took < std::chrono::seconds(5));
     m.finalise();
+    std::filesystem::remove_all(dir);
+    return MUNIT_OK;
+}
+
+static MunitResult test_nostr_bridge(const MunitParameter params[], void *data)
+{
+    const std::string dir = "/tmp/mbsx_unittests_nostr_bridge";
+    FakeNostrRelay relay;
+    secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+    unsigned char glue_seckey[32];
+    do {
+        munit_assert_int(0, ==, bsx::get_strong_random_bytes(glue_seckey, sizeof(glue_seckey)));
+    } while (!secp256k1_ec_seckey_verify(ctx, glue_seckey));
+    secp256k1_pubkey pubkey;
+    unsigned char glue_pubkey[33];
+    size_t len = sizeof(glue_pubkey);
+    munit_assert(secp256k1_ec_pubkey_create(ctx, &pubkey, glue_seckey));
+    munit_assert(
+        secp256k1_ec_pubkey_serialize(ctx, glue_pubkey, &len, &pubkey, SECP256K1_EC_COMPRESSED));
+
+    auto initialise_with = [&](bsx::BSXModule &m, const std::string &extra) {
+        std::filesystem::create_directories(dir);
+        std::ofstream f(dir + "/config.json");
+        f << "{\"chain\":\"regtest\",\"client\":\"test\"" << extra << "}";
+        f.close();
+        writeGlueKey(dir, bsx::hex_str(glue_pubkey, sizeof(glue_pubkey)));
+        m.setDataDir(dir);
+        m.setDataChainType(bsx::ChainParams::REGTEST);
+        return m.initialise(/* start_thread */ false);
+    };
+    std::filesystem::remove_all(dir);
+    {
+        bsx::BSXModule m;
+        m.m_bridge_enabled = false;
+        munit_assert(0 != initialise_with(m, ",\"bridge_transport\":\"carrier pigeon\""));
+    }
+    {
+        bsx::BSXModule m;
+        m.m_bridge_enabled = false;
+        munit_assert(0 != initialise_with(m, ",\"nostr_relays\":[\"https://relay.example\"]"));
+    }
+    {
+        bsx::BSXModule m;
+        m.m_bridge_enabled = false;
+        munit_assert(0 != initialise_with(m, ",\"nostr_relays\":[]"));
+    }
+    {
+        bsx::BSXModule m;
+        m.m_bridge_enabled = false;
+        munit_assert(0 == initialise_with(m, ",\"bridge_transport\":\"websocket\""));
+        wsBridge(m);
+        m.finalise();
+    }
+
+    const std::string nostr_config =
+        ",\"bridge_transport\":\"nostr\",\"nostr_relays\":[\"" + relay.url() + "\"]";
+    bsx::BSXModule m;
+    m.m_bridge_enabled = true;
+    munit_assert(0 == initialise_with(m, nostr_config));
+    auto *link = dynamic_cast<bsx::nostr::NostrTransport *>(m.m_bridge.get());
+    munit_assert_not_null(link);
+    const std::string app_pubkey = link->pubkey();
+
+    bsx::nostr::NostrTransport glue(ctx, std::make_shared<bsx::TimeKeeper>());
+    bsx::nostr::TransportOptions options;
+    options.relays = {relay.url()};
+    options.seckey.resize(32);
+    munit_assert_int(0, ==, bsx::nostr::derivedSeckey(options.seckey.data(), ctx, glue_seckey));
+    options.peer_pubkey = app_pubkey;
+    munit_assert_int(0, ==, glue.configure(options));
+    munit_assert_int(0, ==, glue.connect());
+
+    std::vector<unsigned char> handshake;
+    m.m_running = true;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    while (std::chrono::steady_clock::now() < end && !glue.popReceived(handshake)) {
+        m.update();
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    m.m_running = false;
+    munit_assert_true(m.m_bridge->isConnected());
+    munit_assert_size(handshake.size(), >, 0);
+    munit_assert_int64(m.m_bridge->m_last_handshake, >, 0);
+    glue.finalise();
+    m.finalise();
+
+    // The app's Nostr key is kept, so the glue can keep addressing it across restarts
+    bsx::BSXModule restarted;
+    restarted.m_bridge_enabled = false;
+    munit_assert(0 == initialise_with(restarted, nostr_config));
+    link = dynamic_cast<bsx::nostr::NostrTransport *>(restarted.m_bridge.get());
+    munit_assert_not_null(link);
+    munit_assert_string_equal(link->pubkey().c_str(), app_pubkey.c_str());
+    restarted.finalise();
+
+    secp256k1_context_destroy(ctx);
     std::filesystem::remove_all(dir);
     return MUNIT_OK;
 }
@@ -2990,6 +3098,7 @@ static MunitTest tests[] = {
      NULL},
     {(char *)"test_chain_work_without_the_glue", test_chain_work_without_the_glue, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"test_nostr_bridge", test_nostr_bridge, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {NULL, NULL, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL}};
 
 extern "C" const MunitTest *get_module_tests() { return tests; }

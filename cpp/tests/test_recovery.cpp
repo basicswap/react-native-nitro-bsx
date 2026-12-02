@@ -1012,8 +1012,8 @@ static void connect(AskModule &m, int64_t handshake_at) NO_THREAD_SAFETY_ANALYSI
 static void connect(AskModule &m, int64_t handshake_at)
 {
     BSX_SCOPED_LOCK lock(m.m_mtx_db);
-    m.m_bridge.m_state = 1;
-    m.m_bridge.m_last_handshake = handshake_at;
+    m.m_bridge->m_state = 1;
+    m.m_bridge->m_last_handshake = handshake_at;
     m.checkSwapRecoveryAsk();
 }
 
@@ -1085,7 +1085,7 @@ MunitResult test_recovery_asks_after_a_restore(const MunitParameter params[], vo
     munit_assert_true(answered(m));
 
     m.m_bridge_enabled = false;
-    m.m_bridge.m_state = 0;
+    m.m_bridge->m_state = 0;
     app.finalise();
     m.finalise();
     return MUNIT_OK;
@@ -1103,7 +1103,7 @@ MunitResult test_recovery_asks_after_a_host_restore(const MunitParameter params[
     connect(m, 200);
     munit_assert_int(m.m_asked, ==, 1);
     m.m_bridge_enabled = false;
-    m.m_bridge.m_state = 0;
+    m.m_bridge->m_state = 0;
     m.finalise();
 
     // A later start with another birthday keeps where the scans began
@@ -1152,7 +1152,7 @@ MunitResult test_recovery_skipped_scans_and_asks_nothing(const MunitParameter pa
     connect(m, 100);
     munit_assert_int(m.m_asked, ==, 0);
     m.m_bridge_enabled = false;
-    m.m_bridge.m_state = 0;
+    m.m_bridge->m_state = 0;
     m.finalise();
     return MUNIT_OK;
 }

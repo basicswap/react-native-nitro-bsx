@@ -213,6 +213,18 @@ int Bridge::sendFrame(int opcode, const unsigned char *payload, size_t len)
     return m_transport->send(frame.data(), frame.size()) == SendResult::OK ? 0 : 1;
 }
 
+bool Bridge::maintain(int64_t now)
+{
+    if (now - m_last_connection_attempt <= 5) {
+        return false;
+    }
+    finalise();
+    if (0 != connect()) {
+        LOGW("network.connect failed.");
+    }
+    return true;
+}
+
 bool Bridge::hasReceived()
 {
     BSX_SCOPED_LOCK lock(m_mtx_received);

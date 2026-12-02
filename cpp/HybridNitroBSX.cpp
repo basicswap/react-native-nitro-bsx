@@ -856,8 +856,8 @@ std::shared_ptr<AnyMap> HybridNitroBSX::getSettings()
     refuseWhileStarting("getSettings");
     auto rvo = AnyMap::make();
     rvo->setString("bridge_pubkey", bsx::hex_str(m_settings.m_bridge_pubkey));
-    rvo->setString("bridge_host", m_bridge.m_host);
-    rvo->setInt64("bridge_port", m_bridge.m_port);
+    rvo->setString("bridge_host", m_settings.m_bridge_host);
+    rvo->setInt64("bridge_port", m_settings.m_bridge_port);
     return rvo;
 }
 

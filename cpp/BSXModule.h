@@ -33,6 +33,9 @@
 #include <vector>
 
 namespace bsx {
+namespace nostr {
+class NostrTransport;
+}
 namespace xmr {
 class AccountWallet;
 }
@@ -333,6 +336,10 @@ class BSXSettings {
     int m_bridge_port{9002};
     bool m_bridge_use_ssl{false};
     TlsOptions m_bridge_tls_options;
+    bool m_bridge_nostr{false};
+    std::vector<std::string> m_nostr_relays{"wss://relay.primal.net", "wss://nos.lol",
+                                            "wss://relay.damus.io", "wss://relay.momostr.pink",
+                                            "wss://nostr.mom"};
 };
 
 class BSXModule : public BSXContext, public BSXDB {
@@ -1193,7 +1200,8 @@ class BSXModule : public BSXContext, public BSXDB {
     virtual int getNewKey(std::vector<unsigned char> &key) { return 1; };
     BSXSettings m_settings;
 
-    Bridge m_bridge;
+    // Never null: a websocket until initialise picks from m_settings
+    std::unique_ptr<BridgeLink> m_bridge;
     bool m_bridge_enabled{true};
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_starting{false};
@@ -1507,6 +1515,9 @@ class BSXModule : public BSXContext, public BSXDB {
     void settleChainAnchor(CoinInterface &c_i, int64_t now) REQUIRES(m_mtx_swap_state, m_mtx_db);
     void refuseChainAnchor(CoinInterface &c_i, const AnchorCheck &check) REQUIRES(m_mtx_db);
     void updateBridge(int64_t now);
+    int configureNostrBridge(nostr::NostrTransport &link, const CertVerifier &cert_verifier);
+    // The app's Nostr key, made on first use; random, so nothing links it to the wallet
+    int nostrKey(secure_bytes &key);
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
     std::atomic<uint64_t> m_update_fiber{0};
 #else

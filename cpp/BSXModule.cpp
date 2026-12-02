@@ -17,6 +17,7 @@
 #include "messages_npb.h"
 #include "mnemonic/mnemonic.h"
 #include "network/ca_roots.h"
+#include "network/nostr_transport.h"
 #include "network/pem.h"
 #include "schema.h"
 #include "smsg.h"
@@ -195,7 +196,8 @@ static int requireServerIdentity(bool required, int chain_type, const std::strin
 BSXModule::BSXModule() : m_main_key(*this)
 {
     BSXDB::m_time = std::make_shared<TimeKeeper>();
-    m_bridge.m_time = m_time;
+    m_bridge = std::make_unique<Bridge>();
+    m_bridge->m_time = m_time;
 }
 
 BSXModule::~BSXModule() { finalise(); }
@@ -522,6 +524,36 @@ int BSXModule::initialiseModule(bool start_thread)
                 }
                 notePins(m_settings.m_bridge_host, (uint16_t)m_settings.m_bridge_port,
                          std::move(pins));
+            }
+            if (j.contains("bridge_transport")) {
+                const std::string transport = j["bridge_transport"].get<std::string>();
+                if (transport != "nostr" && transport != "websocket") {
+                    LOGE("BSXModule::initialise: Unknown bridge_transport %s", transport.c_str());
+                    return 1;
+                }
+                m_settings.m_bridge_nostr = transport == "nostr";
+                LOGD("Bridge transport setting: %s", transport.c_str());
+            }
+            if (j.contains("nostr_relays")) {
+                std::vector<std::string> relays;
+                for (const auto &entry : j["nostr_relays"]) {
+                    const std::string url = entry.get<std::string>();
+                    std::string host, path, str_error;
+                    uint16_t port{0};
+                    bool use_ssl{false};
+                    if (0 != nostr::parseRelayUrl(url, host, port, path, use_ssl, str_error)) {
+                        LOGE("BSXModule::initialise: Invalid nostr relay %s: %s", url.c_str(),
+                             str_error.c_str());
+                        return 1;
+                    }
+                    relays.push_back(url);
+                }
+                if (relays.empty()) {
+                    LOGE("BSXModule::initialise: nostr_relays is empty");
+                    return 1;
+                }
+                m_settings.m_nostr_relays = std::move(relays);
+                LOGD("Nostr relays setting: %zu", m_settings.m_nostr_relays.size());
             }
             if (j.contains("debug_rpc_port")) {
                 m_settings.m_debug_rpc_port = j["debug_rpc_port"].get<size_t>();
@@ -921,23 +953,35 @@ int BSXModule::initialiseModule(bool start_thread)
          config_ms, db_ms, key_ms, swaps_ms, block_index_ms, anchors_ms, electrum_ms,
          starts.size());
 
-    m_bridge.m_host = m_settings.m_bridge_host;
-    m_bridge.m_port = m_settings.m_bridge_port;
-    m_bridge.m_use_ssl = m_settings.m_bridge_use_ssl;
-    m_bridge.m_tls_options = m_settings.m_bridge_tls_options;
-    if (m_bridge.m_use_ssl && 0 != applyTrustAnchors(m_bridge.m_host, (uint16_t)m_bridge.m_port,
-                                                     m_bridge.m_tls_options)) {
-        LOGE("Unable to load trust anchors for the glue");
-        return 1;
-    }
-
-    m_bridge.setCertVerifier([this](const std::string &host, uint16_t port,
-                                    const std::vector<unsigned char> &fingerprint,
-                                    bool chain_valid) {
+    const CertVerifier cert_verifier = [this](const std::string &host, uint16_t port,
+                                              const std::vector<unsigned char> &fingerprint,
+                                              bool chain_valid) {
         return verifyServerCert(host, port, fingerprint, chain_valid);
-    });
-    m_bridge.setStateCallback([this](bool connected) { notifyBridgeState(connected); });
-    m_bridge.setProxy(m_settings.m_proxy);
+    };
+    if (m_settings.m_bridge_nostr) {
+        auto link = std::make_unique<nostr::NostrTransport>(m_ctx, m_time);
+        if (0 != configureNostrBridge(*link, cert_verifier)) {
+            LOGE("Unable to set up the Nostr link to the glue");
+            return 1;
+        }
+        m_bridge = std::move(link);
+    } else {
+        auto link = std::make_unique<Bridge>();
+        link->m_time = m_time;
+        link->m_host = m_settings.m_bridge_host;
+        link->m_port = m_settings.m_bridge_port;
+        link->m_use_ssl = m_settings.m_bridge_use_ssl;
+        link->m_tls_options = m_settings.m_bridge_tls_options;
+        if (link->m_use_ssl &&
+            0 != applyTrustAnchors(link->m_host, (uint16_t)link->m_port, link->m_tls_options)) {
+            LOGE("Unable to load trust anchors for the glue");
+            return 1;
+        }
+        link->setCertVerifier(cert_verifier);
+        link->setProxy(m_settings.m_proxy);
+        m_bridge = std::move(link);
+    }
+    m_bridge->setStateCallback([this](bool connected) { notifyBridgeState(connected); });
 
     m_startup_bridge = start_thread && m_bridge_enabled;
     notifyStartup(m_startup_bridge ? "bridge" : "ready");
@@ -947,7 +991,7 @@ int BSXModule::initialiseModule(bool start_thread)
     if (start_thread) {
         m_running.store(true);
         m_threads.push_back(CoopThread(&BSXModule::mainLoop, this));
-    } else if (m_bridge_enabled && (rv = m_bridge.connect()) != 0) {
+    } else if (m_bridge_enabled && (rv = m_bridge->connect()) != 0) {
         LOGW("Bridge connect failed: %d, retrying from the main loop", rv);
     }
 
@@ -977,7 +1021,7 @@ int BSXModule::finalise()
     m_threads.clear();
     {
         BSX_SCOPED_LOCK lock(m_mtx_swap_state);
-        m_bridge.finalise();
+        m_bridge->finalise();
         m_deposit_scans.clear();
         m_deposit_scans_started = false;
         m_deposit_watches.clear();
@@ -3740,7 +3784,7 @@ int BSXModule::processHandshake(const std::vector<unsigned char> &msg_id,
         }
     }
     storeCoreTokens(handshake.core_tokens, msg_id);
-    m_bridge.m_state = 1;
+    m_bridge->m_state = 1;
 
     return 0;
 }
@@ -5630,7 +5674,7 @@ int BSXModule::requestSwap(SwapOptions &swap_options, SwapRequestReturn &srr)
     const bool handshaken = handshakeReady(10000);
     {
         BSX_SCOPED_LOCK2(m_mtx_swap_state, m_mtx_db);
-        if (!m_bridge.isConnected()) {
+        if (!m_bridge->isConnected()) {
             srr.m_str_error = "Not connected to server";
             LOGE("requestSwap - %s.", srr.m_str_error.c_str());
             return 1;
@@ -5789,7 +5833,7 @@ int BSXModule::requestSwap(SwapOptions &swap_options, SwapRequestReturn &srr)
 
     if (rv == 0) {
         LOGD("Sending swap request %s", hex_str(request_id).c_str());
-        if (0 != m_bridge.send(smsg_msg)) {
+        if (0 != m_bridge->send(smsg_msg)) {
             srr.m_str_error = "Failed to send the swap request";
             LOGE("requestSwap - %s.", srr.m_str_error.c_str());
             if (0 == openDB()) {
@@ -5878,7 +5922,7 @@ int BSXModule::requestWalletSwap(SwapOptions &swap_options, SwapRequestReturn &s
         return 1;
     }
     // Before the change key is taken: a request refused here would leave it unused
-    if (!m_bridge.isConnected()) {
+    if (!m_bridge->isConnected()) {
         srr.m_str_error = "Not connected to server";
         return 1;
     }
@@ -7000,7 +7044,7 @@ int BSXModule::getSwapRequestInfo(nlohmann::json &sri, const std::vector<unsigne
 
 int BSXModule::getInfo(nlohmann::json &ji)
 {
-    ji["connected"] = m_bridge.isConnected();
+    ji["connected"] = m_bridge->isConnected();
     ji["protocol_version"] = connectionProtocolVersion();
     std::vector<unsigned char> identity_pubkey;
     if (0 == getIdentityPubkey(identity_pubkey) && identity_pubkey.size() == 33) {
@@ -8180,7 +8224,7 @@ void BSXModule::rotateElectrumServers(CoinInterface &c_i, int64_t now)
             continue;
         }
         // Every server down at once is the device offline, not the servers
-        const bool network_up = m_bridge.isConnected() ||
+        const bool network_up = m_bridge->isConnected() ||
                                 std::any_of(servers.begin(), servers.end(), [&](const auto &other) {
                                     return other != client && other->active() && other->live(now);
                                 });
@@ -8845,7 +8889,7 @@ int BSXModule::resetState(nlohmann::json &jr)
         m_last_polled = 0;
 
         // Force a new handshake: the chain anchor is only ever set from its reply.
-        m_bridge.finalise();
+        m_bridge->finalise();
 
         // Before the blockindex rows are dropped, so no half loaded index survives.
         for (auto &c_i : coinInterfaces()) {
@@ -19147,23 +19191,61 @@ void BSXModule::requestHeaderRoots(int64_t now)
     }
 }
 
+int BSXModule::nostrKey(secure_bytes &key)
+{
+    BSX_SCOPED_LOCK lock(m_mtx_db);
+    if (0 != openDB()) {
+        return 1;
+    }
+    std::string stored;
+    int rv = 0;
+    if (0 != getKVString(NOSTR_KEY_KEY, stored) || 0 != decode_hex(key, stored) ||
+        key.size() != 32 || !secp256k1_ec_seckey_verify(m_ctx, key.data())) {
+        key.resize(32);
+        do {
+            rv = get_strong_random_bytes(key.data(), key.size());
+        } while (rv == 0 && !secp256k1_ec_seckey_verify(m_ctx, key.data()));
+        if (rv == 0) {
+            rv = setKVString(NOSTR_KEY_KEY, hex_str(key.data(), key.size()));
+        }
+    }
+    closeDB();
+    return rv;
+}
+
+int BSXModule::configureNostrBridge(nostr::NostrTransport &link, const CertVerifier &cert_verifier)
+{
+    if (m_settings.m_bridge_pubkey.size() != 33) {
+        LOGE("Bridge pubkey is not set");
+        return 1;
+    }
+    nostr::TransportOptions options;
+    options.relays = m_settings.m_nostr_relays;
+    options.proxy = m_settings.m_proxy;
+    options.cert_verifier = cert_verifier;
+    options.prepare_tls = [this](const std::string &host, uint16_t port, TlsOptions &tls) {
+        return applyTrustAnchors(host, port, tls);
+    };
+    if (0 != nostr::derivedXonlyPubkey(options.peer_pubkey, m_ctx,
+                                       m_settings.m_bridge_pubkey.data()) ||
+        0 != nostrKey(options.seckey)) {
+        return 1;
+    }
+    return link.configure(options);
+}
+
 void BSXModule::updateBridge(int64_t now)
 {
     if (!m_bridge_enabled) {
         return;
     }
-    if (m_running && !m_bridge.isConnected()) {
-        // TODO: Drain m_bridge.m_receive first?
-        if (now - m_bridge.m_last_connection_attempt > 5) {
-            m_bridge.finalise();
-            if (0 != m_bridge.connect()) {
-                LOGW("network.connect failed.");
-            }
+    if (m_running && !m_bridge->isConnected()) {
+        if (m_bridge->maintain(now)) {
             endBridgeStartup();
         }
         return;
     }
-    while (m_running && m_bridge.hasReceived()) {
+    while (m_running && m_bridge->hasReceived()) {
         BSX_SCOPED_LOCK2(m_mtx_swap_state, m_mtx_db);
         try {
             processMessage();
@@ -19171,11 +19253,11 @@ void BSXModule::updateBridge(int64_t now)
             LOGE("processMessage: dropped malformed message: %s", e.what());
         }
     }
-    if (!m_running || m_bridge.m_state != 0) {
+    if (!m_running || m_bridge->m_state != 0) {
         return;
     }
     // The reply is a round trip away, and older glues score a repeat handshake
-    if (now - m_bridge.m_last_handshake < HANDSHAKE_RESEND_SECONDS) {
+    if (now - m_bridge->m_last_handshake < HANDSHAKE_RESEND_SECONDS) {
         return;
     }
     npb::Handshake msg;
@@ -19198,7 +19280,7 @@ void BSXModule::updateBridge(int64_t now)
         LOGE("sendMessage failed.");
         return;
     }
-    m_bridge.m_last_handshake = now;
+    m_bridge->m_last_handshake = now;
 }
 
 void BSXModule::update()
@@ -19412,10 +19494,10 @@ bool BSXModule::handshakeReady(int wait_ms)
         wait_ms = 0;
     }
 #endif
-    for (int waited = 0; waited < wait_ms && m_running && m_bridge.m_state == 0; waited += 100) {
+    for (int waited = 0; waited < wait_ms && m_running && m_bridge->m_state == 0; waited += 100) {
         coopPause(100);
     }
-    return m_bridge.m_state != 0;
+    return m_bridge->m_state != 0;
 }
 
 int BSXModule::connectionProtocolVersion() const
@@ -19468,7 +19550,7 @@ int BSXModule::sendMessage(const npb::NonProtobuf &msg, std::vector<unsigned cha
              hex_str(sent_id, sizeof(sent_id)).c_str());
     }
 
-    return m_bridge.send(smsg_msg);
+    return m_bridge->send(smsg_msg);
 }
 
 // How far this device's clock may run ahead of the glue's before a message counts as expired
@@ -19505,7 +19587,7 @@ int BSXModule::decodeGlueMessage(std::vector<unsigned char> &msg_id,
 int BSXModule::processMessage()
 {
     std::vector<unsigned char> msg_id, data, encoded_data;
-    if (!m_bridge.popReceived(encoded_data)) {
+    if (!m_bridge->popReceived(encoded_data)) {
         return 1;
     }
     int rv = decodeGlueMessage(msg_id, data, encoded_data, true);
@@ -20496,8 +20578,8 @@ int BSXModule::swapRecoveryPending(bool &pending, size_t &queued)
 
 void BSXModule::checkSwapRecoveryAsk()
 {
-    if (!m_bridge_enabled || m_bridge.m_state == 0 ||
-        m_swap_recovery_asked_for == m_bridge.m_last_handshake || !m_deposit_scans_started ||
+    if (!m_bridge_enabled || m_bridge->m_state == 0 ||
+        m_swap_recovery_asked_for == m_bridge->m_last_handshake || !m_deposit_scans_started ||
         !m_deposit_scans.empty() || 0 != openDB()) {
         return;
     }
@@ -20506,7 +20588,7 @@ void BSXModule::checkSwapRecoveryAsk()
     const int rv_answered = getKVInt(SWAP_RECOVERY_ANSWERED_KEY, answered);
     closeDB();
     if (rv_birthday != 0 || rv_answered != 2) {
-        m_swap_recovery_asked_for = m_bridge.m_last_handshake;
+        m_swap_recovery_asked_for = m_bridge->m_last_handshake;
         return;
     }
     std::string str_error;
@@ -20514,7 +20596,7 @@ void BSXModule::checkSwapRecoveryAsk()
         LOGW("Swap recovery: not asked: %s", str_error.c_str());
         return;
     }
-    m_swap_recovery_asked_for = m_bridge.m_last_handshake;
+    m_swap_recovery_asked_for = m_bridge->m_last_handshake;
     LOGI("Swap recovery: asked the server for this app's open swaps");
 }
 

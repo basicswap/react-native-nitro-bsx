@@ -202,15 +202,46 @@ int NostrTransport::connect()
     for (const std::string &url : m_options.relays) {
         auto relay = std::make_unique<Relay>(url);
         relay->m_tls_options = m_options.tls_options;
+        std::string host, path, str_error;
+        uint16_t port{0};
+        bool use_ssl{false};
+        if (0 != parseRelayUrl(url, host, port, path, use_ssl, str_error) ||
+            (use_ssl && m_options.prepare_tls &&
+             0 != m_options.prepare_tls(host, port, relay->m_tls_options))) {
+            LOGW("Nostr relay %s left out: %s", url.c_str(),
+                 str_error.empty() ? "no trust anchors" : str_error.c_str());
+            continue;
+        }
         relay->setProxy(m_options.proxy);
         relay->setCertVerifier(m_options.cert_verifier);
         m_relays.push_back(std::move(relay));
+    }
+    if (m_relays.empty()) {
+        return 1;
     }
     m_running = true;
     for (size_t i = 0; i < m_relays.size(); ++i) {
         m_threads.emplace_back(&NostrTransport::supervise, this, i);
     }
     return 0;
+}
+
+bool NostrTransport::maintain(int64_t now)
+{
+    if (m_running) {
+        // Every relay lost: the glue gets a fresh handshake, as after a websocket reconnect
+        m_state = 0;
+        m_last_handshake = 0;
+        return false;
+    }
+    if (now - m_last_connect_attempt <= 5) {
+        return false;
+    }
+    m_last_connect_attempt = now;
+    if (0 != connect()) {
+        LOGW("NostrTransport: no relay could be used.");
+    }
+    return true;
 }
 
 int NostrTransport::finalise()
@@ -227,6 +258,8 @@ int NostrTransport::finalise()
     }
     m_relays.clear();
     updateConnected();
+    m_state = 0;
+    m_last_handshake = 0;
     BSX_SCOPED_LOCK lock(m_mtx_received);
     m_received.clear();
     return 0;

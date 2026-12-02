@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "network/bridge_link.h"
 #include "network/transport.h"
 #include "network/websocket.h"
 #include "support/coop.h"
@@ -70,18 +71,18 @@ class CircularBuffer {
 // The websocket connection to the glue server: the module's own codec over a
 // Transport, so wss:// gets the same certificate handling as the electrum
 // clients.
-class Bridge : public TimeBase {
+class Bridge : public BridgeLink {
   public:
-    int finalise();
-    int connect();
-    int send(const std::vector<unsigned char> &msg);
-    bool isConnected() const { return m_connected; }
-    bool hasReceived();
-    bool popReceived(std::vector<unsigned char> &msg);
+    ~Bridge() override { finalise(); }
+    int finalise() override;
+    int connect() override;
+    int send(const std::vector<unsigned char> &msg) override;
+    bool isConnected() const override { return m_connected; }
+    bool hasReceived() override;
+    bool popReceived(std::vector<unsigned char> &msg) override;
+    bool maintain(int64_t now) override;
     void setCertVerifier(CertVerifier verifier) { m_cert_verifier = std::move(verifier); }
     void setProxy(const ProxyOptions &proxy) { m_proxy = proxy; }
-    // Called on a change only, from whichever thread made it.
-    void setStateCallback(std::function<void(bool)> cb) { m_on_state = std::move(cb); }
 
     std::string m_host{"127.0.0.1"};
     int m_port{9002};
@@ -89,8 +90,6 @@ class Bridge : public TimeBase {
     TlsOptions m_tls_options;
     ProxyOptions m_proxy;
     int64_t m_last_connection_attempt{0};
-    int64_t m_last_handshake{0};
-    std::atomic<int> m_state{0};
 
   private:
     void listener();
@@ -101,7 +100,6 @@ class Bridge : public TimeBase {
     void resetAssembler();
 
     CertVerifier m_cert_verifier;
-    std::function<void(bool)> m_on_state;
     std::unique_ptr<Transport> m_transport;
     CoopThread m_listener_thread;
     std::atomic<bool> m_running{false};
