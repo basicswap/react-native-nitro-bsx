@@ -249,6 +249,8 @@ class ViewKeyChain {
     virtual void dropSweep(int64_t id) = 0;
     // The depth at which an output can be spent.
     virtual uint64_t spendableDepth() const = 0;
+    // The block count depths are taken from: 0 until the anchor is verified, and capped by the clock.
+    virtual uint64_t trustedCount() const = 0;
     // A spend of n_inputs to n_outputs, change included, at the chain's rate.
     virtual int estimateFee(uint64_t &fee, size_t n_inputs, size_t n_outputs,
                             uint32_t priority = 0) const = 0;

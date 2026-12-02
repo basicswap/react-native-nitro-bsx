@@ -198,6 +198,7 @@ int AccountWallet::reconcile(ViewKeyChain &chain)
     }
     const int64_t scanned = chain.scannedHeight();
     const int64_t depth = (int64_t)chain.spendableDepth();
+    const int64_t trusted = (int64_t)chain.trustedCount();
     std::map<OutPoint, XmrWalletOutput> stored;
     for (const auto &o : m_outputs) {
         stored[{o.m_txid, o.m_txout_n}] = o;
@@ -225,7 +226,7 @@ int AccountWallet::reconcile(ViewKeyChain &chain)
         if (f != found.end()) {
             o.m_key_image = f->second.m_key_image;
         }
-        if (o.m_unlock_time == 0 && scanned >= 0 && o.m_height + depth <= scanned + 1) {
+        if (o.m_unlock_time == 0 && o.m_height + depth <= trusted) {
             spendable.insert(outpoint);
         }
         const auto was = stored.find(outpoint);

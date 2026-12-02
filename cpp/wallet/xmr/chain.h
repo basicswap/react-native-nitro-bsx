@@ -61,6 +61,7 @@ class Chain : public ViewKeyChain {
     ViewKeySweep sweep(int64_t id) const override;
     void dropSweep(int64_t id) override;
     uint64_t spendableDepth() const override;
+    uint64_t trustedCount() const override;
     int estimateFee(uint64_t &fee, size_t n_inputs, size_t n_outputs,
                     uint32_t priority = 0) const override;
     int feePerKb(uint64_t &rate) const override;
@@ -92,8 +93,6 @@ class Chain : public ViewKeyChain {
     uint64_t m_cache_margin{720};
 
   private:
-    // The block count depths are taken from: 0 until the anchor is verified, and capped by the clock.
-    uint64_t trustedCount() const;
     void refresh(int64_t now);
     void handle(const DaemonResponse &response, int64_t now);
     bool handleResult(const DaemonResponse &response);
