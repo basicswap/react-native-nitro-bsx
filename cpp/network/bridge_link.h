@@ -31,6 +31,8 @@ class BridgeLink : public TimeBase {
     virtual bool popReceived(std::vector<unsigned char> &msg) = 0;
     // Each main loop pass while disconnected: true when it started a connection attempt
     virtual bool maintain(int64_t now) = 0;
+    // A link with no connection to lose leaves the glue nothing to notice an app gone by
+    virtual bool wantsKeepalive() const { return false; }
 
     // Called on a change only, from whichever thread made it
     void setStateCallback(std::function<void(bool)> cb) { m_on_state = std::move(cb); }

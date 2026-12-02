@@ -416,6 +416,10 @@ static int get_map(const std::vector<Field> *&out, const NonProtobuf *instance)
         out = &CoreTokens_map;
         return 0;
     }
+    if (typeid(*instance) == typeid(KeepAlive)) {
+        out = &KeepAlive_map;
+        return 0;
+    }
 
     return 1;
 }

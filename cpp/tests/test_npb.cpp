@@ -877,6 +877,14 @@ MunitResult test_core_tokens(const MunitParameter params[], void *data)
     munit_assert(0 == read_tokens.from_bytes(bytes.data(), bytes.size()));
     munit_assert_int64(read_tokens.balance, ==, 5000000000);
 
+    bsx::npb::KeepAlive keepalive;
+    keepalive.handshake_required = 1;
+    munit_assert_int(keepalive.messageType(), ==, bsx::npb::GLUE_KEEPALIVE);
+    munit_assert(0 == keepalive.to_bytes(bytes));
+    bsx::npb::KeepAlive read_keepalive;
+    munit_assert(0 == read_keepalive.from_bytes(bytes.data(), bytes.size()));
+    munit_assert_int(read_keepalive.handshake_required, ==, 1);
+
     // Each fee laid out as its fee output would be, then the tokens
     bsx::npb::CoreTokenFee fee;
     fee.fee.payer = bsx::npb::FEE_PARTY_APP;

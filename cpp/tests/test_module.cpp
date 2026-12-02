@@ -16,6 +16,7 @@
 #include "network/ca_roots.h"
 #include "network/nostr_transport.h"
 #include "node_client.h"
+#include "smsg.h"
 #include "util/int.h"
 #include "util/log.h"
 #include "util/random.h"
@@ -2935,6 +2936,14 @@ MunitResult test_chain_work_without_the_glue(const MunitParameter params[], void
     return MUNIT_OK;
 }
 
+// No module thread runs, so nothing contends for the private m_mtx_swap_state
+static int dispatchAsGlue(bsx::BSXModule &m,
+                          const std::vector<unsigned char> &msg) NO_THREAD_SAFETY_ANALYSIS
+{
+    BSX_SCOPED_LOCK lock(m.m_mtx_db);
+    return m.dispatchMessage(std::vector<unsigned char>(28, 1), msg);
+}
+
 static MunitResult test_nostr_bridge(const MunitParameter params[], void *data)
 {
     const std::string dir = "/tmp/mbsx_unittests_nostr_bridge";
@@ -3012,8 +3021,37 @@ static MunitResult test_nostr_bridge(const MunitParameter params[], void *data)
     }
     m.m_running = false;
     munit_assert_true(m.m_bridge->isConnected());
-    munit_assert_size(handshake.size(), >, 0);
     munit_assert_int64(m.m_bridge->m_last_handshake, >, 0);
+    const auto glueReads = [&](const std::vector<unsigned char> &smsg_msg) {
+        std::vector<unsigned char> decoded, pk_from;
+        munit_assert_int(
+            0, ==, bsx::smsg::decrypt(decoded, pk_from, std::span(glue_seckey), smsg_msg, &m));
+        munit_assert_size(decoded.size(), >, 0);
+        return decoded[0];
+    };
+    munit_assert_int(glueReads(handshake), ==, bsx::npb::GLUE_HANDSHAKE);
+
+    // Answered, the module keeps the glue's client alive over the connectionless link
+    m.m_bridge->m_state = 1;
+    m.m_settings.m_keepalive_seconds = 1;
+    std::vector<unsigned char> keepalive;
+    m.m_running = true;
+    const auto keepalive_end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < keepalive_end && !glue.popReceived(keepalive)) {
+        m.update();
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    m.m_running = false;
+    munit_assert_size(keepalive.size(), >, 0);
+    munit_assert_int(glueReads(keepalive), ==, bsx::npb::GLUE_KEEPALIVE);
+
+    bsx::npb::KeepAlive ask;
+    ask.handshake_required = 1;
+    std::vector<unsigned char> ask_msg{bsx::npb::GLUE_KEEPALIVE};
+    munit_assert_int(0, ==, ask.to_bytes(ask_msg, true));
+    munit_assert_int(0, ==, dispatchAsGlue(m, ask_msg));
+    munit_assert_int(m.m_bridge->m_state, ==, 0);
+    munit_assert_int64(m.m_bridge->m_last_handshake, ==, 0);
     glue.finalise();
     m.finalise();
 

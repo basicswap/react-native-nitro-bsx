@@ -87,6 +87,7 @@ class NostrTransport : public BridgeLink {
     bool hasReceived() override;
     bool popReceived(std::vector<unsigned char> &msg) override;
     bool maintain(int64_t now) override;
+    bool wantsKeepalive() const override { return true; }
     const std::string &pubkey() const { return m_pubkey; }
 
     static constexpr size_t MAX_RECEIVED{32};

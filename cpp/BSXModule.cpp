@@ -555,6 +555,16 @@ int BSXModule::initialiseModule(bool start_thread)
                 m_settings.m_nostr_relays = std::move(relays);
                 LOGD("Nostr relays setting: %zu", m_settings.m_nostr_relays.size());
             }
+            if (j.contains("keepalive_seconds")) {
+                const int64_t keepalive_seconds = j["keepalive_seconds"].get<int64_t>();
+                if (keepalive_seconds < 1) {
+                    LOGE("BSXModule::initialise: Invalid keepalive_seconds %" PRId64,
+                         keepalive_seconds);
+                    return 1;
+                }
+                m_settings.m_keepalive_seconds = keepalive_seconds;
+                LOGD("Keepalive seconds setting: %" PRId64, m_settings.m_keepalive_seconds);
+            }
             if (j.contains("debug_rpc_port")) {
                 m_settings.m_debug_rpc_port = j["debug_rpc_port"].get<size_t>();
                 LOGD("Debug RPC port setting: %zu", m_settings.m_debug_rpc_port);
@@ -3786,6 +3796,22 @@ int BSXModule::processHandshake(const std::vector<unsigned char> &msg_id,
     storeCoreTokens(handshake.core_tokens, msg_id);
     m_bridge->m_state = 1;
 
+    return 0;
+}
+
+int BSXModule::processKeepAlive(const std::vector<unsigned char> &msg_id,
+                                const std::vector<unsigned char> &data)
+{
+    npb::KeepAlive message;
+    if (0 != message.from_bytes(data.data() + 1, data.size() - 1)) {
+        LOGE("processKeepAlive failed to decode KeepAlive");
+        return 4;
+    }
+    if (message.handshake_required) {
+        LOGI("The glue asked for a fresh handshake");
+        m_bridge->m_state = 0;
+        m_bridge->m_last_handshake = 0;
+    }
     return 0;
 }
 
@@ -19253,7 +19279,11 @@ void BSXModule::updateBridge(int64_t now)
             LOGE("processMessage: dropped malformed message: %s", e.what());
         }
     }
-    if (!m_running || m_bridge->m_state != 0) {
+    if (!m_running) {
+        return;
+    }
+    if (m_bridge->m_state != 0) {
+        sendKeepAlive(now);
         return;
     }
     // The reply is a round trip away, and older glues score a repeat handshake
@@ -19281,6 +19311,20 @@ void BSXModule::updateBridge(int64_t now)
         return;
     }
     m_bridge->m_last_handshake = now;
+    m_last_keepalive = now;
+}
+
+void BSXModule::sendKeepAlive(int64_t now)
+{
+    if (!m_bridge->wantsKeepalive() || now - m_last_keepalive < m_settings.m_keepalive_seconds) {
+        return;
+    }
+    npb::KeepAlive msg;
+    if (0 != sendMessage(msg)) {
+        LOGW("sendKeepAlive: not sent");
+        return;
+    }
+    m_last_keepalive = now;
 }
 
 void BSXModule::update()
@@ -20696,6 +20740,8 @@ int BSXModule::dispatchMessage(const std::vector<unsigned char> &msg_id,
         processCoinPrices(msg_id, data);
     } else if (data[0] == npb::GLUE_CORE_TOKENS) {
         processCoreTokens(msg_id, data);
+    } else if (data[0] == npb::GLUE_KEEPALIVE) {
+        processKeepAlive(msg_id, data);
     } else if (data[0] == npb::GLUE_PRIVATE_OFFER || data[0] == npb::GLUE_BRIDGED_OFFER) {
         processOffer(msg_id, data);
     } else if (data[0] == npb::GLUE_HEADER_ROOT) {

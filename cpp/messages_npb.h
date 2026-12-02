@@ -65,6 +65,7 @@ enum MessageTypes {
     GLUE_SWAP_RECOVERY = 122,           // server -> node
     GLUE_SWAP_ENDED = 123,              // node -> server
     GLUE_CORE_TOKENS = 124,             // server -> node
+    GLUE_KEEPALIVE = 125,               // node <-> server
 };
 
 constexpr int SETTINGS_VERSION_FEE_TX = 3;
@@ -576,6 +577,16 @@ class CoreTokens : public NonProtobuf {
 };
 const static std::vector<Field> CoreTokens_map = {
     {Field(1, (void *NonProtobuf::*)&CoreTokens::balance, NPB_INT, NPB_INT64)},
+};
+
+// From the node on a link with no connection to lose (Nostr); from the server to ask for a handshake
+class KeepAlive : public NonProtobuf {
+  public:
+    int messageType() const override { return GLUE_KEEPALIVE; };
+    int handshake_required{0};
+};
+const static std::vector<Field> KeepAlive_map = {
+    {Field(1, (void *NonProtobuf::*)&KeepAlive::handshake_required, NPB_INT, 0)},
 };
 
 class SwapEnded : public NonProtobuf {
