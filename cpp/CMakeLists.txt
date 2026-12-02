@@ -123,6 +123,8 @@ set(cpp_source_files
     network/bridge.cpp
     network/ca_roots.cpp
     network/http_client.cpp
+    network/nostr_event.cpp
+    network/nostr_relay.cpp
     network/pem.cpp
     network/socks5.cpp
     network/tls_transport.cpp

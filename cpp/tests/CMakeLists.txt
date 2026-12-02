@@ -26,6 +26,7 @@ set(test_source_files
     test_socks5.cpp
     test_tor.cpp
     test_websocket.cpp
+    test_nostr.cpp
     test_other.cpp
     test_smsg.cpp
     test_litecoin.cpp

@@ -41,6 +41,7 @@ extern "C" const MunitTest *get_tls_tests();
 extern "C" const MunitTest *get_socks5_tests();
 extern "C" const MunitTest *get_tor_tests();
 extern "C" const MunitTest *get_websocket_tests();
+extern "C" const MunitTest *get_nostr_tests();
 extern "C" const MunitTest *get_smsg_tests();
 extern "C" const MunitTest *get_non_protobuf_tests();
 extern "C" const MunitTest *get_module_tests();
@@ -98,6 +99,7 @@ static MunitSuite network_group[] = {
     {(char *)"", const_cast<MunitTest *>(get_socks5_tests()), NULL, 1, MUNIT_SUITE_OPTION_NONE},
     {(char *)"", const_cast<MunitTest *>(get_tor_tests()), NULL, 1, MUNIT_SUITE_OPTION_NONE},
     {(char *)"", const_cast<MunitTest *>(get_websocket_tests()), NULL, 1, MUNIT_SUITE_OPTION_NONE},
+    {(char *)"", const_cast<MunitTest *>(get_nostr_tests()), NULL, 1, MUNIT_SUITE_OPTION_NONE},
     {(char *)"", const_cast<MunitTest *>(get_smsg_tests()), NULL, 1, MUNIT_SUITE_OPTION_NONE},
     {(char *)"", const_cast<MunitTest *>(get_non_protobuf_tests()), NULL, 1,
      MUNIT_SUITE_OPTION_NONE},
