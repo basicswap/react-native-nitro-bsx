@@ -232,6 +232,93 @@ MunitResult test_xmr_chain_refresh_tip(const MunitParameter params[], void *data
     return MUNIT_OK;
 }
 
+MunitResult test_xmr_chain_restore_checks_its_block(const MunitParameter params[], void *data)
+{
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet miner = testWallet(ci), lock = testWallet(ci), other = testWallet(ci);
+    auto fake = std::make_shared<FakeChain>(ci, miner, BASE_HEIGHT, PREFIX_OUTPUTS);
+    fake->addBlock();
+    const uint64_t lock_height =
+        fake->addBlock({sendTx({toDest(lock.std_dest, LOCK_AMOUNT)}, false)});
+    uint64_t tip = 0;
+    for (int i = 0; i < 20; ++i) {
+        tip = fake->addBlock();
+    }
+    FakeDaemon first(fake), second(fake);
+    // As the engine watches: no amount or depth
+    const auto engine_watch = [&](uint64_t start) {
+        bsx::ViewKeyLock watched;
+        watched.m_view_key = lock.a;
+        watched.m_spend_pubkey = lock.spend_pubkeys[0];
+        watched.m_start_height = start;
+        return watched;
+    };
+    const auto at_tip = [&](bsx::xmr::Chain &chain) {
+        return chain.scannedHeight(1) == (int64_t)tip;
+    };
+    uint64_t resume = 0;
+    std::string saved;
+    {
+        bsx::xmr::Chain chain(ci, {first.m_client, second.m_client});
+        ChainPump pump(chain);
+        chain.watchLock(1, engine_watch(BASE_HEIGHT));
+        munit_assert_true(pump.until([&] { return at_tip(chain); }));
+        resume = tip - 10;
+        saved = chain.savedOutputs(1, resume);
+    }
+    const nlohmann::json j = nlohmann::json::parse(saved);
+    munit_assert_size(j["outputs"].size(), ==, 1);
+    munit_assert_uint64(j["block"]["height"].get<uint64_t>(), ==, resume - 1);
+    const std::string anchor_id = j["block"]["id"].get<std::string>();
+    const std::string block_id = bsx::hex_str(fake->blockId(resume - 1).data(), 32);
+    munit_assert_string_equal(anchor_id.c_str(), block_id.c_str());
+
+    const auto restart = [&](bsx::xmr::Chain &chain) {
+        chain.watchLock(1, engine_watch(resume));
+        munit_assert_int(0, ==, chain.restoreOutputs(1, saved, BASE_HEIGHT));
+    };
+    {
+        const size_t served = fake->servedBatches().size();
+        bsx::xmr::Chain chain(ci, {first.m_client, second.m_client});
+        ChainPump pump(chain);
+        restart(chain);
+        munit_assert_true(pump.until([&] { return at_tip(chain); }));
+        const auto batches = fake->servedBatches();
+        for (size_t i = served; i < batches.size(); ++i) {
+            munit_assert_uint64(batches[i].m_start, >=, resume);
+        }
+        const auto outputs = chain.outputs(1);
+        munit_assert_size(outputs.size(), ==, 1);
+        munit_assert_uint64(outputs[0].m_height, ==, lock_height);
+    }
+
+    // While the scan was stopped, a reorg deeper than its resume margin moved the lock a block on
+    fake->truncate(lock_height);
+    fake->addBlock({sendTx({toDest(other.std_dest, LOCK_AMOUNT)}, false)});
+    const uint64_t moved_height =
+        fake->addBlock({sendTx({toDest(lock.std_dest, LOCK_AMOUNT)}, false)});
+    for (int i = 0; i < 20; ++i) {
+        tip = fake->addBlock();
+    }
+    {
+        bsx::xmr::Chain chain(ci, {first.m_client, second.m_client});
+        ChainPump pump(chain);
+        restart(chain);
+        munit_assert_true(pump.until([&] { return at_tip(chain); }));
+        const auto outputs = chain.outputs(1);
+        munit_assert_size(outputs.size(), ==, 1);
+        munit_assert_uint64(outputs[0].m_height, ==, moved_height);
+    }
+    {
+        bsx::xmr::Chain chain(ci, {first.m_client, second.m_client});
+        chain.watchLock(1, engine_watch(resume + 1));
+        munit_assert_int(1, ==, chain.restoreOutputs(1, saved, BASE_HEIGHT));
+        munit_assert_size(chain.outputs(1).size(), ==, 0);
+    }
+    return MUNIT_OK;
+}
+
 MunitResult test_xmr_chain_sweep_takes_the_largest(const MunitParameter params[], void *data)
 {
     bsx::BSXContext context;
@@ -885,6 +972,8 @@ static MunitTest tests[] = {
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_chain_refresh_tip", test_xmr_chain_refresh_tip, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"xmr_chain_restore_checks_its_block", test_xmr_chain_restore_checks_its_block, NULL,
+     NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_chain_sweep_takes_the_largest", test_xmr_chain_sweep_takes_the_largest, NULL,
      NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_chain_sweep_refusals", test_xmr_chain_sweep_refusals, NULL, NULL,

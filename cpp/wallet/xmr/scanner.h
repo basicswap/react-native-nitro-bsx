@@ -50,6 +50,11 @@ struct ScannedOutput {
     std::optional<std::array<unsigned char, 32>> m_key_image;
 };
 
+struct RestoreAnchor {
+    uint64_t m_height{0};
+    std::array<unsigned char, 32> m_id{};
+};
+
 // An input spending one of a wallet watch's outputs
 struct ScannedSpend {
     int64_t m_watch_id{0};
@@ -101,6 +106,10 @@ class Scanner {
     std::vector<ScannedOutput> outputs(int64_t watch_id) const;
     // Outputs a restarted scan found before the height its watch resumes at
     void restoreOutputs(const std::vector<ScannedOutput> &outputs);
+    // Another block met at the anchor's height drops the restored outputs, rescanning from_height
+    bool anchorRestored(int64_t watch_id, const RestoreAnchor &anchor, uint64_t from_height);
+    // A block at or above below_height - 1 that the watch's outputs below below_height are under
+    std::optional<RestoreAnchor> savedAnchor(int64_t watch_id, uint64_t below_height) const;
     std::vector<ScannedSpend> spends(int64_t watch_id) const;
     void restoreSpends(const std::vector<ScannedSpend> &spends);
     void releaseHold();
@@ -213,6 +222,11 @@ class Scanner {
     std::optional<uint64_t> m_next_height;
     std::optional<uint64_t> m_base_height;
     std::map<uint64_t, std::array<unsigned char, 32>> m_block_ids;
+    struct Restored {
+        RestoreAnchor m_anchor;
+        uint64_t m_from_height{0};
+    };
+    std::map<int64_t, Restored> m_restored;
     std::map<uint64_t, CurrentBlock> m_ahead;
     struct Batch {
         uint64_t m_end{0};

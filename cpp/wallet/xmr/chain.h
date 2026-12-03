@@ -49,7 +49,7 @@ class Chain : public ViewKeyChain {
     void watchWallet(int64_t id, const ViewKeyWallet &wallet) override;
     std::vector<ViewKeySeenSpend> spends(int64_t id) const override;
     std::string savedOutputs(int64_t id, uint64_t below_height) const override;
-    int restoreOutputs(int64_t id, const std::string &saved) override;
+    int restoreOutputs(int64_t id, const std::string &saved, uint64_t from_height) override;
     void releaseHold() override { m_scanner.releaseHold(); }
     void startCatchUp(uint64_t from_height, uint64_t to_height,
                       const std::map<int64_t, uint64_t> &below) override;

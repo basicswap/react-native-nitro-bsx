@@ -246,7 +246,7 @@ int XmrEngine::restoreWatches(std::string &error)
         const auto *saved = (const char *)sqlite3_column_text(rows.m_stmt, 5);
         const int64_t id = m_next_id++;
         m_chain->watchLock(id, lock);
-        if (saved && *saved && 0 != m_chain->restoreOutputs(id, saved)) {
+        if (saved && *saved && 0 != m_chain->restoreOutputs(id, saved, start)) {
             LOGW("XmrEngine: watch %s's saved outputs don't read, rescanning it",
                  hex_str(key).c_str());
             lock.m_start_height = start;

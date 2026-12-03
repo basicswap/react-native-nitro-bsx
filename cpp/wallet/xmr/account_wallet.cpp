@@ -129,7 +129,7 @@ std::string AccountWallet::savedBelow(int64_t height) const
                          {"derivation", hex_str(o.m_derivation)},
                          {"tx_pubkey", hex_str(o.m_tx_pubkey)}});
     }
-    return saved.dump();
+    return nlohmann::json({{"outputs", saved}}).dump();
 }
 
 int AccountWallet::update(ViewKeyChain &chain, int64_t now)
@@ -152,7 +152,8 @@ int AccountWallet::update(ViewKeyChain &chain, int64_t now)
         m_watch_start = std::max(m_start_height, m_resume_height);
         wallet.m_start_height = (uint64_t)m_watch_start;
         chain.watchWallet(m_watch_id, wallet);
-        if (0 != chain.restoreOutputs(m_watch_id, savedBelow(m_watch_start))) {
+        if (0 !=
+            chain.restoreOutputs(m_watch_id, savedBelow(m_watch_start), (uint64_t)m_start_height)) {
             LOGE("%s wallet: unable to restore its outputs", m_ci.coinTicker());
             return 1;
         }
@@ -184,7 +185,7 @@ int AccountWallet::reconcile(ViewKeyChain &chain)
 {
     const nlohmann::json saved =
         nlohmann::json::parse(chain.savedOutputs(m_watch_id, UINT64_MAX), nullptr, false);
-    if (!saved.is_array()) {
+    if (!saved.is_object() || !saved.contains("outputs") || !saved["outputs"].is_array()) {
         return 1;
     }
     using OutPoint = std::pair<std::vector<unsigned char>, int>;
@@ -206,7 +207,7 @@ int AccountWallet::reconcile(ViewKeyChain &chain)
 
     bool changed = false;
     std::set<OutPoint> present, spendable;
-    for (const auto &e : saved) {
+    for (const auto &e : saved["outputs"]) {
         XmrWalletOutput o;
         o.m_coin_type = m_ci.coinType();
         if (!e.is_object() || !hex32(o.m_txid, e, "txid") || !hex32(o.m_output_key, e, "key") ||

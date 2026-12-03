@@ -537,33 +537,39 @@ ViewKeyLockStatus Chain::lockStatus(int64_t id) const
 
 std::string Chain::savedOutputs(int64_t id, uint64_t below_height) const
 {
-    nlohmann::json saved = nlohmann::json::array();
+    nlohmann::json rows = nlohmann::json::array();
     for (const auto &o : m_scanner.outputs(id)) {
         if (o.m_height >= below_height) {
             continue;
         }
-        saved.push_back({{"txid", hex_str(o.m_txid.data(), 32)},
-                         {"height", o.m_height},
-                         {"unlock_time", o.m_unlock_time},
-                         {"key", hex_str(o.m_key.data(), 32)},
-                         {"global_index", o.m_global_index},
-                         {"index", o.m_output.index},
-                         {"spend_pubkey_index", o.m_output.spend_pubkey_index},
-                         {"amount", o.m_output.amount},
-                         {"mask", hex_str(o.m_output.mask.data(), 32)},
-                         {"commitment", hex_str(o.m_output.commitment.data(), 32)},
-                         {"derivation", hex_str(o.m_output.derivation.data(), 32)},
-                         {"tx_pubkey", hex_str(o.m_output.tx_pubkey.data(), 32)}});
+        rows.push_back({{"txid", hex_str(o.m_txid.data(), 32)},
+                        {"height", o.m_height},
+                        {"unlock_time", o.m_unlock_time},
+                        {"key", hex_str(o.m_key.data(), 32)},
+                        {"global_index", o.m_global_index},
+                        {"index", o.m_output.index},
+                        {"spend_pubkey_index", o.m_output.spend_pubkey_index},
+                        {"amount", o.m_output.amount},
+                        {"mask", hex_str(o.m_output.mask.data(), 32)},
+                        {"commitment", hex_str(o.m_output.commitment.data(), 32)},
+                        {"derivation", hex_str(o.m_output.derivation.data(), 32)},
+                        {"tx_pubkey", hex_str(o.m_output.tx_pubkey.data(), 32)}});
+    }
+    nlohmann::json saved = {{"outputs", rows}};
+    const auto anchor = rows.empty() ? std::nullopt : m_scanner.savedAnchor(id, below_height);
+    if (anchor) {
+        saved["block"] = {{"height", anchor->m_height}, {"id", hex_str(anchor->m_id.data(), 32)}};
     }
     return saved.dump();
 }
 
-int Chain::restoreOutputs(int64_t id, const std::string &saved)
+int Chain::restoreOutputs(int64_t id, const std::string &saved, uint64_t from_height)
 {
-    const nlohmann::json j = nlohmann::json::parse(saved, nullptr, false);
-    if (!j.is_array()) {
+    const nlohmann::json parsed = nlohmann::json::parse(saved, nullptr, false);
+    if (!parsed.is_object() || !parsed.contains("outputs") || !parsed["outputs"].is_array()) {
         return 1;
     }
+    const nlohmann::json &j = parsed["outputs"];
     const auto hex32 = [](std::array<unsigned char, 32> &out, const nlohmann::json &e,
                           const char *name) {
         std::vector<unsigned char> bytes;
@@ -597,6 +603,22 @@ int Chain::restoreOutputs(int64_t id, const std::string &saved)
         o.m_output.amount = e["amount"];
         o.m_commitment = o.m_output.commitment;
         outputs.push_back(std::move(o));
+    }
+    const auto block = parsed.find("block");
+    if (block != parsed.end()) {
+        RestoreAnchor anchor;
+        std::array<unsigned char, 32> block_id{};
+        if (!block->is_object() || !block->value("height", nlohmann::json()).is_number_unsigned() ||
+            !hex32(block_id, *block, "id")) {
+            return 1;
+        }
+        anchor.m_height = (*block)["height"];
+        anchor.m_id = block_id;
+        if (std::any_of(outputs.begin(), outputs.end(),
+                        [&](const ScannedOutput &o) { return o.m_height > anchor.m_height; }) ||
+            !m_scanner.anchorRestored(id, anchor, from_height)) {
+            return 1;
+        }
     }
     m_scanner.restoreOutputs(outputs);
     return 0;

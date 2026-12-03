@@ -3713,7 +3713,7 @@ static size_t savedOutputs(const nlohmann::json &state, uint32_t index)
 {
     for (const auto &w : state["watches"]) {
         if (w["index"] == index) {
-            return nlohmann::json::parse(w["outputs"].get<std::string>()).size();
+            return nlohmann::json::parse(w["outputs"].get<std::string>())["outputs"].size();
         }
     }
     return 0;

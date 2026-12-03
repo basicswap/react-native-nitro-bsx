@@ -12202,7 +12202,7 @@ int BSXModule::watchViewKeyDepositIndex(DepositScan &scan, uint32_t index, uint6
     withViewKeyChain(scan.m_coin_type, [&](ViewKeyChain &chain) {
         chain.watchLock(id, lock);
         if (!outputs.empty()) {
-            rv = chain.restoreOutputs(id, outputs);
+            rv = chain.restoreOutputs(id, outputs, recorded_start);
         }
         return 0;
     });

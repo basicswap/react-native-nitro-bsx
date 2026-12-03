@@ -231,7 +231,8 @@ class ViewKeyChain {
     virtual std::vector<ViewKeySeenSpend> spends(int64_t id) const = 0;
     // A watch's outputs below height, which a scan resumed above it won't find again
     virtual std::string savedOutputs(int64_t id, uint64_t below_height) const = 0;
-    virtual int restoreOutputs(int64_t id, const std::string &saved) = 0;
+    // Outputs saved with their block are dropped, and rescanned from from_height, if it's replaced
+    virtual int restoreOutputs(int64_t id, const std::string &saved, uint64_t from_height) = 0;
     virtual void releaseHold() = 0;
     // Scans watches again from from_height to to_height on a scanner of their own; finishing keeps
     // each watch's outputs below its height in below

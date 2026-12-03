@@ -48,6 +48,7 @@ void Scanner::addWatch(const ScanWatch &watch)
     std::erase_if(m_outputs, [&](const ScannedOutput &o) { return o.m_watch_id == watch.m_id; });
     std::erase_if(m_spends, [&](const ScannedSpend &s) { return s.m_watch_id == watch.m_id; });
     m_key_images.erase(watch.m_id);
+    m_restored.erase(watch.m_id);
     m_watch_next[watch.m_id] = watch.m_start_height;
     if (!m_next_height || watch.m_start_height < *m_next_height) {
         scanBackTo(watch.m_start_height);
@@ -68,6 +69,33 @@ void Scanner::restoreOutputs(const std::vector<ScannedOutput> &outputs)
             keyImageOf(m_outputs.back(), it->second);
         }
     }
+}
+
+bool Scanner::anchorRestored(int64_t watch_id, const RestoreAnchor &anchor, uint64_t from_height)
+{
+    const auto it = m_watches.find(watch_id);
+    // The scan must meet the anchor's block or the next to check it
+    if (it == m_watches.end() || from_height > it->second.m_start_height ||
+        anchor.m_height + 1 < it->second.m_start_height) {
+        return false;
+    }
+    m_restored[watch_id] = {anchor, from_height};
+    return true;
+}
+
+std::optional<RestoreAnchor> Scanner::savedAnchor(int64_t watch_id, uint64_t below_height) const
+{
+    const uint64_t at = below_height > 0 ? below_height - 1 : 0;
+    // Until the scan has checked it, the restored anchor is what the outputs rest on
+    const auto restored = m_restored.find(watch_id);
+    if (restored != m_restored.end() && restored->second.m_anchor.m_height >= at) {
+        return restored->second.m_anchor;
+    }
+    const auto known = m_block_ids.lower_bound(at);
+    if (known == m_block_ids.end()) {
+        return std::nullopt;
+    }
+    return RestoreAnchor{known->first, known->second};
 }
 
 void Scanner::addWatchKeys(int64_t watch_id,
@@ -152,6 +180,7 @@ void Scanner::removeWatch(int64_t watch_id)
     std::erase_if(m_outputs, [&](const ScannedOutput &o) { return o.m_watch_id == watch_id; });
     std::erase_if(m_spends, [&](const ScannedSpend &s) { return s.m_watch_id == watch_id; });
     m_key_images.erase(watch_id);
+    m_restored.erase(watch_id);
     if (m_held && std::none_of(m_watches.begin(), m_watches.end(),
                                [](const auto &w) { return w.second.m_hold; })) {
         releaseHold();
@@ -541,6 +570,20 @@ void Scanner::commitBlocks()
                  (unsigned long long)block.m_height);
             rewind(block.m_height);
             return;
+        }
+        for (const auto &[watch_id, restored] : m_restored) {
+            const RestoreAnchor &anchor = restored.m_anchor;
+            if ((block.m_height == anchor.m_height && block.m_id != anchor.m_id) ||
+                (block.m_height == anchor.m_height + 1 && block.m_prev_id != anchor.m_id)) {
+                LOGI("Scanner: block %llu was replaced under watch %lld's restored outputs, "
+                     "rescanning it from %llu",
+                     (unsigned long long)anchor.m_height, (long long)watch_id,
+                     (unsigned long long)restored.m_from_height);
+                ScanWatch watch = m_watches.at(watch_id);
+                watch.m_start_height = restored.m_from_height;
+                addWatch(watch);
+                return;
+            }
         }
         commitBlock(block);
         m_ahead.erase(it);
