@@ -660,6 +660,9 @@ int Chain::startLockSweep(int64_t id, const secure_bytes &spend_key,
                      [](const ScannedOutput &a, const ScannedOutput &b) {
                          return a.m_output.amount > b.m_output.amount;
                      });
+    if (sweep.m_inputs.empty()) {
+        return 2;
+    }
     if (sweep.m_inputs.size() > MAX_LOCK_SWEEP_INPUTS) {
         sweep.m_inputs.resize(MAX_LOCK_SWEEP_INPUTS);
     }

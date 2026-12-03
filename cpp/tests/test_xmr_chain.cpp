@@ -269,7 +269,7 @@ MunitResult test_xmr_chain_sweep_refusals(const MunitParameter params[], void *d
         [&] { return chain.lockStatus(1).m_state == bsx::ViewKeyLockStates::CONFIRMED; }));
     munit_assert_true(pump.until([&] { return chain.chainHeight() == (int64_t)BASE_HEIGHT + 9; }));
     // Nine blocks deep, one short of spendable at get_info's height
-    munit_assert_int(1, ==, chain.startLockSweep(1, lock.b, user.std_dest));
+    munit_assert_int(2, ==, chain.startLockSweep(1, lock.b, user.std_dest));
     munit_assert_int(1, ==, chain.startLockSweep(2, lock.b, user.std_dest));
     fake->addBlock();
     munit_assert_true(pump.until([&] { return chain.chainHeight() == (int64_t)BASE_HEIGHT + 10; }));

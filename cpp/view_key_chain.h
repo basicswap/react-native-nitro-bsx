@@ -240,7 +240,7 @@ class ViewKeyChain {
     virtual int catchUpState() const = 0;
     virtual void finishCatchUp() = 0;
 
-    // The largest of the lock address's spendable outputs, as many as one sweep carries, to dest.
+    // The lock's largest spendable outputs, as many as one sweep carries, to dest; 2 while none is
     virtual int startLockSweep(int64_t id, const secure_bytes &spend_key,
                                const std::vector<unsigned char> &dest, uint32_t priority = 0) = 0;
     // Built under id; the same spend asked again keeps its build. A wallet's inputs each spend

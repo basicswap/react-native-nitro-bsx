@@ -436,7 +436,12 @@ int XmrEngine::startLockSweep(const std::vector<unsigned char> &key, const std::
         error = "The address doesn't decode";
         return 1;
     }
-    if (0 != m_chain->startLockSweep(*id, lock.m_spend_key, dest, priority)) {
+    const int rv = m_chain->startLockSweep(*id, lock.m_spend_key, dest, priority);
+    if (rv == 2) {
+        error = "The lock has no spendable output yet";
+        return 1;
+    }
+    if (rv != 0) {
         error = "The sweep can't start: no fee rate from the daemons";
         return 1;
     }
