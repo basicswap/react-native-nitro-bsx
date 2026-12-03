@@ -144,3 +144,20 @@ def test_the_engine_process_restarts_after_a_crash(tmp_path):
 def test_the_engine_process_reports_a_failed_start(tmp_path):
     with pytest.raises(EngineError, match="network must be"):
         EngineProcess(config(tmp_path, network="nonet"))
+
+
+def test_a_lock_sweep_needs_the_watch_and_its_spend_key(tmp_path):
+    engine = XmrEngine(config(tmp_path))
+    with pytest.raises(EngineError, match="Unknown watch"):
+        engine.setLockSpendKey(b"bid one", bytes(32))
+    engine.addLockWatch(b"bid one", VIEW_KEY, SPEND_PUBKEY, 100)
+    found = engine.watchOutputs(b"bid one")
+    assert found["spend_key_set"] is False
+    assert found["spends"] == []
+    with pytest.raises(EngineError, match="isn't the watch's"):
+        engine.setLockSpendKey(b"bid one", VIEW_KEY)
+    with pytest.raises(EngineError, match="no spend key"):
+        engine.startLockSweep(b"bid one", "address")
+    assert engine.lockSweep(b"bid one")["state"] == "none"
+    engine.dropSweep(b"bid one")
+    engine.close()

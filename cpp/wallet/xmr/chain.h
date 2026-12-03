@@ -56,7 +56,7 @@ class Chain : public ViewKeyChain {
     int catchUpState() const override;
     void finishCatchUp() override;
     int startLockSweep(int64_t id, const secure_bytes &spend_key,
-                       const std::vector<unsigned char> &dest) override;
+                       const std::vector<unsigned char> &dest, uint32_t priority = 0) override;
     int startSpend(int64_t id, const ViewKeySpend &spend) override;
     ViewKeySweep sweep(int64_t id) const override;
     void dropSweep(int64_t id) override;

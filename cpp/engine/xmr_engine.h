@@ -6,6 +6,7 @@
 
 #include "crypto/secure_bytes.h"
 #include "support/allocators/secure.h"
+#include "view_key_chain.h"
 
 #include <condition_variable>
 #include <contrib/nlohmann/json.hpp>
@@ -44,6 +45,13 @@ class XmrEngine {
     int removeWatch(const std::vector<unsigned char> &key, std::string &error);
     int watchOutputs(nlohmann::json &out, const std::vector<unsigned char> &key,
                      std::string &error);
+    // spend_key is big endian; the watch rescans from its first start, finding its spends
+    int setLockSpendKey(const std::vector<unsigned char> &key, const secure_bytes &spend_key,
+                        std::string &error);
+    int startLockSweep(const std::vector<unsigned char> &key, const std::string &address,
+                       uint32_t priority, std::string &error);
+    int lockSweep(nlohmann::json &out, const std::vector<unsigned char> &key, std::string &error);
+    int dropSweep(const std::vector<unsigned char> &key, std::string &error);
     void status(nlohmann::json &out);
     // An empty password decrypts the db
     int rekey(const SecureString &password, std::string &error);
@@ -53,6 +61,7 @@ class XmrEngine {
     int openDb(const std::string &db_path, const SecureString &password, std::string &error);
     int restoreWatches(std::string &error);
     int dropWatch(const std::vector<unsigned char> &key, std::string &error);
+    const int64_t *usedWatch(const std::vector<unsigned char> &key, std::string &error);
     void pruneIdle(int64_t now);
     void run();
     void save();
@@ -64,7 +73,8 @@ class XmrEngine {
     std::unique_ptr<xmr::Interface> m_ci;
     std::unique_ptr<xmr::Chain> m_chain;
     std::map<std::vector<unsigned char>, int64_t> m_ids;
-    std::map<int64_t, uint64_t> m_starts;
+    // Each watch as added, from its first start height, whatever the chain resumed it from
+    std::map<int64_t, ViewKeyLock> m_locks;
     std::map<int64_t, int64_t> m_last_used;
     int64_t m_idle_seconds{0};
     int64_t m_next_id{1};

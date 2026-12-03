@@ -7,7 +7,17 @@ import threading
 
 from mbsx_engine.engine import EngineError, XmrEngine
 
-CALLS = ("addLockWatch", "removeWatch", "watchOutputs", "status", "rekey")
+CALLS = (
+    "addLockWatch",
+    "removeWatch",
+    "watchOutputs",
+    "setLockSpendKey",
+    "startLockSweep",
+    "lockSweep",
+    "dropSweep",
+    "status",
+    "rekey",
+)
 
 
 def serve(conn, config: dict, password: str, lib_path: str | None) -> None:
@@ -123,6 +133,18 @@ class EngineProcess:
 
     def watchOutputs(self, key: bytes) -> dict:
         return self._call("watchOutputs", key)
+
+    def setLockSpendKey(self, key: bytes, spend_key: bytes) -> None:
+        self._call("setLockSpendKey", key, spend_key)
+
+    def startLockSweep(self, key: bytes, address: str, priority: int = 0) -> None:
+        self._call("startLockSweep", key, address, priority)
+
+    def lockSweep(self, key: bytes) -> dict:
+        return self._call("lockSweep", key)
+
+    def dropSweep(self, key: bytes) -> None:
+        self._call("dropSweep", key)
 
     def status(self) -> dict:
         return self._call("status")

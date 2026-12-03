@@ -159,6 +159,51 @@ MunitResult test_xmr_chain_sweeps_lock(const MunitParameter params[], void *data
     return MUNIT_OK;
 }
 
+MunitResult test_xmr_chain_lock_spend_key(const MunitParameter params[], void *data)
+{
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet miner = testWallet(ci), lock = testWallet(ci), user = testWallet(ci);
+    auto fake = std::make_shared<FakeChain>(ci, miner, BASE_HEIGHT, PREFIX_OUTPUTS);
+    payLock(*fake, ci, lock, LOCK_AMOUNT);
+    FakeDaemon first(fake), second(fake);
+    bsx::xmr::Chain chain(ci, {first.m_client, second.m_client});
+    ChainPump pump(chain);
+
+    bsx::ViewKeyLock watched = lockOf(lock, BASE_HEIGHT, LOCK_AMOUNT);
+    chain.watchLock(1, watched);
+    munit_assert_true(pump.until(
+        [&] { return chain.lockStatus(1).m_state == bsx::ViewKeyLockStates::CONFIRMED; }));
+    const auto build = [&](uint32_t priority) {
+        chain.dropSweep(1);
+        munit_assert_int(0, ==, chain.startLockSweep(1, lock.b, user.std_dest, priority));
+        munit_assert_true(pump.until([&] { return swept(chain, 1); }));
+        const bsx::ViewKeySweep sweep = chain.sweep(1);
+        munit_assert_int(sweep.m_state, ==, bsx::ViewKeySweepStates::BUILT);
+        return sweep;
+    };
+    const uint64_t priority_fee = build(4).m_fee;
+    const bsx::ViewKeySweep sweep = build(0);
+    munit_assert_uint64(priority_fee, >, sweep.m_fee);
+
+    chain.sendTx(1, sweep.m_txid, sweep.m_tx_data);
+    munit_assert_true(pump.until([&] { return chain.txStatus(1).m_accepted; }));
+    fake->mineSent();
+    fake->addBlock();
+    munit_assert_true(pump.until([&] {
+        return chain.txStatus(1).m_depth == 2 && chain.scannedHeight(1) >= chain.chainHeight();
+    }));
+    munit_assert_size(chain.spends(1).size(), ==, 0);
+
+    watched.m_spend_key = lock.b;
+    chain.watchLock(1, watched);
+    munit_assert_true(pump.until([&] { return chain.spends(1).size() == 1; }));
+    munit_assert_true(chain.spends(1)[0].m_txid == sweep.m_txid);
+    munit_assert_size(chain.outputs(1).size(), ==, 1);
+    chain.stop();
+    return MUNIT_OK;
+}
+
 MunitResult test_xmr_chain_sweep_takes_the_largest(const MunitParameter params[], void *data)
 {
     bsx::BSXContext context;
@@ -807,6 +852,8 @@ static MunitTest tests[] = {
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_chain_wallet", test_xmr_chain_wallet, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_chain_sweeps_lock", test_xmr_chain_sweeps_lock, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"xmr_chain_lock_spend_key", test_xmr_chain_lock_spend_key, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_chain_sweep_takes_the_largest", test_xmr_chain_sweep_takes_the_largest, NULL,
      NULL, MUNIT_TEST_OPTION_NONE, NULL},

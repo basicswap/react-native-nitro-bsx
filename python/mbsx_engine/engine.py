@@ -47,6 +47,23 @@ def loadLibrary(lib_path: str | None = None) -> ctypes.CDLL:
         ],
         "xe_remove_watch": [handle, ctypes.c_char_p, ctypes.c_size_t, out],
         "xe_watch_outputs": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
+        "xe_set_lock_spend_key": [
+            handle,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_char_p,
+            out,
+        ],
+        "xe_start_lock_sweep": [
+            handle,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_char_p,
+            ctypes.c_uint32,
+            out,
+        ],
+        "xe_lock_sweep": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
+        "xe_drop_sweep": [handle, ctypes.c_char_p, ctypes.c_size_t, out],
         "xe_status": [handle, out],
         "xe_rekey": [handle, ctypes.c_char_p, ctypes.c_size_t, out],
         "xe_free": [ctypes.c_void_p],
@@ -126,6 +143,30 @@ class XmrEngine:
         return json.loads(
             self._call("xe_watch_outputs", self._handle, key, len(key), result=True)
         )
+
+    def setLockSpendKey(self, key: bytes, spend_key: bytes) -> None:
+        """spend_key big endian; the watch rescans from its first start, finding its spends."""
+        if len(spend_key) != 32:
+            raise EngineError("A spend key is 32 bytes")
+        self._call("xe_set_lock_spend_key", self._handle, key, len(key), spend_key)
+
+    def startLockSweep(self, key: bytes, address: str, priority: int = 0) -> None:
+        self._call(
+            "xe_start_lock_sweep",
+            self._handle,
+            key,
+            len(key),
+            address.encode(),
+            priority,
+        )
+
+    def lockSweep(self, key: bytes) -> dict:
+        return json.loads(
+            self._call("xe_lock_sweep", self._handle, key, len(key), result=True)
+        )
+
+    def dropSweep(self, key: bytes) -> None:
+        self._call("xe_drop_sweep", self._handle, key, len(key))
 
     def status(self) -> dict:
         out = ctypes.c_void_p()

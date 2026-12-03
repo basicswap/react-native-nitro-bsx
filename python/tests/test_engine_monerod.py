@@ -11,7 +11,7 @@ import urllib.request
 
 import pytest
 
-from mbsx_engine import XmrEngine
+from mbsx_engine import EngineError, XmrEngine
 
 BIN_DIR = os.environ.get("MONERO_BIN_DIR", "")
 pytestmark = pytest.mark.skipif(not BIN_DIR, reason="MONERO_BIN_DIR is not set")
@@ -55,6 +55,16 @@ def rpc(port: int, method: str, params: dict | None = None):
     if "error" in rv:
         raise RuntimeError(f"{method}: {rv['error']}")
     return rv["result"]
+
+
+def post(port: int, path: str, body: dict) -> dict:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}",
+        json.dumps(body).encode(),
+        {"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=60) as rsp:
+        return json.loads(rsp.read())
 
 
 def waitFor(check, timeout: float = 60.0):
@@ -169,4 +179,86 @@ def test_the_engine_finds_a_payment_to_a_lock(tmp_path, chain):
 
     engine = XmrEngine(config)
     assert waitFor(found) == expect
+    engine.close()
+
+
+def test_the_engine_sweeps_a_lock_and_finds_its_spend(tmp_path, chain):
+    daemon_port, wallet_port = chain
+    rpc(wallet_port, "create_wallet", {"filename": "lock", "language": "English"})
+    lock_address: str = rpc(wallet_port, "get_address")["address"]
+    view_key = bytes.fromhex(
+        rpc(wallet_port, "query_key", {"key_type": "view_key"})["key"]
+    )[::-1]
+    spend_key = bytes.fromhex(
+        rpc(wallet_port, "query_key", {"key_type": "spend_key"})["key"]
+    )[::-1]
+    rpc(wallet_port, "create_wallet", {"filename": "funder", "language": "English"})
+    funder: str = rpc(wallet_port, "get_address")["address"]
+    rpc(
+        daemon_port,
+        "generateblocks",
+        {"amount_of_blocks": 100, "wallet_address": funder},
+    )
+    rpc(wallet_port, "refresh")
+
+    start: int = rpc(daemon_port, "get_info")["height"]
+    config = {
+        "network": "regtest",
+        "db_path": str(tmp_path / "xmr_engine.db"),
+        "daemons": [f"http://127.0.0.1:{daemon_port}"],
+    }
+    engine = XmrEngine(config)
+    engine.addLockWatch(b"bid", view_key, spendPubkey(lock_address), start)
+    amount: int = 10**12
+    rpc(
+        wallet_port,
+        "transfer",
+        {"destinations": [{"amount": amount, "address": lock_address}]},
+    )
+    rpc(
+        daemon_port,
+        "generateblocks",
+        {"amount_of_blocks": 11, "wallet_address": funder},
+    )
+    waitFor(lambda: engine.watchOutputs(b"bid")["outputs"])
+
+    with pytest.raises(EngineError, match="isn't the watch's"):
+        engine.setLockSpendKey(b"bid", view_key)
+    engine.setLockSpendKey(b"bid", spend_key)
+
+    def started() -> bool:
+        try:
+            engine.startLockSweep(b"bid", funder)
+        except EngineError:
+            return False
+        return True
+
+    waitFor(started)
+    sweep = waitFor(
+        lambda: (s := engine.lockSweep(b"bid"))["state"] in ("built", "failed") and s
+    )
+    assert sweep["state"] == "built", sweep["error"]
+    assert sweep["amount"] + sweep["fee"] == amount
+    sent = post(daemon_port, "/send_raw_transaction", {"tx_as_hex": sweep["tx"]})
+    assert sent["status"] == "OK", sent
+    rpc(
+        daemon_port,
+        "generateblocks",
+        {"amount_of_blocks": 25, "wallet_address": funder},
+    )
+
+    def spenders() -> list:
+        return [s["txid"] for s in engine.watchOutputs(b"bid")["spends"]]
+
+    assert waitFor(spenders, 180) == [sweep["txid"]]
+    top: int = rpc(daemon_port, "get_info")["height"] - 1
+    waitFor(lambda: engine.watchOutputs(b"bid")["scanned_height"] >= top, 180)
+    engine.close()
+
+    engine = XmrEngine(config)
+    found = engine.watchOutputs(b"bid")
+    assert found["spend_key_set"] is False
+    assert found["spends"] == []
+    engine.setLockSpendKey(b"bid", spend_key)
+    assert waitFor(spenders, 180) == [sweep["txid"]]
     engine.close()

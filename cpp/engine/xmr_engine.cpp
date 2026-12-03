@@ -253,7 +253,8 @@ int XmrEngine::restoreWatches(std::string &error)
             m_chain->watchLock(id, lock);
         }
         m_ids[key] = id;
-        m_starts[id] = start;
+        lock.m_start_height = start;
+        m_locks[id] = lock;
         const int64_t last_used = sqlite3_column_int64(rows.m_stmt, 6);
         m_last_used[id] = last_used > 0 ? last_used : now();
     }
@@ -296,7 +297,7 @@ int XmrEngine::addLockWatch(const std::vector<unsigned char> &key, const secure_
     const int64_t id = m_next_id++;
     m_chain->watchLock(id, lock);
     m_ids[key] = id;
-    m_starts[id] = start_height;
+    m_locks[id] = lock;
     m_last_used[id] = t;
     wake();
     return 0;
@@ -325,7 +326,7 @@ int XmrEngine::dropWatch(const std::vector<unsigned char> &key, std::string &err
         return 1;
     }
     m_chain->forget(it->second);
-    m_starts.erase(it->second);
+    m_locks.erase(it->second);
     m_last_used.erase(it->second);
     m_ids.erase(it);
     return 0;
@@ -352,21 +353,125 @@ int XmrEngine::watchOutputs(nlohmann::json &out, const std::vector<unsigned char
                             std::string &error)
 {
     std::lock_guard<std::mutex> lk(m_mtx);
-    const auto it = m_ids.find(key);
-    if (it == m_ids.end()) {
-        error = "Unknown watch";
+    const int64_t *id = usedWatch(key, error);
+    if (!id) {
         return 1;
     }
-    m_last_used[it->second] = now();
     nlohmann::json outputs = nlohmann::json::array();
-    for (const auto &o : m_chain->outputs(it->second)) {
+    for (const auto &o : m_chain->outputs(*id)) {
         outputs.push_back({{"txid", hex_str(o.m_txid)},
                            {"index", o.m_index},
                            {"height", o.m_height},
                            {"amount", o.m_amount},
                            {"unlock_time", o.m_unlock_time}});
     }
-    out = {{"scanned_height", m_chain->scannedHeight(it->second)}, {"outputs", outputs}};
+    nlohmann::json spends = nlohmann::json::array();
+    for (const auto &spend : m_chain->spends(*id)) {
+        spends.push_back({{"txid", hex_str(spend.m_txid)},
+                          {"height", spend.m_height},
+                          {"key_image", hex_str(spend.m_key_image)}});
+    }
+    out = {{"scanned_height", m_chain->scannedHeight(*id)},
+           {"outputs", outputs},
+           {"spend_key_set", !m_locks[*id].m_spend_key.empty()},
+           {"spends", spends}};
+    return 0;
+}
+
+const int64_t *XmrEngine::usedWatch(const std::vector<unsigned char> &key, std::string &error)
+{
+    const auto it = m_ids.find(key);
+    if (it == m_ids.end()) {
+        error = "Unknown watch";
+        return nullptr;
+    }
+    m_last_used[it->second] = now();
+    return &it->second;
+}
+
+int XmrEngine::setLockSpendKey(const std::vector<unsigned char> &key, const secure_bytes &spend_key,
+                               std::string &error)
+{
+    std::lock_guard<std::mutex> lk(m_mtx);
+    const int64_t *id = usedWatch(key, error);
+    if (!id) {
+        return 1;
+    }
+    ViewKeyLock &lock = m_locks[*id];
+    if (lock.m_spend_key == spend_key) {
+        return 0;
+    }
+    std::vector<unsigned char> spend_pubkey;
+    if (spend_key.size() != 32 || 0 != m_ci->getPubkey(spend_pubkey, spend_key) ||
+        spend_pubkey != lock.m_spend_pubkey) {
+        error = "The spend key isn't the watch's";
+        return 1;
+    }
+    lock.m_spend_key = spend_key;
+    m_chain->watchLock(*id, lock);
+    wake();
+    return 0;
+}
+
+int XmrEngine::startLockSweep(const std::vector<unsigned char> &key, const std::string &address,
+                              uint32_t priority, std::string &error)
+{
+    std::lock_guard<std::mutex> lk(m_mtx);
+    const int64_t *id = usedWatch(key, error);
+    if (!id) {
+        return 1;
+    }
+    const ViewKeyLock &lock = m_locks[*id];
+    if (lock.m_spend_key.empty()) {
+        error = "The watch has no spend key";
+        return 1;
+    }
+    const int64_t chain_height = m_chain->chainHeight();
+    if (chain_height < 0 || m_chain->scannedHeight(*id) < chain_height) {
+        error = "The watch hasn't scanned to the tip";
+        return 1;
+    }
+    std::vector<unsigned char> dest;
+    if (0 != m_ci->getScriptForAddress(dest, address)) {
+        error = "The address doesn't decode";
+        return 1;
+    }
+    if (0 != m_chain->startLockSweep(*id, lock.m_spend_key, dest, priority)) {
+        error = "The sweep can't start: no fee rate from the daemons";
+        return 1;
+    }
+    wake();
+    return 0;
+}
+
+int XmrEngine::lockSweep(nlohmann::json &out, const std::vector<unsigned char> &key,
+                         std::string &error)
+{
+    static const char *const STATES[] = {"none", "building", "built", "failed"};
+    std::lock_guard<std::mutex> lk(m_mtx);
+    const int64_t *id = usedWatch(key, error);
+    if (!id) {
+        return 1;
+    }
+    const ViewKeySweep sweep = m_chain->sweep(*id);
+    if (sweep.m_state < 0 || sweep.m_state > ViewKeySweepStates::FAILED) {
+        error = "Unknown sweep state";
+        return 1;
+    }
+    out = {{"state", STATES[sweep.m_state]}, {"txid", hex_str(sweep.m_txid)},
+           {"tx", hex_str(sweep.m_tx_data)}, {"fee", sweep.m_fee},
+           {"amount", sweep.m_amount},       {"error", sweep.m_error}};
+    return 0;
+}
+
+int XmrEngine::dropSweep(const std::vector<unsigned char> &key, std::string &error)
+{
+    std::lock_guard<std::mutex> lk(m_mtx);
+    const int64_t *id = usedWatch(key, error);
+    if (!id) {
+        return 1;
+    }
+    m_chain->dropSweep(*id);
     return 0;
 }
 
@@ -416,7 +521,7 @@ void XmrEngine::save()
     Statement update(m_db, "UPDATE watches SET resume_height = ?, outputs = ?, last_used = ?"
                            " WHERE watch_key = ?");
     for (const auto &[key, id] : m_ids) {
-        const uint64_t start = m_starts[id];
+        const uint64_t start = m_locks[id].m_start_height;
         const uint64_t resume = std::max<int64_t>(
             (int64_t)start, m_chain->scannedHeight(id) - BSXModule::VIEW_KEY_SCAN_RESUME_MARGIN);
         const std::string outputs = m_chain->savedOutputs(id, resume);

@@ -25,6 +25,8 @@ struct ViewKeyLock {
     uint64_t m_depth{0};
     // The chain's scan stops after a block that pays it, until releaseHold
     bool m_hold{false};
+    // Optional: with it the outputs' key images, and so their spends, are known
+    secure_bytes m_spend_key;
 };
 
 namespace ViewKeyLockStates {
@@ -240,7 +242,7 @@ class ViewKeyChain {
 
     // The largest of the lock address's spendable outputs, as many as one sweep carries, to dest.
     virtual int startLockSweep(int64_t id, const secure_bytes &spend_key,
-                               const std::vector<unsigned char> &dest) = 0;
+                               const std::vector<unsigned char> &dest, uint32_t priority = 0) = 0;
     // Built under id; the same spend asked again keeps its build. A wallet's inputs each spend
     // with their own address's key.
     virtual int startSpend(int64_t id, const ViewKeySpend &spend) = 0;

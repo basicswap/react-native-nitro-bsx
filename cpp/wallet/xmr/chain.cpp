@@ -32,7 +32,7 @@ bool sameLock(const ViewKeyLock &a, const ViewKeyLock &b)
 {
     return a.m_view_key == b.m_view_key && a.m_spend_pubkey == b.m_spend_pubkey &&
            a.m_start_height == b.m_start_height && a.m_amount == b.m_amount &&
-           a.m_depth == b.m_depth && a.m_hold == b.m_hold;
+           a.m_depth == b.m_depth && a.m_hold == b.m_hold && a.m_spend_key == b.m_spend_key;
 }
 
 } // namespace
@@ -373,6 +373,9 @@ void Chain::watchLock(int64_t id, const ViewKeyLock &lock)
     watch.m_id = id;
     watch.m_view_key = lock.m_view_key;
     watch.m_spend_pubkeys = {lock.m_spend_pubkey};
+    if (!lock.m_spend_key.empty()) {
+        watch.m_spend_keys = {lock.m_spend_key};
+    }
     watch.m_start_height = lock.m_start_height;
     watch.m_lock_amount = lock.m_amount;
     watch.m_lock_depth = lock.m_depth;
@@ -632,7 +635,7 @@ int Chain::beginSpend(int64_t id, Sweep &sweep)
 }
 
 int Chain::startLockSweep(int64_t id, const secure_bytes &spend_key,
-                          const std::vector<unsigned char> &dest)
+                          const std::vector<unsigned char> &dest, uint32_t priority)
 {
     const auto existing = m_sweeps.find(id);
     if (existing != m_sweeps.end() &&
@@ -644,7 +647,7 @@ int Chain::startLockSweep(int64_t id, const secure_bytes &spend_key,
     }
     Sweep sweep;
     uint32_t tier = 0;
-    if (0 != feeRate(tier, sweep.m_base_fee, sweep.m_quantization_mask)) {
+    if (0 != feeRate(tier, sweep.m_base_fee, sweep.m_quantization_mask, priority)) {
         return 1;
     }
     for (const auto &output : m_scanner.outputs(id)) {

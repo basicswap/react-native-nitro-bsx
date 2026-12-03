@@ -110,6 +110,65 @@ int xe_watch_outputs(xe_engine *engine, const unsigned char *key, size_t key_len
     }
 }
 
+int xe_set_lock_spend_key(xe_engine *engine, const unsigned char *key, size_t key_len,
+                          const unsigned char *spend_key, char **error)
+{
+    try {
+        const bsx::secure_bytes spend(spend_key, spend_key + 32);
+        std::string message;
+        if (0 != engine->m_engine->setLockSpendKey(bytes(key, key_len), spend, message)) {
+            return fail(error, message);
+        }
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_start_lock_sweep(xe_engine *engine, const unsigned char *key, size_t key_len,
+                        const char *address, uint32_t priority, char **error)
+{
+    try {
+        std::string message;
+        if (0 != engine->m_engine->startLockSweep(bytes(key, key_len), address ? address : "",
+                                                  priority, message)) {
+            return fail(error, message);
+        }
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_lock_sweep(xe_engine *engine, const unsigned char *key, size_t key_len, char **json,
+                  char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 != engine->m_engine->lockSweep(out, bytes(key, key_len), message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_drop_sweep(xe_engine *engine, const unsigned char *key, size_t key_len, char **error)
+{
+    try {
+        std::string message;
+        if (0 != engine->m_engine->dropSweep(bytes(key, key_len), message)) {
+            return fail(error, message);
+        }
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
 int xe_status(xe_engine *engine, char **json)
 {
     try {
