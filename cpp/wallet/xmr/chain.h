@@ -82,6 +82,8 @@ class Chain : public ViewKeyChain {
     bool takeCache(std::vector<unsigned char> &data) override;
 
     Scanner &scanner() { return m_scanner; }
+    // The tip and the daemons' info are read on the next update, not at their intervals
+    void refreshTip();
     // wallet2's default tier and its rate, from the last finished refresh.
     int feeRate(uint32_t &tier, uint64_t &base_fee, uint64_t &quantization_mask,
                 uint32_t priority = 0) const;

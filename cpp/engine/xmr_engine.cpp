@@ -480,6 +480,13 @@ int XmrEngine::dropSweep(const std::vector<unsigned char> &key, std::string &err
     return 0;
 }
 
+void XmrEngine::refreshTip()
+{
+    std::lock_guard<std::mutex> lk(m_mtx);
+    m_chain->refreshTip();
+    wake();
+}
+
 void XmrEngine::status(nlohmann::json &out)
 {
     std::lock_guard<std::mutex> lk(m_mtx);

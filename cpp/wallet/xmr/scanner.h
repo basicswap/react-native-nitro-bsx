@@ -116,6 +116,7 @@ class Scanner {
     int64_t scannedHeight(int64_t watch_id) const;
     bool atTip() const;
     bool atTip(int64_t watch_id) const;
+    void refreshTip() { m_tip_at = 0; }
 
     // The glue's block at height: until agreementsNeeded() daemons serve it, no depth counts.
     void setAnchor(uint64_t height, const std::array<unsigned char, 32> &hash, int64_t now);

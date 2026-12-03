@@ -279,6 +279,12 @@ void Chain::update(int64_t now)
     updateJobs(now);
 }
 
+void Chain::refreshTip()
+{
+    m_refresh_at = 0;
+    m_scanner.refreshTip();
+}
+
 int64_t Chain::scannedHeight() const { return m_scanner.scannedHeight(); }
 
 int64_t Chain::scannedHeight(int64_t id) const { return m_scanner.scannedHeight(id); }

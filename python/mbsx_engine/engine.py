@@ -64,6 +64,7 @@ def loadLibrary(lib_path: str | None = None) -> ctypes.CDLL:
         ],
         "xe_lock_sweep": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
         "xe_drop_sweep": [handle, ctypes.c_char_p, ctypes.c_size_t, out],
+        "xe_refresh_tip": [handle, out],
         "xe_status": [handle, out],
         "xe_rekey": [handle, ctypes.c_char_p, ctypes.c_size_t, out],
         "xe_free": [ctypes.c_void_p],
@@ -167,6 +168,9 @@ class XmrEngine:
 
     def dropSweep(self, key: bytes) -> None:
         self._call("xe_drop_sweep", self._handle, key, len(key))
+
+    def refreshTip(self) -> None:
+        self._call("xe_refresh_tip", self._handle)
 
     def status(self) -> dict:
         out = ctypes.c_void_p()

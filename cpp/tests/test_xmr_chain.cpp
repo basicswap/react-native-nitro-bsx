@@ -204,6 +204,34 @@ MunitResult test_xmr_chain_lock_spend_key(const MunitParameter params[], void *d
     return MUNIT_OK;
 }
 
+MunitResult test_xmr_chain_refresh_tip(const MunitParameter params[], void *data)
+{
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet miner = testWallet(ci), lock = testWallet(ci);
+    auto fake = std::make_shared<FakeChain>(ci, miner, BASE_HEIGHT, PREFIX_OUTPUTS);
+    FakeDaemon first(fake), second(fake);
+    bsx::xmr::Chain chain(ci, {first.m_client, second.m_client});
+    ChainPump pump(chain);
+
+    chain.watchLock(1, lockOf(lock, BASE_HEIGHT, LOCK_AMOUNT));
+    munit_assert_true(pump.until(
+        [&] { return chain.chainHeight() >= 0 && chain.scannedHeight(1) == chain.chainHeight(); }));
+    chain.m_info_refresh_seconds = 1000;
+    chain.m_info_retry_seconds = 1000;
+    chain.scanner().m_tip_refresh_seconds = 1000;
+    pump.until([] { return false; }, 300);
+    const int64_t height = chain.chainHeight();
+
+    fake->addBlock();
+    munit_assert_false(pump.until([&] { return chain.chainHeight() > height; }, 200));
+    chain.refreshTip();
+    munit_assert_true(pump.until(
+        [&] { return chain.chainHeight() == height + 1 && chain.scannedHeight(1) == height + 1; },
+        500));
+    return MUNIT_OK;
+}
+
 MunitResult test_xmr_chain_sweep_takes_the_largest(const MunitParameter params[], void *data)
 {
     bsx::BSXContext context;
@@ -854,6 +882,8 @@ static MunitTest tests[] = {
     {(char *)"xmr_chain_sweeps_lock", test_xmr_chain_sweeps_lock, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_chain_lock_spend_key", test_xmr_chain_lock_spend_key, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"xmr_chain_refresh_tip", test_xmr_chain_refresh_tip, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_chain_sweep_takes_the_largest", test_xmr_chain_sweep_takes_the_largest, NULL,
      NULL, MUNIT_TEST_OPTION_NONE, NULL},

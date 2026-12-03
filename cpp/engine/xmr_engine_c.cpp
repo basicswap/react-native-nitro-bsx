@@ -169,6 +169,16 @@ int xe_drop_sweep(xe_engine *engine, const unsigned char *key, size_t key_len, c
     }
 }
 
+int xe_refresh_tip(xe_engine *engine, char **error)
+{
+    try {
+        engine->m_engine->refreshTip();
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
 int xe_status(xe_engine *engine, char **json)
 {
     try {

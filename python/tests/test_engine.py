@@ -135,6 +135,7 @@ def test_the_engine_process_restarts_after_a_crash(tmp_path):
             pass
         assert engine.watchOutputs(b"bid")["outputs"] == []
         assert engine.pid() != first
+        engine.refreshTip()
         with pytest.raises(EngineError, match="Unknown watch"):
             engine.watchOutputs(b"another bid")
     finally:
@@ -160,4 +161,5 @@ def test_a_lock_sweep_needs_the_watch_and_its_spend_key(tmp_path):
         engine.startLockSweep(b"bid one", "address")
     assert engine.lockSweep(b"bid one")["state"] == "none"
     engine.dropSweep(b"bid one")
+    engine.refreshTip()
     engine.close()

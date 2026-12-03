@@ -15,6 +15,7 @@ CALLS = (
     "startLockSweep",
     "lockSweep",
     "dropSweep",
+    "refreshTip",
     "status",
     "rekey",
 )
@@ -145,6 +146,9 @@ class EngineProcess:
 
     def dropSweep(self, key: bytes) -> None:
         self._call("dropSweep", key)
+
+    def refreshTip(self) -> None:
+        self._call("refreshTip")
 
     def status(self) -> dict:
         return self._call("status")

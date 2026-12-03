@@ -33,6 +33,7 @@ XE_API int xe_start_lock_sweep(xe_engine *engine, const unsigned char *key, size
 XE_API int xe_lock_sweep(xe_engine *engine, const unsigned char *key, size_t key_len, char **json,
                          char **error);
 XE_API int xe_drop_sweep(xe_engine *engine, const unsigned char *key, size_t key_len, char **error);
+XE_API int xe_refresh_tip(xe_engine *engine, char **error);
 XE_API int xe_status(xe_engine *engine, char **json);
 XE_API int xe_rekey(xe_engine *engine, const char *password, size_t password_len, char **error);
 XE_API void xe_free(char *str);

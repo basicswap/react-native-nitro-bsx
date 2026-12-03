@@ -52,6 +52,7 @@ class XmrEngine {
                        uint32_t priority, std::string &error);
     int lockSweep(nlohmann::json &out, const std::vector<unsigned char> &key, std::string &error);
     int dropSweep(const std::vector<unsigned char> &key, std::string &error);
+    void refreshTip();
     void status(nlohmann::json &out);
     // An empty password decrypts the db
     int rekey(const SecureString &password, std::string &error);
