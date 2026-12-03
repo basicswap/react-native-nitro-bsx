@@ -118,6 +118,29 @@ MunitResult test_xmr_scanner_lock_b(const MunitParameter params[], void *data)
     return MUNIT_OK;
 }
 
+MunitResult test_xmr_scanner_watch_from_genesis(const MunitParameter params[], void *data)
+{
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet lock = testWallet(ci), miner = testWallet(ci);
+
+    auto chain = std::make_shared<FakeChain>(ci, miner, 0);
+    for (int i = 0; i < 6; ++i) {
+        chain->addBlock();
+    }
+    chain->addBlock({sendTx({toDest(lock.std_dest, LOCK_AMOUNT)}, false)});
+    chain->addBlock();
+    FakeDaemon first(chain), second(chain);
+
+    bsx::xmr::Scanner scanner(ci, {first.m_client, second.m_client});
+    Pump pump(scanner, {first.m_client, second.m_client});
+    scanner.addWatch(lockWatch(lock, 1, 0, LOCK_AMOUNT));
+    munit_assert_true(pump.until([&] { return scanner.atTip(1); }, 3000));
+    munit_assert_int64(scanner.scannedHeight(1), ==, scanner.scannedHeight());
+    munit_assert_true(scanner.lockB(1).m_state == bsx::xmr::LockBStates::CONFIRMING);
+    return MUNIT_OK;
+}
+
 MunitResult test_xmr_scanner_keeps_looking(const MunitParameter params[], void *data)
 {
     bsx::BSXContext context;
@@ -1120,6 +1143,8 @@ static MunitTest tests[] = {
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_scanner_lock_b", test_xmr_scanner_lock_b, NULL, NULL, MUNIT_TEST_OPTION_NONE,
      NULL},
+    {(char *)"xmr_scanner_watch_from_genesis", test_xmr_scanner_watch_from_genesis, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_scanner_keeps_looking", test_xmr_scanner_keeps_looking, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_scanner_scans_ahead", test_xmr_scanner_scans_ahead, NULL, NULL,

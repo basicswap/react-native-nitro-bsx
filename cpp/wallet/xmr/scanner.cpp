@@ -195,6 +195,9 @@ void Scanner::update(int64_t now)
         // At 0 monerod reads block ids instead of the height, and the genesis block pays no watch
         if (*m_next_height == 0) {
             m_next_height = 1;
+            for (auto &[watch_id, next] : m_watch_next) {
+                next = std::max<uint64_t>(next, 1);
+            }
         }
         // A pruned tx can't be checked, so only blocks below every non-rescan watch come pruned
         uint64_t checked_from = UINT64_MAX;
