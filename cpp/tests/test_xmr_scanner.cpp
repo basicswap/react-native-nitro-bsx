@@ -414,6 +414,41 @@ MunitResult test_xmr_scanner_rewind_keeps_restored(const MunitParameter params[]
     return MUNIT_OK;
 }
 
+MunitResult test_xmr_scanner_restored_lock_below_the_scan(const MunitParameter params[], void *data)
+{
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet lock = testWallet(ci), miner = testWallet(ci);
+    auto chain = std::make_shared<FakeChain>(ci, miner, 100);
+    chain->addBlock();
+    const uint64_t lock_height =
+        chain->addBlock({sendTx({toDest(lock.std_dest, LOCK_AMOUNT)}, false)});
+    uint64_t tip = 0;
+    for (int i = 0; i < 20; ++i) {
+        tip = chain->addBlock();
+    }
+    FakeDaemon first(chain), second(chain);
+    std::vector<bsx::xmr::ScannedOutput> saved;
+    {
+        bsx::xmr::Scanner scanner(ci, {first.m_client, second.m_client});
+        Pump pump(scanner, {first.m_client, second.m_client});
+        scanner.addWatch(lockWatch(lock, 1, 100, LOCK_AMOUNT));
+        munit_assert_true(pump.until(
+            [&] { return scanner.lockB(1).m_state == bsx::xmr::LockBStates::CONFIRMED; }));
+        saved = scanner.outputs(1);
+    }
+    bsx::xmr::Scanner restarted(ci, {first.m_client, second.m_client});
+    Pump pump(restarted, {first.m_client, second.m_client});
+    restarted.addWatch(lockWatch(lock, 1, tip - 10, LOCK_AMOUNT));
+    restarted.restoreOutputs(saved);
+    munit_assert_true(pump.until([&] { return restarted.atTip(1); }));
+    pump.steps(20);
+    const bsx::xmr::LockBStatus status = restarted.lockB(1);
+    munit_assert_true(status.m_state == bsx::xmr::LockBStates::CONFIRMING);
+    munit_assert_uint64(status.m_lock->m_height, ==, lock_height);
+    return MUNIT_OK;
+}
+
 MunitResult test_xmr_scanner_coinbase_outputs(const MunitParameter params[], void *data)
 {
     bsx::BSXContext context;
@@ -1162,6 +1197,8 @@ static MunitTest tests[] = {
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_scanner_rewind_keeps_restored", test_xmr_scanner_rewind_keeps_restored, NULL,
      NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"xmr_scanner_restored_lock_below_the_scan",
+     test_xmr_scanner_restored_lock_below_the_scan, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_scanner_coinbase_outputs", test_xmr_scanner_coinbase_outputs, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_scanner_coinbase_not_a_block_tx", test_xmr_scanner_coinbase_not_a_block_tx, NULL,

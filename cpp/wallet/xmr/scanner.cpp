@@ -653,7 +653,12 @@ void Scanner::requestAgreements(int64_t now)
             continue;
         }
         const uint64_t height = lock->m_height + watch.m_lock_depth - 1;
-        const std::array<unsigned char, 32> &block_id = m_block_ids.at(height);
+        // Unknown for a lock restored below where this scan began: its depth goes uncounted
+        const auto known = m_block_ids.find(height);
+        if (known == m_block_ids.end()) {
+            continue;
+        }
+        const std::array<unsigned char, 32> &block_id = known->second;
         Agreement &agreement = m_agreements[watch_id];
         if (agreement.m_height != height || agreement.m_block_id != block_id) {
             agreement = Agreement();
@@ -758,8 +763,9 @@ LockBStatus Scanner::lockB(int64_t watch_id) const
     }
     const uint64_t height = lock->m_height + watch->second.m_lock_depth - 1;
     const auto agreement = m_agreements.find(watch_id);
-    if (agreement == m_agreements.end() || agreement->second.m_height != height ||
-        agreement->second.m_block_id != m_block_ids.at(height)) {
+    const auto known = m_block_ids.find(height);
+    if (agreement == m_agreements.end() || known == m_block_ids.end() ||
+        agreement->second.m_height != height || agreement->second.m_block_id != known->second) {
         return status;
     }
     size_t agree = 0;
