@@ -19791,6 +19791,11 @@ int BSXModule::processSwapRecovery(const std::vector<unsigned char> &msg_id,
         LOGE("processSwapRecovery: failed to decode SwapRecovery");
         return 4;
     }
+    if (!m_swap_recovery_requested) {
+        LOGW("Swap recovery: entry %d of %d refused, no recovery was asked for", entry.index + 1,
+             entry.count);
+        return 4;
+    }
     if (0 != noteSwapRecoveryEntry(entry.index, entry.count)) {
         LOGE("processSwapRecovery: recording the answer failed");
     }
@@ -20702,6 +20707,7 @@ int BSXModule::noteSwapRecoveryEntry(int index, int count)
     }
     m_swap_recovery_count = -1;
     m_swap_recovery_indices.clear();
+    m_swap_recovery_requested = false;
     if (0 != openDB()) {
         return 1;
     }
@@ -20714,7 +20720,9 @@ int BSXModule::requestSwapRecovery(std::string &str_error)
 {
     npb::SwapRecoveryRequest request;
     request.protocol_version = connectionProtocolVersion();
+    const bool requested = m_swap_recovery_requested.exchange(true);
     if (0 != sendMessage(request)) {
+        m_swap_recovery_requested = requested;
         str_error = "Failed to send the swap recovery request";
         return 1;
     }

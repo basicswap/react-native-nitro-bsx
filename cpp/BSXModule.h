@@ -544,6 +544,8 @@ class BSXModule : public BSXContext, public BSXDB {
     int64_t m_swap_recovery_asked_for{0}; // the connection's handshake time
     int m_swap_recovery_count{-1};
     std::set<int> m_swap_recovery_indices GUARDED_BY(m_mtx_db);
+    // Entries are taken only while a request is unanswered
+    std::atomic<bool> m_swap_recovery_requested{false};
     // A recovering request's input txs, fetched by txid, held across the action's retries
     struct RecoveryInputs {
         int m_coin_type{0};

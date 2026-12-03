@@ -251,13 +251,20 @@ static std::vector<unsigned char> recoveryEntry(const Accepted &s, int count = 1
     return data;
 }
 
-static int deliver(bsx::BSXModule &m,
-                   const std::vector<unsigned char> &data) NO_THREAD_SAFETY_ANALYSIS;
+static int deliverUnasked(bsx::BSXModule &m,
+                          const std::vector<unsigned char> &data) NO_THREAD_SAFETY_ANALYSIS;
 
-static int deliver(bsx::BSXModule &m, const std::vector<unsigned char> &data)
+static int deliverUnasked(bsx::BSXModule &m, const std::vector<unsigned char> &data)
 {
     BSX_SCOPED_LOCK lock(m.m_mtx_db);
     return m.processSwapRecovery(std::vector<unsigned char>(28, 0xee), data);
+}
+
+// An entry answering a request the app sent
+static int deliver(bsx::BSXModule &m, const std::vector<unsigned char> &data)
+{
+    m.m_swap_recovery_requested = true;
+    return deliverUnasked(m, data);
 }
 
 static size_t queuedRecoveries(bsx::BSXModule &m) NO_THREAD_SAFETY_ANALYSIS;
@@ -436,6 +443,9 @@ MunitResult test_recovery_refuses_what_the_app_never_sent(const MunitParameter p
     const Accepted s = acceptedSwap(app);
     start(restored, "restored", 0x5a);
     start(other, "other", 0x6b);
+
+    munit_assert_int(4, ==, deliverUnasked(restored, recoveryEntry(s)));
+    munit_assert_size(queuedRecoveries(restored), ==, 0);
 
     Accepted tampered = s;
     tampered.request.back() ^= 1;
