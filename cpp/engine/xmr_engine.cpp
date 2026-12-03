@@ -93,7 +93,9 @@ int XmrEngine::open(std::unique_ptr<XmrEngine> &out, const nlohmann::json &confi
         return 1;
     }
     const std::string log_file = config.value("log_file", "");
-    if (!log_file.empty() && 0 != SetLogFile(log_file, 10 * 1024 * 1024, 5)) {
+    const int64_t max_log_bytes = config.value("max_logfile_bytes", (int64_t)10 * 1024 * 1024);
+    const int max_log_files = std::clamp(config.value("max_logfiles", 5), 1, 100);
+    if (!log_file.empty() && 0 != SetLogFile(log_file, max_log_bytes, max_log_files)) {
         error = "Cannot open the log file " + log_file;
         return 1;
     }

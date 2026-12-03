@@ -33,7 +33,7 @@ class XmrEngine {
     static constexpr int DB_VERSION = 1;
     static constexpr int64_t SAVE_SECONDS = 10;
 
-    // config: network, db_path, daemons, proxy, log_file, watch_idle_seconds; no password: plain db
+    // config keys as read in open(); no password: plain db
     static int open(std::unique_ptr<XmrEngine> &out, const nlohmann::json &config,
                     const SecureString &password, std::string &error);
     ~XmrEngine();
