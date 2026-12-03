@@ -1522,8 +1522,9 @@ class BSXModule : public BSXContext, public BSXDB {
     void updateBridge(int64_t now);
     void sendKeepAlive(int64_t now);
     int configureNostrBridge(nostr::NostrTransport &link, const CertVerifier &cert_verifier);
-    // The app's Nostr key, made on first use; random, so nothing links it to the wallet
+    // The app's Nostr key, random and never stored, so nothing links it to the wallet or another run
     int nostrKey(secure_bytes &key);
+    secure_bytes m_nostr_key;
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
     std::atomic<uint64_t> m_update_fiber{0};
 #else

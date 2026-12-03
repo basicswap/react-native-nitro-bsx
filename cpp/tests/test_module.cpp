@@ -3030,6 +3030,15 @@ static MunitResult test_nostr_bridge(const MunitParameter params[], void *data)
         return decoded[0];
     };
     munit_assert_int(glueReads(handshake), ==, bsx::npb::GLUE_HANDSHAKE);
+    {
+        std::vector<unsigned char> decoded, pk_from;
+        munit_assert_int(
+            0, ==, bsx::smsg::decrypt(decoded, pk_from, std::span(glue_seckey), handshake, &m));
+        bsx::npb::Handshake sent;
+        munit_assert_int(0, ==, sent.from_bytes(decoded.data() + 1, decoded.size() - 1));
+        const std::string sent_pubkey = bsx::hex_str(sent.nostr_pubkey);
+        munit_assert_string_equal(sent_pubkey.c_str(), app_pubkey.c_str());
+    }
 
     // Answered, the module keeps the glue's client alive over the connectionless link
     m.m_bridge->m_state = 1;
@@ -3055,13 +3064,13 @@ static MunitResult test_nostr_bridge(const MunitParameter params[], void *data)
     glue.finalise();
     m.finalise();
 
-    // The app's Nostr key is kept, so the glue can keep addressing it across restarts
+    // Each start has a Nostr key of its own; the handshake names it to the glue
     bsx::BSXModule restarted;
     restarted.m_bridge_enabled = false;
     munit_assert(0 == initialise_with(restarted, nostr_config));
     link = dynamic_cast<bsx::nostr::NostrTransport *>(restarted.m_bridge.get());
     munit_assert_not_null(link);
-    munit_assert_string_equal(link->pubkey().c_str(), app_pubkey.c_str());
+    munit_assert_string_not_equal(link->pubkey().c_str(), app_pubkey.c_str());
     restarted.finalise();
 
     secp256k1_context_destroy(ctx);

@@ -85,6 +85,8 @@ class Handshake : public NonProtobuf {
     int min_version{0};                              // the sender's lowest; version is its highest
     // server -> node, the client's balance; 0 when missing
     int64_t core_tokens{0};
+    // node -> server over Nostr, the x-only key its events are signed with
+    std::vector<unsigned char> nostr_pubkey;
 };
 const static std::vector<Field> Handshake_map = {
     {Field(1, (void *NonProtobuf::*)&Handshake::version, NPB_INT, 0)},
@@ -96,6 +98,7 @@ const static std::vector<Field> Handshake_map = {
     {Field(7, (void *NonProtobuf::*)&Handshake::client, NPB_BYTES, NPB_STR)},
     {Field(8, (void *NonProtobuf::*)&Handshake::min_version, NPB_INT, 0)},
     {Field(9, (void *NonProtobuf::*)&Handshake::core_tokens, NPB_INT, NPB_INT64, NPB_OMIT_ZERO)},
+    {Field(10, (void *NonProtobuf::*)&Handshake::nostr_pubkey, NPB_BYTES, 0)},
 };
 
 // An offer to choose from; no keys or txs until the offer is bridged

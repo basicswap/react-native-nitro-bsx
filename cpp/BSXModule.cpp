@@ -19231,24 +19231,19 @@ void BSXModule::requestHeaderRoots(int64_t now)
 
 int BSXModule::nostrKey(secure_bytes &key)
 {
-    BSX_SCOPED_LOCK lock(m_mtx_db);
-    if (0 != openDB()) {
-        return 1;
-    }
-    std::string stored;
-    int rv = 0;
-    if (0 != getKVString(NOSTR_KEY_KEY, stored) || 0 != decode_hex(key, stored) ||
-        key.size() != 32 || !secp256k1_ec_seckey_verify(m_ctx, key.data())) {
-        key.resize(32);
+    if (m_nostr_key.empty()) {
+        secure_bytes made(32);
+        int rv = 0;
         do {
-            rv = get_strong_random_bytes(key.data(), key.size());
-        } while (rv == 0 && !secp256k1_ec_seckey_verify(m_ctx, key.data()));
-        if (rv == 0) {
-            rv = setKVString(NOSTR_KEY_KEY, hex_str(key.data(), key.size()));
+            rv = get_strong_random_bytes(made.data(), made.size());
+        } while (rv == 0 && !secp256k1_ec_seckey_verify(m_ctx, made.data()));
+        if (rv != 0) {
+            return 1;
         }
+        m_nostr_key = made;
     }
-    closeDB();
-    return rv;
+    key = m_nostr_key;
+    return 0;
 }
 
 int BSXModule::configureNostrBridge(nostr::NostrTransport &link, const CertVerifier &cert_verifier)
@@ -19303,7 +19298,10 @@ void BSXModule::updateBridge(int64_t now)
         return;
     }
     npb::Handshake msg;
-    initHandshake(msg);
+    if (0 != initHandshake(msg)) {
+        LOGE("initHandshake failed.");
+        return;
+    }
     msg.version = MBSX_PROTOCOL_VERSION;
     {
         BSX_SCOPED_LOCK2(m_mtx_swap_state, m_mtx_db);
@@ -21303,6 +21301,13 @@ int BSXModule::initHandshake(npb::Handshake &msg) const
         uint32_t coin_type = (uint32_t)ci->coinType();
         int nb = encode_varint(tmp_data, coin_type);
         msg.coins.insert(msg.coins.end(), tmp_data, tmp_data + nb);
+    }
+    msg.nostr_pubkey.clear();
+    std::string nostr_pubkey;
+    if (m_settings.m_bridge_nostr && m_nostr_key.size() == 32 &&
+        (0 != nostr::xonlyPubkey(nostr_pubkey, m_ctx, m_nostr_key.data()) ||
+         0 != decode_hex(msg.nostr_pubkey, nostr_pubkey))) {
+        return 1;
     }
     return 0;
 }
