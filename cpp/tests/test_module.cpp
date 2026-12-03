@@ -939,9 +939,11 @@ MunitResult test_proxy_config(const MunitParameter params[], void *data)
     munit_assert(0 !=
                  initialise_with("{\"host\":\"127.0.0.1\",\"port\":9150,\"timeout_seconds\":601}"));
     munit_assert(0 != initialise_with("{\"host\":\"127.0.0.1\"}"));
-    // The tcp transport dials a literal only, so a name is refused up front.
-    munit_assert(0 != initialise_with("{\"host\":\"localhost\",\"port\":9150}"));
-    munit_assert(0 != initialise_with("{\"host\":\"::1\",\"port\":9150}"));
+    munit_assert(0 == initialise_with("{\"host\":\"localhost\",\"port\":9150}"));
+    munit_assert(got.host == "localhost");
+    munit_assert(0 == initialise_with("{\"host\":\"::1\",\"port\":9150}"));
+    // An empty host reads as no proxy, so it is refused rather than dialled direct.
+    munit_assert(0 != initialise_with("{\"host\":\"\",\"port\":9150}"));
     munit_assert(0 != initialise_with("{\"host\":\"127.0.0.1\",\"port\":0}"));
 
     // No proxy at all stays a direct connection.

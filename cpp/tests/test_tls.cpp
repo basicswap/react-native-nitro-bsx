@@ -529,6 +529,28 @@ static MunitResult test_tcp_close_during_send(const MunitParameter params[], voi
     return MUNIT_OK;
 }
 
+static MunitResult test_tcp_dials_a_name(const MunitParameter params[], void *data)
+{
+    mock::EchoServer server;
+    munit_assert(server.start("15150"));
+
+    auto transport = bsx::makeTransport("tcp");
+    munit_assert(transport != nullptr);
+    munit_assert(transport->setAddress("localhost", 15150));
+    munit_assert(transport->connect());
+    const std::string line = "ping\n";
+    munit_assert(bsx::SendResult::OK ==
+                 transport->send((const unsigned char *)line.data(), line.size()));
+    for (int i = 0; i < 200 && server.received() != line; i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    const std::string received = server.received();
+    munit_assert(received == line);
+    transport->close();
+    server.stop();
+    return MUNIT_OK;
+}
+
 MunitResult test_tls_unknown_protocol(const MunitParameter params[], void *data)
 {
     munit_assert(bsx::makeTransport("tcp") != nullptr);
@@ -653,6 +675,8 @@ static MunitTest tests[] = {
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_tcp_close_during_send", test_tcp_close_during_send, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"test_tcp_dials_a_name", test_tcp_dials_a_name, NULL, NULL, MUNIT_TEST_OPTION_NONE,
+     NULL},
     {(char *)"test_connect_sets_a_send_timeout", test_connect_sets_a_send_timeout, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_tcp_client_never_connected", test_tcp_client_never_connected, NULL, NULL,

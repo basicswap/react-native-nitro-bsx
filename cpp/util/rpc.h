@@ -35,6 +35,7 @@
 #include <cinttypes>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "compat/sockets.h"
@@ -86,23 +87,14 @@ enum ret_send {
 
 struct conn_info {
     SOCKET socket_id;
-    char address[INET_ADDRSTRLEN];
+    std::string address;
     uint16_t port;
 
-    conn_info() : socket_id(INVALID_SOCKET), port(0) { std::memset(address, 0, INET_ADDRSTRLEN); }
+    conn_info() : socket_id(INVALID_SOCKET), port(0) {}
 
     conn_info(SOCKET socket_id_, const char *address_, uint16_t port_)
-        : socket_id(socket_id_), port(port_)
+        : socket_id(socket_id_), address(address_ ? address_ : ""), port(port_)
     {
-        std::memset(address, 0, INET_ADDRSTRLEN);
-        if (address_) {
-            std::strncpy(address, address_, INET_ADDRSTRLEN - 1);
-        }
-    }
-
-    conn_info(const conn_info &other) : socket_id(other.socket_id), port(other.port)
-    {
-        std::memcpy(address, other.address, INET_ADDRSTRLEN);
     }
 };
 

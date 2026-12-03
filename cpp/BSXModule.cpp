@@ -352,12 +352,8 @@ int BSXModule::initialiseModule(bool start_thread)
                 const auto &proxy = j["proxy"];
                 if (proxy.contains("host")) {
                     m_settings.m_proxy.host = proxy["host"].get<std::string>();
-                    // A literal only: tcp_client resolves nothing, and a name would fail
-                    // there, at connect, rather than here.
-                    struct in_addr addr;
-                    if (1 != inet_pton(AF_INET, m_settings.m_proxy.host.c_str(), &addr)) {
-                        LOGE("Proxy host must be an IPv4 address: %s",
-                             m_settings.m_proxy.host.c_str());
+                    if (m_settings.m_proxy.host.empty()) {
+                        LOGE("Proxy host is empty");
                         return 1;
                     }
                 }

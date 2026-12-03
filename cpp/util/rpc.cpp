@@ -34,6 +34,8 @@
 #include "log.h"
 #include "util/platform.h"
 
+#include <chrono>
+
 namespace dc {
 // A peer that stops reading would otherwise hold a send, and any lock around it, for good
 static const int SEND_TIMEOUT_SECONDS = 30;
@@ -106,36 +108,49 @@ bool tcp_client::connect(int timeout_millis)
     }
     bsx::platform_init();
 
-    conn_.socket_id = socket(AF_INET, SOCK_STREAM, 0);
-    if (!socket_valid(conn_.socket_id)) {
-        LOGE("[tcp_client] error: Could not create socket");
+    struct addrinfo hints = {};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_protocol = IPPROTO_TCP;
+    struct addrinfo *list{nullptr};
+    const std::string port = std::to_string(conn_.port);
+    if (0 != getaddrinfo(conn_.address.c_str(), port.c_str(), &hints, &list)) {
+        LOGE("[tcp_client] error: Could not resolve %s", conn_.address.c_str());
         return false;
     }
 
-    if (!set_common_options(conn_.socket_id, "tcp_client")) {
-        close();
-        return false;
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_millis);
+    bool connected{false};
+    for (struct addrinfo *cur = list; cur && !connected; cur = cur->ai_next) {
+        int left = -1;
+        if (timeout_millis >= 0) {
+            left = (int)std::chrono::duration_cast<std::chrono::milliseconds>(
+                       deadline - std::chrono::steady_clock::now())
+                       .count();
+            if (left <= 0) {
+                break;
+            }
+        }
+        conn_.socket_id = socket(cur->ai_family, cur->ai_socktype, cur->ai_protocol);
+        if (!socket_valid(conn_.socket_id)) {
+            continue;
+        }
+        if (set_common_options(conn_.socket_id, "tcp_client") &&
+            0 == connect_with_timeout(conn_.socket_id, cur->ai_addr, (socklen_t)cur->ai_addrlen,
+                                      left)) {
+            connected = true;
+        } else {
+            close();
+        }
     }
+    freeaddrinfo(list);
 
-    struct sockaddr_in server_addr;
-    server_addr.sin_family = AF_INET;
-    server_addr.sin_port = htons(conn_.port);
-    server_addr.sin_addr.s_addr = INADDR_ANY;
-
-    if (inet_pton(AF_INET, conn_.address, &(server_addr.sin_addr)) <= 0) {
-        LOGE("[tcp_client] error: Invalid IP address: %s", conn_.address);
-        close();
-        return false;
+    if (!connected) {
+        LOGE("[tcp_client] error: failed to connect to %s:%u", conn_.address.c_str(),
+             (unsigned)conn_.port);
     }
-
-    if (connect_with_timeout(conn_.socket_id, (struct sockaddr *)&server_addr, sizeof(server_addr),
-                             timeout_millis) != 0) {
-        LOGE("[tcp_client] error: failed to connect");
-        close();
-        return false;
-    }
-
-    return true;
+    return connected;
 }
 
 bool tcp_server::listen()
@@ -170,8 +185,8 @@ bool tcp_server::listen()
     server_addr.sin_port = htons(conn_.port);
     server_addr.sin_addr.s_addr = INADDR_ANY;
 
-    if (inet_pton(AF_INET, conn_.address, &(server_addr.sin_addr)) <= 0) {
-        LOGE("[tpc_server] error: invalid ip address %s", conn_.address);
+    if (inet_pton(AF_INET, conn_.address.c_str(), &(server_addr.sin_addr)) <= 0) {
+        LOGE("[tpc_server] error: invalid ip address %s", conn_.address.c_str());
         close();
         return false;
     }

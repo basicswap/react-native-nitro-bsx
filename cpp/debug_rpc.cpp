@@ -659,7 +659,7 @@ void DebugRpcServer::loop(size_t port)
             continue;
         }
         LOGI("New client connected: (socket: %d) %s:%" PRIu16, (int)client.socket_id,
-             client.address, client.port);
+             client.address.c_str(), client.port);
 
         const size_t BUF_SIZE = 4096;
         uint8_t buffer[BUF_SIZE];
