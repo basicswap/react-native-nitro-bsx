@@ -4101,12 +4101,13 @@ int BSXModule::processAck(const std::vector<unsigned char> &msg_id,
         SwapTx lock_a;
         std::vector<FilterData> filters = {FilterData("swap_id", swap_id),
                                            FilterData("tx_type", int(TxTypes::A_LOCK))};
-        std::vector<std::string> state_field = {"state"};
-        const int rv = loadSwapTx(lock_a, filters, &state_field);
+        std::vector<std::string> fields = {"state", "tx_data"};
+        const int rv = loadSwapTx(lock_a, filters, &fields);
         if (2 == rv) {
             return !initiating;
         }
-        return 0 == rv &&
+        // A replayed swap's row holds no signed lock tx a, so nothing of the app's is unsent
+        return 0 == rv && (!initiating || !lock_a.m_tx_data.empty()) &&
                lock_a.m_state < (initiating ? TxStates::PUBLISHING : TxStates::IN_MEMPOOL);
     };
 
@@ -6166,10 +6167,14 @@ int BSXModule::signSwapSetup(nlohmann::json &ai, const std::vector<unsigned char
             update_fields.emplace_back("lock_tx_refund_a_sig_l");
             update_fields.emplace_back("lock_tx_spend_a_otves_l");
 
-            rv = signTxDebug(swap_info.m_lock_tx_a, swap_info.m_coin_from, swap_info, str_error);
-            sign_later = rv == BaseWallet::SIGN_LATER;
-            if (rv != 0) {
-                throw std::runtime_error("Failed to sign lock tx a: " + str_error);
+            // A replay never signs or sends lock tx a, it only watches for it
+            if (!replay) {
+                rv =
+                    signTxDebug(swap_info.m_lock_tx_a, swap_info.m_coin_from, swap_info, str_error);
+                sign_later = rv == BaseWallet::SIGN_LATER;
+                if (rv != 0) {
+                    throw std::runtime_error("Failed to sign lock tx a: " + str_error);
+                }
             }
 
             bsx::SignatureHashes hash_cache;
@@ -6360,7 +6365,10 @@ int BSXModule::signSwapSetup(nlohmann::json &ai, const std::vector<unsigned char
             stx_lock_a.m_swap_id = swap_info.m_swap_id;
             stx_lock_a.m_coin_type = swap_info.m_coin_from;
             stx_lock_a.m_tx_type = TxTypes::A_LOCK;
-            stx_lock_a.m_tx_data = swap_info.m_lock_tx_a;
+            // Unsigned on a replay; its txid is final all the same, the refund tx spends it
+            if (!replay) {
+                stx_lock_a.m_tx_data = swap_info.m_lock_tx_a;
+            }
             stx_lock_a.m_txout_n = swap_info.m_lock_a_txo_n;
             stx_lock_a.m_txout_value = swap_info.m_amount_from;
             stx_lock_a.m_state = TxStates::CREATED;
@@ -6373,15 +6381,6 @@ int BSXModule::signSwapSetup(nlohmann::json &ai, const std::vector<unsigned char
                 return 1;
             }
             // A live sign's lock tx a is queued on the server's ack, in processAck
-            if (!await_lock_sigs && replay) {
-                Action send_action =
-                    initSwapAction(swap_info.m_swap_id, ActionTypes::SEND_LOCK_TXA);
-                if (0 != saveAction(rowid, send_action)) {
-                    LOGE("saveAction failed.");
-                    closeDB();
-                    return 1;
-                }
-            }
         }
         // Not on a recovery's replay: the app before the restore may have sent a lock tx b of its own
         if (!replay && swap_info.m_participating && ci_to && !ci_to->viewKeyChain()) {
@@ -7777,9 +7776,13 @@ int BSXModule::activateSwap(SwapInfo &swap)
     if (watch_lock_a) {
         std::vector<std::string> fields = {"txid", "tx_data"};
 
-        // Without tx_data the row is only the server's listing, unchecked until the script watch
+        // A row with neither tx_data nor lock tx a's own txid is the server's: script watched
+        std::vector<unsigned char> lock_a_txid(32);
+        if (swap.m_lock_tx_a.empty() || 0 != ci_from->getTxid(lock_a_txid, swap.m_lock_tx_a)) {
+            lock_a_txid.clear();
+        }
         if (0 == loadSwapTx(stx_lock_a, filters, &fields) && stx_lock_a.m_txid.size() &&
-            !stx_lock_a.m_tx_data.empty()) {
+            (!stx_lock_a.m_tx_data.empty() || stx_lock_a.m_txid == lock_a_txid)) {
             WatchedTxn wtx;
             wtx.m_coin_type = swap.m_coin_from;
             wtx.m_tx_type = TxTypes::A_LOCK;
@@ -18280,12 +18283,21 @@ int BSXModule::applyLockSigs(Action &action)
         closeDB();
         return ReturnTypes::RETRY;
     }
-    Action send_action = initSwapAction(swap_id, ActionTypes::SEND_LOCK_TXA);
-    int64_t rowid;
-    if (0 != saveAction(rowid, send_action)) {
-        LOGE("applyLockSigs: saveAction failed.");
-        closeDB();
-        return ReturnTypes::RETRY;
+    // A replayed swap holds no signed lock tx a, only its txid to watch
+    SwapTx lock_a;
+    std::vector<std::string> data_field = {"tx_data"};
+    if (0 == loadSwapTx(
+                 lock_a,
+                 {FilterData("swap_id", swap_id), FilterData("tx_type", int(TxTypes::A_LOCK))},
+                 &data_field) &&
+        !lock_a.m_tx_data.empty()) {
+        Action send_action = initSwapAction(swap_id, ActionTypes::SEND_LOCK_TXA);
+        int64_t rowid;
+        if (0 != saveAction(rowid, send_action)) {
+            LOGE("applyLockSigs: saveAction failed.");
+            closeDB();
+            return ReturnTypes::RETRY;
+        }
     }
     if (0 != step.release()) {
         LOGE("applyLockSigs: release failed.");
