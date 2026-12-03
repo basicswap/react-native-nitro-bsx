@@ -103,9 +103,6 @@ int PartAssembler::add(const std::vector<unsigned char> &part, int64_t now,
         return 1;
     }
     const std::string id = hex_str(part.data() + 3, 16);
-    if (m_done_set.count(id)) {
-        return 0;
-    }
     auto it = m_pending.find(id);
     if (it == m_pending.end()) {
         expire(now);
@@ -147,12 +144,6 @@ int PartAssembler::add(const std::vector<unsigned char> &part, int64_t now,
     m_pending.erase(it);
     if (messageId(message.data(), message.size()) != id) {
         return 1;
-    }
-    m_done.push_back(id);
-    m_done_set.insert(id);
-    while (m_done.size() > 1024) {
-        m_done_set.erase(m_done.front());
-        m_done.pop_front();
     }
     complete.push_back(std::move(message));
     return 0;

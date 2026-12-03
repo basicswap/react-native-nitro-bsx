@@ -359,9 +359,13 @@ static MunitResult test_nostr_parts(const MunitParameter params[], void *data)
     munit_assert_int(0, ==, assembler.add(parts[1], 100, complete));
     munit_assert_size(complete.size(), ==, 1);
     munit_assert_true(complete[0] == msg);
-    // A late copy of a delivered message is not delivered again
+    // A late part alone delivers nothing; a whole resend is delivered again
     munit_assert_int(0, ==, assembler.add(parts[1], 100, complete));
     munit_assert_size(complete.size(), ==, 1);
+    munit_assert_int(0, ==, assembler.add(parts[0], 100, complete));
+    munit_assert_int(0, ==, assembler.add(parts[2], 100, complete));
+    munit_assert_size(complete.size(), ==, 2);
+    munit_assert_true(complete[1] == msg);
 
     std::vector<unsigned char> corrupt = randomMessage(40000);
     munit_assert_int(
@@ -369,7 +373,7 @@ static MunitResult test_nostr_parts(const MunitParameter params[], void *data)
     parts[1].back() ^= 1;
     munit_assert_int(0, ==, assembler.add(parts[0], 100, complete));
     munit_assert_int(1, ==, assembler.add(parts[1], 100, complete));
-    munit_assert_size(complete.size(), ==, 1);
+    munit_assert_size(complete.size(), ==, 2);
 
     std::vector<unsigned char> bad = parts[0];
     bad[0] = 2;

@@ -66,8 +66,6 @@ class PartAssembler {
         size_t bytes{0};
     };
     std::map<std::string, Pending> m_pending;
-    std::deque<std::string> m_done;
-    std::set<std::string> m_done_set;
 };
 
 // Messages go to every connected relay; what comes back is verified and deduplicated before reassembly
