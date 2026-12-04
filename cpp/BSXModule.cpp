@@ -18511,6 +18511,15 @@ int BSXModule::sendSwapLockBTx(Action &action)
                 closeDB();
                 return ReturnTypes::REMOVE;
             }
+            // A recovered swap's created_at is its accept's time, which the replay doesn't reset
+            if (recovered != 0 &&
+                getTime() - swap_info.m_created_at > m_settings.m_lock_tx_a_long_timeout) {
+                str_error = "Lock tx b not sent: the swap was recovered, and its offer was "
+                            "accepted too long ago";
+                logEvent(swap_id, EventLogTypes::WARNING, str_error);
+                closeDB();
+                return ReturnTypes::REMOVE;
+            }
         }
         bool lock_close{false};
         bool margin_unknown{false};

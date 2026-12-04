@@ -894,13 +894,14 @@ MunitResult test_recovered_pay_in_below_the_anchor_is_counted(const MunitParamet
 }
 
 static void saveFollowerSwap(bsx::BSXModule &m, const std::vector<unsigned char> &swap_id,
-                             bool recovered) NO_THREAD_SAFETY_ANALYSIS;
+                             bool recovered, int64_t accepted_ago = 0) NO_THREAD_SAFETY_ANALYSIS;
 
 static void saveFollowerSwap(bsx::BSXModule &m, const std::vector<unsigned char> &swap_id,
-                             bool recovered)
+                             bool recovered, int64_t accepted_ago)
 {
     bsx::SwapInfo swap_info;
     swap_info.m_swap_id = swap_id;
+    swap_info.m_created_at = m.getTime() - accepted_ago;
     swap_info.m_request_id = bsx::RequestId(28, swap_id[0]);
     swap_info.m_coin_from = BTC;
     swap_info.m_coin_to = LTC;
@@ -990,6 +991,17 @@ MunitResult test_recovery_holds_lock_b(const MunitParameter params[], void *data
     replyLockBHistory(m, lockBHistoryAsked(m, unsent_id), nlohmann::json::array());
     m.sendSwapLockBTx(action);
     munit_assert_int64(lockBState(m, unsent_id).second, ==, 0);
+
+    // Nothing on chain, but accepted longer ago than the long accept timeout: not sent
+    const std::vector<unsigned char> stale_id(28, 0x44);
+    saveFollowerSwap(m, stale_id, true, m.m_settings.m_lock_tx_a_long_timeout + 60);
+    action.m_linked_id = stale_id;
+    munit_assert_int(bsx::ReturnTypes::RETRY, ==, m.sendSwapLockBTx(action));
+    replyLockBHistory(m, lockBHistoryAsked(m, stale_id), nlohmann::json::array());
+    munit_assert_int(bsx::ReturnTypes::REMOVE, ==, m.sendSwapLockBTx(action));
+    const auto stale = lockBState(m, stale_id);
+    munit_assert_int64(stale.first, ==, 0);
+    munit_assert_int64(stale.second, ==, 1);
 
     // The same swap not recovered goes on past the hold
     action.m_linked_id = live_id;
