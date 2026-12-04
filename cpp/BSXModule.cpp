@@ -7888,7 +7888,8 @@ int BSXModule::activateSwap(SwapInfo &swap)
         }
 
         wtx.m_tx_type = TxTypes::A_LOCK_REFUND;
-        if (0 != ci_from->getTxid(wtx.m_txid, swap.m_lock_refund_tx_a, false)) {
+        // Stored as the leader sent it, and a Particl tx always carries its witness counts.
+        if (0 != ci_from->getTxid(wtx.m_txid, swap.m_lock_refund_tx_a)) {
             LOGE("activateSwap get a lock refund txid failed.");
         } else {
             addWatchedTransaction(wtx);
