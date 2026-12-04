@@ -6367,8 +6367,7 @@ int BSXModule::signSwapSetup(nlohmann::json &ai, const std::vector<unsigned char
             }
             stx_lock_a.m_txout_n = swap_info.m_lock_a_txo_n;
             stx_lock_a.m_txout_value = swap_info.m_amount_from;
-            // The app before the restore may have sent it, so the accept timeout must spare it
-            stx_lock_a.m_state = replay ? TxStates::PUBLISHING : TxStates::CREATED;
+            stx_lock_a.m_state = TxStates::CREATED;
             stx_lock_a.m_txid.resize(32);
             int64_t rowid;
             if (0 != ci_from->getTxid(stx_lock_a.m_txid, swap_info.m_lock_tx_a) ||
