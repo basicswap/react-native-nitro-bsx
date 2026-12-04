@@ -923,7 +923,7 @@ int Interface::verifySCLockTx(SwapInfo &swap_info, std::string &str_error)
     LOGD("verifySCLockTx");
     auto tx_lock = getTransaction();
     int rv = tx_lock->from_bytes(swap_info.m_lock_tx_a.data(), swap_info.m_lock_tx_a.size());
-    if (rv <= 0) {
+    if (rv <= 0 || (size_t)rv != swap_info.m_lock_tx_a.size()) {
         str_error = "tx decode failed";
         return 1;
     }
@@ -1374,7 +1374,7 @@ int Interface::verifySCLockRefundTx(const SwapInfo &swap_info, std::string &str_
     }
     rv = tx_refund->from_bytes(swap_info.m_lock_refund_tx_a.data(),
                                swap_info.m_lock_refund_tx_a.size());
-    if (rv <= 0) {
+    if (rv <= 0 || (size_t)rv != swap_info.m_lock_refund_tx_a.size()) {
         str_error = strprintf("tx_refund decode failed: %d", rv);
         return 1;
     }
@@ -1509,8 +1509,9 @@ int Interface::verifySCLockRefundSpendTx(const SwapInfo &swap_info, std::string 
         str_error = strprintf("tx_refund decode failed: %d", rv);
         return 1;
     }
-    if (0 >= (rv = tx_refund_spend->from_bytes(swap_info.m_lock_refund_spend_tx_a.data(),
-                                               swap_info.m_lock_refund_spend_tx_a.size()))) {
+    rv = tx_refund_spend->from_bytes(swap_info.m_lock_refund_spend_tx_a.data(),
+                                     swap_info.m_lock_refund_spend_tx_a.size());
+    if (rv <= 0 || (size_t)rv != swap_info.m_lock_refund_spend_tx_a.size()) {
         str_error = strprintf("tx_refund_spend decode failed: %d", rv);
         return 1;
     }

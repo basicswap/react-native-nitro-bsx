@@ -691,6 +691,56 @@ MunitResult test_verify_sc_lock_spend_tx_payout(const MunitParameter params[], v
     return MUNIT_OK;
 }
 
+// The watches take txids from a setup's txs as stored, so each must be the whole of its field
+MunitResult test_verify_sc_lock_txs_refuse_trailing_bytes(const MunitParameter params[], void *data)
+{
+    for (int coin : {bsx::Coins::LTC, bsx::Coins::PART}) {
+        munit_assert(module.ci(coin) || 0 == module.addCi(coin));
+        auto c_i = module.ci(coin);
+        auto tx = c_i->getTransaction();
+        tx->m_vin.push_back(tx->makeInput());
+        auto txout = tx->makeOutput();
+        txout->setValue(1000);
+        tx->m_vout.push_back(std::move(txout));
+        std::vector<unsigned char> exact;
+        munit_assert(0 < tx->to_bytes(exact));
+        std::vector<unsigned char> longer(exact);
+        longer.push_back(0);
+        const auto refused_at_decode = [](const std::string &str_error) {
+            return str_error.find("decode failed") != std::string::npos;
+        };
+
+        bsx::SwapInfo swap_info;
+        swap_info.m_lock_tx_a = exact;
+        swap_info.m_lock_refund_tx_a = exact;
+        swap_info.m_lock_refund_spend_tx_a = exact;
+        std::string str_error;
+        c_i->verifySCLockTx(swap_info, str_error);
+        munit_assert_false(refused_at_decode(str_error));
+        str_error.clear();
+        c_i->verifySCLockRefundTx(swap_info, str_error);
+        munit_assert_false(refused_at_decode(str_error));
+        str_error.clear();
+        c_i->verifySCLockRefundSpendTx(swap_info, str_error);
+        munit_assert_false(refused_at_decode(str_error));
+
+        swap_info.m_lock_tx_a = longer;
+        munit_assert(0 != c_i->verifySCLockTx(swap_info, str_error));
+        munit_assert_string_equal(str_error.c_str(), "tx decode failed");
+        swap_info.m_lock_tx_a = exact;
+
+        swap_info.m_lock_refund_tx_a = longer;
+        munit_assert(0 != c_i->verifySCLockRefundTx(swap_info, str_error));
+        munit_assert(str_error.starts_with("tx_refund decode failed"));
+        swap_info.m_lock_refund_tx_a = exact;
+
+        swap_info.m_lock_refund_spend_tx_a = longer;
+        munit_assert(0 != c_i->verifySCLockRefundSpendTx(swap_info, str_error));
+        munit_assert(str_error.starts_with("tx_refund_spend decode failed"));
+    }
+    return MUNIT_OK;
+}
+
 static MunitTest tests[] = {
     {(char *)"verify_sc_lock_tx_inputs", test_verify_sc_lock_tx_inputs,
      setup_test_verify_sc_lock_tx, teardown_test_verify_sc_lock_tx, MUNIT_TEST_OPTION_NONE, NULL},
@@ -702,6 +752,9 @@ static MunitTest tests[] = {
      teardown_test_verify_sc_lock_tx, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"verify_sc_lock_spend_tx_payout", test_verify_sc_lock_spend_tx_payout,
      setup_test_verify_sc_lock_tx, teardown_test_verify_sc_lock_tx, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"verify_sc_lock_txs_refuse_trailing_bytes",
+     test_verify_sc_lock_txs_refuse_trailing_bytes, setup_test_verify_sc_lock_tx,
+     teardown_test_verify_sc_lock_tx, MUNIT_TEST_OPTION_NONE, NULL},
     {NULL, NULL, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL}};
 
 extern "C" const MunitTest *get_verify_sc_lock_tx_tests() { return tests; }

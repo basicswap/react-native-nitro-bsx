@@ -20540,12 +20540,13 @@ int BSXModule::recoveryBackfill(int coin_type, int64_t height)
     if (!c_i || c_i->viewKeyChain()) {
         return 0;
     }
-    if (c_i->verifiesStake()) {
-        LOGW("Swap recovery: %s headers below its anchor are not back-filled", c_i->coinTicker());
-        return 0;
-    }
     const int anchor = c_i->anchorHeight();
     if (anchor < 0) {
+        return ReturnTypes::RETRY;
+    }
+    c_i->assertDbLockHeld();
+    // A stake commitment only fits the anchor it was asked at
+    if (c_i->needsChainCommitment(anchor)) {
         return ReturnTypes::RETRY;
     }
     const int target = c_i->lowerAnchorHeight((int)height);

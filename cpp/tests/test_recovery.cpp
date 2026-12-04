@@ -8,6 +8,7 @@
 #include "BSXModule.h"
 #include "bsx/types.h"
 #include "coins/btc_base/primitives.h"
+#include "coins/part/primitives.h"
 #include "crypto/extkey.h"
 #include "height_search.h"
 #include "smsg.h"
@@ -22,7 +23,7 @@ namespace fs = std::filesystem;
 static const std::string TEST_DIR = "/tmp/mbsx_unittests/recovery";
 // The test plays the glue: it holds this key, sends its offers and keeps the app's messages
 static const std::vector<unsigned char> GLUE_KEY(32, 0x47);
-static const int LTC = bsx::Coins::LTC, BTC = bsx::Coins::BTC;
+static const int LTC = bsx::Coins::LTC, BTC = bsx::Coins::BTC, PART = bsx::Coins::PART;
 
 static void start(bsx::BSXModule &m, const std::string &name, unsigned char seed_byte,
                   bool fresh = true, bool wallets = true, const std::string &restore_birthday = "",
@@ -660,41 +661,41 @@ minedChain(std::shared_ptr<bsx::CoinInterface> c_i, int from, int to,
     return chain;
 }
 
-static int backfill(bsx::BSXModule &m, int64_t height) NO_THREAD_SAFETY_ANALYSIS;
+static int backfill(bsx::BSXModule &m, int64_t height, int coin = LTC) NO_THREAD_SAFETY_ANALYSIS;
 
-static int backfill(bsx::BSXModule &m, int64_t height)
+static int backfill(bsx::BSXModule &m, int64_t height, int coin)
 {
     BSX_SCOPED_LOCK lock(m.m_mtx_db);
-    return m.recoveryBackfill(LTC, height);
+    return m.recoveryBackfill(coin, height);
 }
 
 static std::map<int64_t, std::pair<int, int>>
-headerBatchesAsked(bsx::BSXModule &m) NO_THREAD_SAFETY_ANALYSIS;
+headerBatchesAsked(bsx::BSXModule &m, int coin = LTC) NO_THREAD_SAFETY_ANALYSIS;
 
-static std::map<int64_t, std::pair<int, int>> headerBatchesAsked(bsx::BSXModule &m)
+static std::map<int64_t, std::pair<int, int>> headerBatchesAsked(bsx::BSXModule &m, int coin)
 {
     BSX_SCOPED_LOCK lock(m.m_mtx_db);
-    auto it = m.m_recovery_backfills.find(LTC);
+    auto it = m.m_recovery_backfills.find(coin);
     munit_assert(it != m.m_recovery_backfills.end());
     return it->second.m_asking;
 }
 
-static void
-replyHeaderBatches(bsx::BSXModule &m,
-                   const std::map<int, std::shared_ptr<bsx::btc_base::BlockHeader>> &chain,
-                   int tampered_height = -1)
+template <class Header>
+static void replyHeaderBatches(bsx::BSXModule &m,
+                               const std::map<int, std::shared_ptr<Header>> &chain,
+                               int tampered_height = -1, int coin = LTC)
 {
-    for (const auto &[watched_id, range] : headerBatchesAsked(m)) {
+    for (const auto &[watched_id, range] : headerBatchesAsked(m, coin)) {
         std::vector<unsigned char> data;
         for (int h = range.first; h < range.first + range.second; ++h) {
-            auto header = std::make_shared<bsx::btc_base::BlockHeader>(*chain.at(h));
+            auto header = std::make_shared<Header>(*chain.at(h));
             if (h == tampered_height) {
                 header->m_hash_prev_block[0] ^= 1;
             }
             munit_assert(header->to_bytes(data, true) > 0);
         }
         auto response = std::make_shared<bsx::ElectrumResponse>();
-        response->m_coin_type = LTC;
+        response->m_coin_type = coin;
         response->m_request.m_message_type = bsx::ElectrumMessageTypes::RECOVERY_HEADERS;
         response->m_request.m_watched_id = watched_id;
         response->m_jdata["result"]["count"] = range.second;
@@ -703,14 +704,15 @@ replyHeaderBatches(bsx::BSXModule &m,
     }
 }
 
-static int storedAnchorHeight(bsx::BSXModule &m, int height) NO_THREAD_SAFETY_ANALYSIS;
+static int storedAnchorHeight(bsx::BSXModule &m, int height,
+                              int coin = LTC) NO_THREAD_SAFETY_ANALYSIS;
 
-static int storedAnchorHeight(bsx::BSXModule &m, int height)
+static int storedAnchorHeight(bsx::BSXModule &m, int height, int coin)
 {
     BSX_SCOPED_LOCK lock(m.m_mtx_db);
     munit_assert_int(0, ==, m.openDB());
     bsx::BlockIndexData bi_data;
-    const int rv = m.getAnchorHeader(bi_data, LTC, height);
+    const int rv = m.getAnchorHeader(bi_data, coin, height);
     munit_assert_int(0, ==, m.closeDB());
     return rv == 0 ? bi_data.m_block_height : -1;
 }
@@ -762,6 +764,92 @@ MunitResult test_recovery_backfills_below_the_anchor(const MunitParameter params
     munit_assert_int(restarted_ci->anchorHeight(), ==, lowered);
     munit_assert_int(restarted_ci->getChainHeight(), ==, anchor_height);
     restarted.finalise();
+    return MUNIT_OK;
+}
+
+static bool backfillStarted(bsx::BSXModule &m, int coin) NO_THREAD_SAFETY_ANALYSIS;
+
+static bool backfillStarted(bsx::BSXModule &m, int coin)
+{
+    BSX_SCOPED_LOCK lock(m.m_mtx_db);
+    return m.m_recovery_backfills.count(coin) > 0;
+}
+
+static void setCommitment(bsx::BSXModule &m, int coin, int height) NO_THREAD_SAFETY_ANALYSIS;
+
+static void setCommitment(bsx::BSXModule &m, int coin, int height)
+{
+    const std::vector<unsigned char> modifier(32, 0x33), frontier(32, 0x44);
+    BSX_SCOPED_LOCK lock(m.m_mtx_db);
+    munit_assert_int(0, ==, m.ci(coin)->setChainCommitment(height, modifier, frontier, 0));
+}
+
+static int verifiedHeight(bsx::BSXModule &m, int coin) NO_THREAD_SAFETY_ANALYSIS;
+
+static int verifiedHeight(bsx::BSXModule &m, int coin)
+{
+    BSX_SCOPED_LOCK lock(m.m_mtx_db);
+    return m.ci(coin)->verifiedHeight();
+}
+
+// Heights from..to of PART headers, each naming the one before it
+static std::map<int, std::shared_ptr<bsx::part::BlockHeader>> partChain(int from, int to)
+{
+    std::map<int, std::shared_ptr<bsx::part::BlockHeader>> chain;
+    uint256 prev_hash;
+    for (int h = from; h <= to; ++h) {
+        auto bh = std::make_shared<bsx::part::BlockHeader>();
+        bh->m_version = 0xa0000000;
+        memcpy(bh->m_hash_prev_block, prev_hash.data(), 32);
+        memset(bh->m_hash_merkle_root, 0, 32);
+        memset(bh->m_hash_witness_merkle_root, 0, 32);
+        bh->m_time = (uint32_t)blockTime(h);
+        bh->m_bits = 0x207fffff;
+        bh->m_nonce = 0;
+        munit_assert_int(0, ==, bh->getBlockHash(prev_hash));
+        chain[h] = bh;
+    }
+    return chain;
+}
+
+MunitResult test_recovery_backfills_part_below_the_anchor(const MunitParameter params[], void *data)
+{
+    // One frontier node commits to 2048 blocks
+    const int low = 1000, start_height = 1500, anchor_height = 2047;
+    bsx::BSXModule m;
+    start(m, "backfill_part", 0x5a);
+    munit_assert(m.ci(PART) || 0 == m.addCi(PART));
+    auto c_i = m.ci(PART);
+    munit_assert_true(c_i->verifiesStake());
+    const auto chain = partChain(low, anchor_height);
+    const std::vector<unsigned char> chain_work(32, 0x01);
+    munit_assert(nullptr != c_i->newChainAnchorDBLock(anchor_height, uint256(chain_work.data(), 32),
+                                                      chain.at(anchor_height),
+                                                      chain.at(anchor_height - 1)));
+
+    // The anchor stays where its stake commitment was asked until that's applied
+    munit_assert_int(bsx::ReturnTypes::RETRY, ==, backfill(m, start_height, PART));
+    munit_assert_false(backfillStarted(m, PART));
+    setCommitment(m, PART, anchor_height);
+
+    int rounds{0};
+    while (bsx::ReturnTypes::RETRY == backfill(m, start_height, PART)) {
+        replyHeaderBatches(m, chain, -1, PART);
+        munit_assert_int(++rounds, <, 4);
+    }
+    const int lowered = c_i->anchorHeight();
+    munit_assert_int(lowered, <=, start_height);
+    munit_assert_int(lowered, >=, low + 1);
+    bsx::BlockIndex *index = c_i->getBlockIndexAtHeight(start_height);
+    munit_assert(index != nullptr);
+    uint256 hash;
+    munit_assert_int(0, ==, chain.at(start_height)->getBlockHash(hash));
+    munit_assert(*index->m_pblock_hash == hash);
+    munit_assert(c_i->getBlockIndexAtHeight(lowered)->m_chain_work <
+                 c_i->getBlockIndexAtHeight(anchor_height)->m_chain_work);
+    munit_assert_int(storedAnchorHeight(m, start_height, PART), ==, lowered);
+    munit_assert_int(verifiedHeight(m, PART), ==, anchor_height);
+    m.finalise();
     return MUNIT_OK;
 }
 
@@ -1354,6 +1442,8 @@ static MunitTest tests[] = {
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_recovery_backfills_below_the_anchor", test_recovery_backfills_below_the_anchor,
      NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"test_recovery_backfills_part_below_the_anchor",
+     test_recovery_backfills_part_below_the_anchor, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_recovered_pay_in_below_the_anchor_is_counted",
      test_recovered_pay_in_below_the_anchor_is_counted, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_recovery_rebuilds_the_accepted_offer", test_recovery_rebuilds_the_accepted_offer,
