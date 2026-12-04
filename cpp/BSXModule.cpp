@@ -8157,9 +8157,8 @@ int BSXModule::activateSwaps()
 int BSXModule::hasActiveSwaps(bool &has_swaps)
 {
     has_swaps = false;
-    // Answers before initialise(), which is where m_db_path is normally set.
-    m_db_path = m_settings.m_datadir + "/db.sqlite";
-    if (!file_exists(m_db_path.c_str())) {
+    const std::string db_path = m_settings.m_datadir + "/db.sqlite";
+    if (!file_exists(db_path.c_str())) {
         return 0;
     }
     bool scanning{false};
@@ -8169,7 +8168,11 @@ int BSXModule::hasActiveSwaps(bool &has_swaps)
     }
 
     BSX_SCOPED_LOCK lock(m_mtx_db);
-    if (!m_running && 0 != db::check_db(m_db_path, m_db_key)) {
+    // Only before initialise(): rewriting it under a running main loop frees the path openDB() reads
+    if (m_db_path != db_path) {
+        m_db_path = db_path;
+    }
+    if (!m_running && 0 != db::check_db(db_path, m_db_key)) {
         LOGE("hasActiveSwaps: check_db failed");
         return 1;
     }
