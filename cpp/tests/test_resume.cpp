@@ -326,6 +326,30 @@ static int processSetup(const std::vector<unsigned char> &msg_id,
     return module.tryProcessSwapSetup(msg_id, data);
 }
 
+static int processHeldSetup(const std::vector<unsigned char> &msg_id,
+                            const std::vector<unsigned char> &data) NO_THREAD_SAFETY_ANALYSIS;
+
+static int processHeldSetup(const std::vector<unsigned char> &msg_id,
+                            const std::vector<unsigned char> &data)
+{
+    BSX_SCOPED_LOCK lock(module.m_mtx_db);
+    return module.processSwapSetup(msg_id, data);
+}
+
+// The held setup's next try, or -1 once it is no longer held
+static int64_t heldSetupRetryAt(const std::vector<unsigned char> &msg_id,
+                                bool retry) NO_THREAD_SAFETY_ANALYSIS;
+
+static int64_t heldSetupRetryAt(const std::vector<unsigned char> &msg_id, bool retry)
+{
+    BSX_SCOPED_LOCK lock(module.m_mtx_db);
+    if (retry) {
+        module.retryHeldSwapSetups(module.getTime());
+    }
+    auto held = module.m_held_swap_setups.find(msg_id);
+    return held == module.m_held_swap_setups.end() ? -1 : held->second.m_retry_at;
+}
+
 static int activate(bsx::SwapInfo &swap_info) NO_THREAD_SAFETY_ANALYSIS;
 
 static int activate(bsx::SwapInfo &swap_info)
@@ -843,6 +867,68 @@ MunitResult test_accepted_offer(const MunitParameter params[], void *data)
     munit_assert_int(4, ==, lock_setup(0xf0, true, 60 * 60, bsx::OfferKinds::BRIDGED));
     munit_assert_int(4, !=, lock_setup(0xf4, true, 48 * 60 * 60, bsx::OfferKinds::BRIDGED));
     munit_assert_int(4, !=, lock_setup(0xf8, true, 12 * 60 * 60, bsx::OfferKinds::BRIDGED));
+
+    // Refused while the BTC chain isn't synced, a setup is held and tried again on the update tick
+    // until a try gives a final answer or the hold runs out
+    auto held_setup = [&](unsigned char tag) {
+        const bsx::RequestId request_id(28, tag);
+        const std::vector<unsigned char> offer_id(28, tag + 1);
+        {
+            BSX_SCOPED_LOCK lock(module.m_mtx_db);
+            munit_assert(0 == module.openDB());
+            munit_assert(0 == saveRequest(request_id, bsx::SwapRequestStates::ACCEPT_SENT));
+            bsx::OfferData row = private_offer;
+            row.m_offer_id = offer_id;
+            row.m_request_id = request_id;
+            row.m_expire_at = now + 3600;
+            row.m_lock_time_1 = 12 * 60 * 60;
+            row.m_fee_rate_from = 10000;
+            row.m_fee_rate_to = 10000;
+            std::swap(row.m_coin_from, row.m_coin_to);
+            std::swap(row.m_amount_from, row.m_amount_to);
+            munit_assert(0 == module.saveOffer(row));
+            munit_assert(0 == module.setOfferChosen(offer_id, true));
+            munit_assert(0 == module.closeDB());
+        }
+        bsx::npb::SwapSetup msg;
+        msg.swap_request_id = request_id;
+        msg.offer_id = offer_id;
+        msg.coin_type_from = bsx::Coins::BTC;
+        msg.coin_type_to = bsx::Coins::LTC;
+        msg.lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_TIME;
+        msg.lock_time_1 = 12 * 60 * 60;
+        msg.lock_time_2 = 48 * 60 * 60;
+        msg.fee_rate_from = 10000;
+        msg.fee_rate_to = 10000;
+        msg.expire_at = now + 600;
+        std::vector<unsigned char> data{bsx::npb::GLUE_SWAP_SETUP};
+        munit_assert(0 == msg.to_bytes(data, true));
+        const std::vector<unsigned char> msg_id(28, tag + 2);
+        munit_assert_int(bsx::ReturnTypes::RETRY, ==, processHeldSetup(msg_id, data));
+        return std::pair{msg_id, offer_id};
+    };
+    const int64_t clock_offset = module.m_time->m_offset;
+    const auto [held_id, held_offer] = held_setup(0xc8);
+    const int64_t first_try = heldSetupRetryAt(held_id, false);
+    munit_assert_int64(first_try, ==,
+                       module.getTime() + bsx::BSXModule::HELD_SWAP_SETUP_RETRY_SECONDS);
+    munit_assert_int64(heldSetupRetryAt(held_id, true), ==, first_try);
+    module.m_time->m_offset += bsx::BSXModule::HELD_SWAP_SETUP_RETRY_SECONDS;
+    munit_assert_int64(heldSetupRetryAt(held_id, true), ==,
+                       module.getTime() + bsx::BSXModule::HELD_SWAP_SETUP_RETRY_SECONDS);
+    {
+        BSX_SCOPED_LOCK lock(module.m_mtx_db);
+        munit_assert(0 == module.openDB());
+        munit_assert(0 == module.setOfferChosen(held_offer, false));
+        munit_assert(0 == module.closeDB());
+    }
+    module.m_time->m_offset += bsx::BSXModule::HELD_SWAP_SETUP_RETRY_SECONDS;
+    munit_assert_int64(heldSetupRetryAt(held_id, true), ==, -1);
+
+    const auto [stale_id, stale_offer] = held_setup(0xcc);
+    module.m_time->m_offset += bsx::BSXModule::HELD_SWAP_SETUP_SECONDS + 1;
+    munit_assert_int64(heldSetupRetryAt(stale_id, true), ==, -1);
+    module.m_time->m_offset = clock_offset;
     module.m_settings.m_debug = true;
     client->stop();
     server.stop();

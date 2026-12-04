@@ -1040,6 +1040,7 @@ int BSXModule::finalise()
         m_reported_swap_errors.clear();
         m_disputed_anchor_servers.clear();
         m_commitment_checks.clear();
+        m_held_swap_setups.clear();
         secure_bytes().swap(m_db_key);
     }
     clearCoinRegistries();
@@ -4894,8 +4895,17 @@ int BSXModule::processSwapSetup(const std::vector<unsigned char> &msg_id,
     }
     // Left unacked, the glue sends it again; any ack ends its resends
     if (rv == ReturnTypes::RETRY) {
+        const int64_t now = getTime();
+        auto held = m_held_swap_setups.find(msg_id);
+        if (held != m_held_swap_setups.end()) {
+            held->second.m_retry_at = now + HELD_SWAP_SETUP_RETRY_SECONDS;
+        } else if (m_held_swap_setups.size() < MAX_HELD_SWAP_SETUPS) {
+            m_held_swap_setups.emplace(
+                msg_id, HeldSwapSetup{data, now, now + HELD_SWAP_SETUP_RETRY_SECONDS});
+        }
         return rv;
     }
+    m_held_swap_setups.erase(msg_id);
 
     npb::Ack ack;
     ack.message_id = msg_id;
@@ -4911,6 +4921,30 @@ int BSXModule::processSwapSetup(const std::vector<unsigned char> &msg_id,
         LOGE("Failed to send Ack for message: %s", hex_str(msg_id).c_str());
     }
     return rv;
+}
+
+void BSXModule::retryHeldSwapSetups(int64_t now)
+{
+    std::vector<std::pair<std::vector<unsigned char>, std::vector<unsigned char>>> due;
+    for (auto it = m_held_swap_setups.begin(); it != m_held_swap_setups.end();) {
+        if (now - it->second.m_held_at > HELD_SWAP_SETUP_SECONDS) {
+            it = m_held_swap_setups.erase(it);
+            continue;
+        }
+        if (it->second.m_retry_at <= now) {
+            due.emplace_back(it->first, it->second.m_data);
+        }
+        ++it;
+    }
+    for (const auto &[msg_id, data] : due) {
+        try {
+            processSwapSetup(msg_id, data);
+        } catch (const std::exception &e) {
+            LOGE("retryHeldSwapSetups: dropped swap setup %s: %s", hex_str(msg_id).c_str(),
+                 e.what());
+            m_held_swap_setups.erase(msg_id);
+        }
+    }
 }
 
 int BSXModule::tryProcessSwapLockSigs(const std::vector<unsigned char> &data)
@@ -8909,6 +8943,7 @@ int BSXModule::resetState(nlohmann::json &jr)
         m_reported_swap_errors.clear();
         m_disputed_anchor_servers.clear();
         m_broadcasts.clear();
+        m_held_swap_setups.clear();
         m_watched_count = 0;
         m_last_checked_watched = 0;
         m_last_polled = 0;
@@ -19295,6 +19330,10 @@ void BSXModule::updateBridge(int64_t now)
         return;
     }
     if (m_bridge->m_state != 0) {
+        {
+            BSX_SCOPED_LOCK2(m_mtx_swap_state, m_mtx_db);
+            retryHeldSwapSetups(now);
+        }
         sendKeepAlive(now);
         return;
     }

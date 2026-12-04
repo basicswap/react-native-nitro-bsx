@@ -439,6 +439,18 @@ class BSXModule : public BSXContext, public BSXDB {
     int processSwapSetup(const std::vector<unsigned char> &msg_id,
                          const std::vector<unsigned char> &data)
         REQUIRES(m_mtx_swap_state, m_mtx_db);
+    // A setup refused for a passing reason (no fee estimate, chain behind a server's new tip) is
+    // tried again here every few seconds, not only on the glue's resend a minute later
+    struct HeldSwapSetup {
+        std::vector<unsigned char> m_data;
+        int64_t m_held_at{0};
+        int64_t m_retry_at{0};
+    };
+    static constexpr size_t MAX_HELD_SWAP_SETUPS{32};
+    static constexpr int64_t HELD_SWAP_SETUP_RETRY_SECONDS{2};
+    static constexpr int64_t HELD_SWAP_SETUP_SECONDS{60};
+    std::map<std::vector<unsigned char>, HeldSwapSetup> m_held_swap_setups GUARDED_BY(m_mtx_db);
+    void retryHeldSwapSetups(int64_t now) REQUIRES(m_mtx_swap_state, m_mtx_db);
     int tryProcessSwapLockSigs(const std::vector<unsigned char> &data)
         REQUIRES(m_mtx_swap_state, m_mtx_db);
     int queueApplyLockSigs(const std::vector<unsigned char> &swap_id) REQUIRES(m_mtx_db);
