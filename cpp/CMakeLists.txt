@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.13)
 
-project(NitroBSX VERSION 0.2.41)
+project(NitroBSX VERSION 0.2.42)
 
 set(NitroBSX_VERSION "${NitroBSX_VERSION_MAJOR}.${NitroBSX_VERSION_MINOR}.${NitroBSX_VERSION_PATCH}")
 
