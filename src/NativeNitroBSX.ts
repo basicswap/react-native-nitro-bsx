@@ -92,6 +92,8 @@ export default {
     hybrid.parseAmount(coin, amount),
   validateAddress: (coin: string, address: string) =>
     hybrid.validateAddress(coin, address),
+  addressError: (coin: string, address: string) =>
+    hybrid.addressError(coin, address),
   // Tests only, and absent from release builds; see the spec.
   startDebugRpc: (port: number) => hybrid.startDebugRpc(port),
   initialise: () => hybrid.initialise(),

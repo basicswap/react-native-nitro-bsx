@@ -157,6 +157,23 @@ int Interface::decodeAddress(int &address_type, std::vector<unsigned char> &addr
     return 0;
 }
 
+std::string Interface::addressRefusal(const std::string &address) const
+{
+    std::vector<unsigned char> data;
+    if (0 == getScriptForAddress(data, address)) {
+        return "";
+    }
+    if (m_chain_params->m_base58Prefixes.empty() && DecodeBase58Check(address, data, 256)) {
+        return "base58";
+    }
+    const auto dec = bech32::Decode(address);
+    if (dec.encoding != bech32::Encoding::INVALID && dec.hrp == m_chain_params->m_bech32_hrp &&
+        !dec.data.empty() && dec.data[0] != 0) {
+        return "witness_version";
+    }
+    return "invalid";
+}
+
 int Interface::encodeSegwitAddress(std::string &address, int version,
                                    const std::vector<unsigned char> &program) const
 {

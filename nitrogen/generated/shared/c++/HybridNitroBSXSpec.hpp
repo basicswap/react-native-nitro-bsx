@@ -84,6 +84,7 @@ namespace margelo::nitro::nitrobsx {
       virtual std::string getRandomBytes(double num_bytes) = 0;
       virtual int64_t parseAmount(const std::string& coin, const std::string& amount) = 0;
       virtual bool validateAddress(const std::string& coin, const std::string& address) = 0;
+      virtual std::string addressError(const std::string& coin, const std::string& address) = 0;
       virtual double startDebugRpc(double port) = 0;
       virtual std::shared_ptr<Promise<double>> initialise() = 0;
       virtual double stop() = 0;

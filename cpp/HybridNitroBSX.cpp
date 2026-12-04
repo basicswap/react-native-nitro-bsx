@@ -756,9 +756,21 @@ bool HybridNitroBSX::validateAddress(const std::string &coin, const std::string 
     if (!ci) {
         throw std::runtime_error(strprintf("Unable to get coin interface for '%s'", coin));
     }
-    int address_type{0};
-    std::vector<unsigned char> address_data;
-    return 0 == ci->decodeAddress(address_type, address_data, address);
+    return ci->addressRefusal(address).empty();
+}
+
+std::string HybridNitroBSX::addressError(const std::string &coin, const std::string &address)
+{
+    refuseWhileStarting("addressError");
+    const int coin_type = coinTypeFromTicker(coin.c_str());
+    if (coin_type == 0) {
+        throw std::runtime_error(strprintf("Unknown coin ticker: '%s'", coin));
+    }
+    auto ci = this->ci(coin_type);
+    if (!ci) {
+        throw std::runtime_error(strprintf("Unable to get coin interface for '%s'", coin));
+    }
+    return ci->addressRefusal(address);
 }
 
 std::shared_ptr<AnyMap> HybridNitroBSX::getInfo()

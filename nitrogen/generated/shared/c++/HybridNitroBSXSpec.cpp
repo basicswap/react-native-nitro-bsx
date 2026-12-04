@@ -40,6 +40,7 @@ namespace margelo::nitro::nitrobsx {
       prototype.registerHybridMethod("getRandomBytes", &HybridNitroBSXSpec::getRandomBytes);
       prototype.registerHybridMethod("parseAmount", &HybridNitroBSXSpec::parseAmount);
       prototype.registerHybridMethod("validateAddress", &HybridNitroBSXSpec::validateAddress);
+      prototype.registerHybridMethod("addressError", &HybridNitroBSXSpec::addressError);
       prototype.registerHybridMethod("startDebugRpc", &HybridNitroBSXSpec::startDebugRpc);
       prototype.registerHybridMethod("initialise", &HybridNitroBSXSpec::initialise);
       prototype.registerHybridMethod("stop", &HybridNitroBSXSpec::stop);

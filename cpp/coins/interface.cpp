@@ -202,6 +202,13 @@ int CoinInterface::dleagPubkeys(std::vector<unsigned char> &pk_secp256k1,
     return 1;
 }
 
+std::string CoinInterface::addressRefusal(const std::string &address) const
+{
+    int address_type{0};
+    std::vector<unsigned char> address_data;
+    return 0 == decodeAddress(address_type, address_data, address) ? "" : "invalid";
+}
+
 int CoinInterface::getTxid(std::vector<unsigned char> &txid, std::vector<unsigned char> &tx_data,
                            bool allow_witness)
 {

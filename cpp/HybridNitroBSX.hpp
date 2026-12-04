@@ -70,6 +70,7 @@ class HybridNitroBSX : public HybridNitroBSXSpec, public bsx::BSXModule {
     std::shared_ptr<AnyMap> changeMainKeyPassword(const std::string &old_password,
                                                   const std::string &password) override;
     bool validateAddress(const std::string &coin, const std::string &address) override;
+    std::string addressError(const std::string &coin, const std::string &address) override;
     std::string getRandomBytes(double num_bytes) override;
     int64_t parseAmount(const std::string &coin, const std::string &amount) override;
     double startDebugRpc(double port) override;

@@ -216,6 +216,8 @@ class CoinInterface {
     }
     virtual int decodeAddress(int &address_type, std::vector<unsigned char> &address_data,
                               const std::string &address) const = 0;
+    // Empty for an address the coin can pay, else "base58", "witness_version" or "invalid"
+    virtual std::string addressRefusal(const std::string &address) const;
     virtual int getScriptForAddress(std::vector<unsigned char> &script_dest,
                                     const std::string &address) const = 0;
     virtual int getAddressForScript(std::string &address,

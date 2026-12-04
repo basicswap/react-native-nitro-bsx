@@ -130,6 +130,12 @@ export interface NitroBSX extends HybridObject<{ ios: "c++"; android: "c++" }> {
    */
   validateAddress(coin: string, address: string): boolean;
   /**
+   * Why validateAddress refuses an address: '' when it doesn't, 'base58' for
+   * a base58 address on a coin that takes none, 'witness_version' for a
+   * segwit version the coin can't pay, else 'invalid'.
+   */
+  addressError(coin: string, address: string): string;
+  /**
    * Start the debug rpc listener, on loopback, so test_glueserver.py can drive
    * this module the way it drives BSXStandalone - with the host in the loop, so
    * the signing callback into the app is exercised too.

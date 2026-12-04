@@ -31,6 +31,7 @@ declare const _default: {
     getRandomBytes: (num_bytes: number) => string;
     parseAmount: (coin: string, amount: string) => import("react-native-nitro-modules").Int64;
     validateAddress: (coin: string, address: string) => boolean;
+    addressError: (coin: string, address: string) => string;
     startDebugRpc: (port: number) => number;
     initialise: () => Promise<number>;
     stop: () => number;

@@ -63,6 +63,7 @@ class Interface : public CoinInterface {
                            const std::vector<unsigned char> &script) const;
     int decodeAddress(int &address_type, std::vector<unsigned char> &address_data,
                       const std::string &address) const override;
+    std::string addressRefusal(const std::string &address) const override;
     int encodeSegwitAddress(std::string &address, int version,
                             const std::vector<unsigned char> &program) const override;
     int findTxSpendableOutput(int &out_n, const std::vector<unsigned char> &tx_data) override;
