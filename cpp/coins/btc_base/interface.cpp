@@ -830,7 +830,8 @@ int Interface::signTx(std::vector<unsigned char> &txb, std::map<int, SwapInput> 
     int rv, num_added{0};
     auto ptx = getTransaction();
     auto &tx = static_cast<Transaction &>(*ptx);
-    rv = tx.from_bytes(txb.data(), txb.size(), false);
+    // The full form: unsigned, a Particl tx still carries its witness counts.
+    rv = tx.from_bytes(txb.data(), txb.size());
     if (rv < 1 || (size_t)rv != txb.size()) {
         LOGE("sign_tx: Failed to load tx %d", rv);
         return -1;

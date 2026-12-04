@@ -681,7 +681,7 @@ int CoinInterface::createOwnershipProofTx(std::vector<unsigned char> &tx_out,
     return_out->setValue(total_in);
     *return_out->script() = *inputs[0].m_output->script();
     tx->m_vout.push_back(std::move(return_out));
-    return tx->to_bytes(tx_out, false, false) > 0 ? 0 : 1;
+    return tx->to_bytes(tx_out, false, /* with_witness */ true) > 0 ? 0 : 1;
 }
 
 BlockIndex *CoinInterface::getBlockIndex(const uint256 &block_hash)

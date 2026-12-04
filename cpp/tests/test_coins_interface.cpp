@@ -1231,7 +1231,7 @@ static const std::map<int, std::pair<const char *, const char *>> ownership_proo
       "00000000feffffff5252525252525252525252525252525252525252525252525252525252525252"
       "0200000000feffffff02010000000000000000226a20777777777777777777777777777777777777"
       "77777777777777777777777777770100c2eb0b000000001976a9148320611ff032223c1f4bb1fbbd"
-      "2291fd2b3f43d988ac",
+      "2291fd2b3f43d988ac0000",
       "a000ff64cd1d02515151515151515151515151515151515151515151515151515151515151515101"
       "00000000feffffff5252525252525252525252525252525252525252525252525252525252525252"
       "0200000000feffffff02010000000000000000226a20777777777777777777777777777777777777"
@@ -1291,7 +1291,7 @@ MunitResult test_ownership_proof_coins(const MunitParameter params[], void *data
         std::vector<unsigned char> txb;
         munit_assert(0 == ci->createOwnershipProofTx(txb, inputs, commitment));
         auto tx = ci->getTransaction();
-        munit_assert((int)txb.size() == tx->from_bytes(txb.data(), txb.size(), false));
+        munit_assert((int)txb.size() == tx->from_bytes(txb.data(), txb.size()));
         munit_assert_int(tx->version(), ==, ci->txVersion());
 
         std::map<int, bsx::SwapInput> prevouts = {{0, inputs[0]}, {1, inputs[1]}};

@@ -10887,7 +10887,7 @@ int BSXModule::sendFromWallet(nlohmann::json &jr, const WalletSendOptions &optio
     }
     std::vector<unsigned char> tx_data, txid;
     std::string str_error;
-    if (tx->to_bytes(tx_data, false, /* with_witness */ false) <= 0 ||
+    if (tx->to_bytes(tx_data, false, /* with_witness */ true) <= 0 ||
         0 != account->signTx(tx_data, prevouts, str_error) || 0 != c_i->getTxid(txid, tx_data)) {
         return fail("Unable to sign the transaction: " + str_error);
     }
@@ -11640,7 +11640,7 @@ int BSXModule::signDepositSweep(DepositInfo &updated, int64_t &swept, const Depo
     tx->m_vout[0]->setValue(total - fee);
     std::string str_error;
     // After signing: a legacy input's signature is part of the txid
-    if (tx->to_bytes(updated.m_sweep_tx, false, /* with_witness */ false) <= 0 ||
+    if (tx->to_bytes(updated.m_sweep_tx, false, /* with_witness */ true) <= 0 ||
         0 != native->signTx(updated.m_sweep_tx, prevouts, str_error) ||
         0 != c_i->getTxid(updated.m_sweep_txid, updated.m_sweep_tx)) {
         LOGE("Deposit %s sweep not signed: %s", hex_str(deposit.m_deposit_id).c_str(),
