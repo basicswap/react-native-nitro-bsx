@@ -137,6 +137,33 @@ MunitResult test_xmr_dleag(const MunitParameter params[], void *data)
     munit_assert_true(ci.verifyDLEAG(unbound, nullptr));
     munit_assert_false(ci.verifyDLEAG(unbound, msg32.data()));
 
+    // The proof's signatures don't cover its commitments, so anyone can swap one to make their
+    // weighted sum infinity, which has no encoding to compare with the proven key
+    std::vector<unsigned char> infinite = proof;
+    const size_t commitments = 65 + 64 + 64;
+    std::vector<secp256k1_pubkey> terms(251);
+    std::vector<const secp256k1_pubkey *> term_ptrs;
+    for (size_t i = 1; i < 252; ++i) {
+        unsigned char weight[32] = {};
+        weight[31 - i / 8] = (unsigned char)(1 << (i % 8));
+        munit_assert_int(1, ==,
+                         secp256k1_ec_pubkey_parse(context.m_ctx, &terms[i - 1],
+                                                   &infinite[commitments + i * 33], 33));
+        munit_assert_int(1, ==,
+                         secp256k1_ec_pubkey_tweak_mul(context.m_ctx, &terms[i - 1], weight));
+        term_ptrs.push_back(&terms[i - 1]);
+    }
+    secp256k1_pubkey sum;
+    munit_assert_int(
+        1, ==,
+        secp256k1_ec_pubkey_combine(context.m_ctx, &sum, term_ptrs.data(), term_ptrs.size()));
+    munit_assert_int(1, ==, secp256k1_ec_pubkey_negate(context.m_ctx, &sum));
+    compressed_len = sizeof(compressed);
+    munit_assert_int(1, ==,
+                     secp256k1_ec_pubkey_serialize(context.m_ctx, &infinite[commitments],
+                                                   &compressed_len, &sum, SECP256K1_EC_COMPRESSED));
+    munit_assert_false(ci.verifyDLEAG(infinite, msg32.data()));
+
     proof[proof.size() / 2] ^= 1;
     munit_assert_false(ci.verifyDLEAG(proof, msg32.data()));
     munit_assert_int(0, !=, ci.dleagPubkeys(pk_secp256k1, pk_ed25519, proof, msg32.data()));

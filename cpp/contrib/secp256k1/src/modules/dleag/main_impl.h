@@ -186,6 +186,9 @@ static int secp256k1_ecdsa_sig_verify_gen(const secp256k1_scalar *sigr, const se
     secp256k1_ecmult(&qr, genj, &u1, &secp256k1_scalar_zero);
     secp256k1_ge_set_gej(&ge, &qr);
     secp256k1_gej_add_ge(&pr, &pr, &ge);
+    if (secp256k1_gej_is_infinity(&pr)) {
+        return 0;
+    }
 
     secp256k1_scalar_get_b32(c, sigr);
     range = secp256k1_fe_set_b32_limit(&xr, c);
@@ -922,8 +925,8 @@ int secp256k1_dleag_verify(
         ge25519_p1p1_to_p3(&sumB, &r_p1p1);
     }
 
-    secp256k1_gej_serialize(ctx, tmp_bytes, &sumG);
-    if (0 != sodium_memcmp(proof, tmp_bytes, 33)) {
+    if (!secp256k1_gej_serialize(ctx, tmp_bytes, &sumG) ||
+        0 != sodium_memcmp(proof, tmp_bytes, 33)) {
         return 0;
     }
 

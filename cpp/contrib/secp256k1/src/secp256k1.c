@@ -830,6 +830,10 @@ SECP256K1_INLINE static int secp256k1_gej_serialize(const secp256k1_context *ctx
     secp256k1_pubkey pk;
     size_t point_ser_len = 33;
 
+    /* Infinity has no encoding; saved as a pubkey, the serialize below would call the illegal callback, which aborts */
+    if (secp256k1_gej_is_infinity(P)) {
+        return 0;
+    }
     secp256k1_ge_set_gej(&pt, P);
     secp256k1_pubkey_save(&pk, &pt);
     if (!secp256k1_ec_pubkey_serialize(ctx, out, &point_ser_len, &pk, SECP256K1_EC_COMPRESSED)) {
