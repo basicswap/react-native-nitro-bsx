@@ -1,6 +1,6 @@
 {
   "name": "react-native-nitro-bsx",
-  "version": "0.2.38",
+  "version": "0.2.39",
   "description": "Pure C++ TurboModule for Basicswap",
   "source": "./src/index.tsx",
   "main": "./lib/commonjs/index.js",
