@@ -5,6 +5,7 @@
 #include "network/nostr_event.h"
 
 #include "crypto/util.h"
+#include "support/coop.h"
 #include "util/str.h"
 
 #include <cstring>
@@ -86,6 +87,69 @@ int sign(Event &event, const secp256k1_context *ctx, const unsigned char *seckey
     event.id = hex_str(hash, sizeof(hash));
     event.sig = hex_str(sig, sizeof(sig));
     return 0;
+}
+
+int leadingZeroBits(const unsigned char *data, size_t len)
+{
+    int bits = 0;
+    for (size_t i = 0; i < len; ++i) {
+        if (data[i] == 0) {
+            bits += 8;
+            continue;
+        }
+        for (unsigned char b = data[i]; !(b & 0x80); b <<= 1) {
+            ++bits;
+        }
+        break;
+    }
+    return bits;
+}
+
+int minePow(Event &event, int bits, const std::atomic<bool> &keep_going)
+{
+    if (bits < 1 || bits > 256 || !isLowerHex(event.pubkey, 64)) {
+        return 1;
+    }
+    for (const auto &tag : event.tags) {
+        if (!tag.empty() && tag[0] == "nonce") {
+            return 1;
+        }
+    }
+    event.tags.push_back({"nonce", "N", std::to_string(bits)});
+    // Tag values are escaped JSON strings, so this unescaped run can only be the nonce tag
+    const std::string marker = "[\"nonce\",\"N\",";
+    const std::string serialised = serialise(event);
+    const size_t at = serialised.find(marker);
+    if (at == std::string::npos) {
+        event.tags.pop_back();
+        return 1;
+    }
+    const size_t nonce_at = at + marker.find('N');
+    const std::string prefix = serialised.substr(0, nonce_at);
+    const std::string suffix = serialised.substr(nonce_at + 1);
+    std::string buf;
+    unsigned char id[32];
+    for (uint64_t nonce = 0;; ++nonce) {
+        if (nonce % 4096 == 0) {
+            if (!keep_going) {
+                event.tags.pop_back();
+                return 1;
+            }
+            if constexpr (kCoop) {
+                coopPause(0);
+            }
+        }
+        const std::string nonce_str = std::to_string(nonce);
+        buf.assign(prefix).append(nonce_str).append(suffix);
+        if (0 != sha256(id, (const unsigned char *)buf.data(), buf.size())) {
+            event.tags.pop_back();
+            return 1;
+        }
+        if (leadingZeroBits(id, sizeof(id)) >= bits) {
+            event.tags.back()[1] = nonce_str;
+            return 0;
+        }
+    }
 }
 
 bool verify(const Event &event, const secp256k1_context *ctx)

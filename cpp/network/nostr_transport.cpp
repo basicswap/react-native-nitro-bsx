@@ -181,7 +181,10 @@ nlohmann::json NostrTransport::filters(int64_t now) const
     return nlohmann::json::array({{{"kinds", nlohmann::json::array({EVENT_KIND})},
                                    {"authors", nlohmann::json::array({m_options.peer_pubkey})},
                                    {"#p", nlohmann::json::array({m_pubkey})},
-                                   {"since", now - m_options.ttl_seconds}}});
+                                   {"since", now - m_options.ttl_seconds}},
+                                  {{"kinds", nlohmann::json::array({POW_INFO_KIND})},
+                                   {"authors", nlohmann::json::array({m_options.peer_pubkey})},
+                                   {"#d", nlohmann::json::array({POW_INFO_TAG})}}});
 }
 
 int NostrTransport::connect()
@@ -235,9 +238,17 @@ bool NostrTransport::maintain(int64_t now)
     return true;
 }
 
+void NostrTransport::joinMiner()
+{
+    if (m_miner.joinable()) {
+        m_miner.join();
+    }
+}
+
 int NostrTransport::finalise()
 {
     m_running = false;
+    joinMiner();
     for (auto &thread : m_threads) {
         if (thread.joinable()) {
             thread.join();
@@ -292,29 +303,37 @@ void NostrTransport::updateConnected()
     }
 }
 
-int NostrTransport::send(const std::vector<unsigned char> &msg)
+int NostrTransport::partEvents(std::vector<Event> &events, const std::vector<unsigned char> &msg,
+                               int64_t now) const
 {
-    if (!m_connected) {
-        LOGE("NostrTransport::send: no relay connected.");
-        return 1;
-    }
     std::vector<std::vector<unsigned char>> parts;
     if (0 != splitMessage(parts, msg.data(), msg.size(), m_options.part_size,
                           m_options.max_message_size)) {
         return 1;
     }
-    const int64_t now = getTime();
-    size_t published = 0;
     for (const auto &part : parts) {
         Event event;
+        event.pubkey = m_pubkey;
         event.created_at = now;
         event.kind = EVENT_KIND;
         event.tags = {{"p", m_options.peer_pubkey},
                       {"t", GLUE_TAG},
                       {"expiration", std::to_string(now + m_options.ttl_seconds)}};
         event.content = toBase64(part);
+        if (event.content.empty()) {
+            return 1;
+        }
+        events.push_back(std::move(event));
+    }
+    return 0;
+}
+
+int NostrTransport::publishSigned(std::vector<Event> &events)
+{
+    size_t published = 0;
+    for (auto &event : events) {
         unsigned char aux[32];
-        if (event.content.empty() || 0 != get_strong_random_bytes(aux, sizeof(aux)) ||
+        if (0 != get_strong_random_bytes(aux, sizeof(aux)) ||
             0 != sign(event, m_ctx, m_options.seckey.data(), aux)) {
             return 1;
         }
@@ -324,7 +343,90 @@ int NostrTransport::send(const std::vector<unsigned char> &msg)
         }
         published += any;
     }
-    return published == parts.size() ? 0 : 1;
+    return published == events.size() ? 0 : 1;
+}
+
+int NostrTransport::send(const std::vector<unsigned char> &msg)
+{
+    if (!m_connected) {
+        LOGE("NostrTransport::send: no relay connected.");
+        return 1;
+    }
+    std::vector<Event> events;
+    if (0 != partEvents(events, msg, getTime())) {
+        return 1;
+    }
+    return publishSigned(events);
+}
+
+int NostrTransport::sendHandshake(const std::vector<unsigned char> &msg)
+{
+    const int bits = m_required_pow;
+    if (bits == 0) {
+        return send(msg);
+    }
+    if (bits > MAX_REQUIRED_POW_BITS) {
+        LOGD("NostrTransport: no handshake, the glue asks for %d bits of work", bits);
+        return 1;
+    }
+    if (!m_connected) {
+        LOGE("NostrTransport::sendHandshake: no relay connected.");
+        return 1;
+    }
+    // The handshake being mined goes out when found; a newer one would restart the search
+    if (m_mining.exchange(true)) {
+        return 0;
+    }
+    std::vector<Event> events;
+    if (0 != partEvents(events, msg, getTime())) {
+        m_mining = false;
+        return 1;
+    }
+    joinMiner();
+    m_miner = CoopThread([this, events = std::move(events), bits]() mutable {
+        bool mined = true;
+        for (auto &event : events) {
+            if (0 != minePow(event, bits, m_running)) {
+                mined = false;
+                break;
+            }
+        }
+        if (mined && 0 != publishSigned(events)) {
+            LOGE("NostrTransport: the mined handshake reached no relay");
+        }
+        m_mining = false;
+    });
+    return 0;
+}
+
+void NostrTransport::notePowInfo(const Event &event)
+{
+    if (event.pubkey != m_options.peer_pubkey || !hasTag(event, "d", POW_INFO_TAG) ||
+        event.created_at <= m_pow_info_created_at || !verify(event, m_ctx)) {
+        return;
+    }
+    int bits = -1;
+    for (const auto &tag : event.tags) {
+        if (tag.size() >= 2 && tag[0] == "pow" && !tag[1].empty() && tag[1].size() <= 3 &&
+            tag[1].find_first_not_of("0123456789") == std::string::npos) {
+            bits = std::stoi(tag[1]);
+            break;
+        }
+    }
+    if (bits < 0 || bits > 256) {
+        return;
+    }
+    m_pow_info_created_at = event.created_at;
+    if (bits != m_required_pow) {
+        if (bits > MAX_REQUIRED_POW_BITS) {
+            LOGE("NostrTransport: the glue asks new apps for %d bits of work, more than %d: no "
+                 "handshake",
+                 bits, MAX_REQUIRED_POW_BITS);
+        } else {
+            LOGI("NostrTransport: the glue asks new apps for %d bits of work", bits);
+        }
+    }
+    m_required_pow = bits;
 }
 
 bool NostrTransport::accept(const Event &event) const
@@ -340,7 +442,14 @@ void NostrTransport::drain()
         std::string sub_id;
         Event event;
         while (relay->popEvent(sub_id, event)) {
-            if (m_seen.count(event.id) || !accept(event)) {
+            if (m_seen.count(event.id)) {
+                continue;
+            }
+            if (event.kind == POW_INFO_KIND) {
+                notePowInfo(event);
+                continue;
+            }
+            if (!accept(event)) {
                 continue;
             }
             m_seen.insert(event.id);

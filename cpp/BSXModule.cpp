@@ -19652,7 +19652,8 @@ int BSXModule::sendMessage(const npb::NonProtobuf &msg, std::vector<unsigned cha
              hex_str(sent_id, sizeof(sent_id)).c_str());
     }
 
-    return m_bridge->send(smsg_msg);
+    return msg.messageType() == npb::GLUE_HANDSHAKE ? m_bridge->sendHandshake(smsg_msg)
+                                                    : m_bridge->send(smsg_msg);
 }
 
 // How far this device's clock may run ahead of the glue's before a message counts as expired

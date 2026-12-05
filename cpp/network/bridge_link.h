@@ -26,6 +26,8 @@ class BridgeLink : public TimeBase {
     virtual int connect() = 0;
     virtual int finalise() = 0;
     virtual int send(const std::vector<unsigned char> &msg) = 0;
+    // A Nostr glue can ask a new app's handshake to carry proof of work
+    virtual int sendHandshake(const std::vector<unsigned char> &msg) { return send(msg); }
     virtual bool isConnected() const = 0;
     virtual bool hasReceived() = 0;
     virtual bool popReceived(std::vector<unsigned char> &msg) = 0;

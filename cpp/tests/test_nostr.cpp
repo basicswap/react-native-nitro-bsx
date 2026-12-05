@@ -9,6 +9,7 @@
 #include "network/nostr_relay.h"
 #include "network/nostr_transport.h"
 #include "util/random.h"
+#include "util/str.h"
 
 #include <chrono>
 #include <secp256k1.h>
@@ -452,6 +453,114 @@ static MunitResult test_nostr_transport_dedupes(const MunitParameter params[], v
     return MUNIT_OK;
 }
 
+static int idZeroBits(const std::string &id_hex)
+{
+    std::vector<unsigned char> id;
+    munit_assert_int(0, ==, bsx::decode_hex(id, id_hex));
+    return bsx::nostr::leadingZeroBits(id.data(), id.size());
+}
+
+static MunitResult test_nostr_mine_pow(const MunitParameter params[], void *data)
+{
+    Ctx c;
+    unsigned char seckey[32];
+    randomKey(c.ctx, seckey);
+    bsx::nostr::Event event;
+    munit_assert_int(0, ==, bsx::nostr::xonlyPubkey(event.pubkey, c.ctx, seckey));
+    event.created_at = 1700000000;
+    event.kind = bsx::nostr::EVENT_KIND;
+    event.tags = {{"p", std::string(64, 'a')}, {"t", bsx::nostr::GLUE_TAG}};
+    event.content = "AA==";
+    const std::atomic<bool> keep_going{true};
+    munit_assert_int(0, ==, bsx::nostr::minePow(event, 12, keep_going));
+    munit_assert_size(event.tags.size(), ==, 3);
+    munit_assert_true(event.tags.back().size() == 3 && event.tags.back()[0] == "nonce" &&
+                      event.tags.back()[2] == "12");
+    unsigned char aux[32] = {};
+    munit_assert_int(0, ==, bsx::nostr::sign(event, c.ctx, seckey, aux));
+    munit_assert_true(bsx::nostr::verify(event, c.ctx));
+    munit_assert_int(idZeroBits(event.id), >=, 12);
+
+    munit_assert_int(1, ==, bsx::nostr::minePow(event, 12, keep_going));
+    bsx::nostr::Event stopped = event;
+    stopped.tags.pop_back();
+    const std::atomic<bool> stop{false};
+    munit_assert_int(1, ==, bsx::nostr::minePow(stopped, 12, stop));
+    munit_assert_size(stopped.tags.size(), ==, 2);
+
+    const unsigned char bytes[] = {0x00, 0x10, 0xff};
+    munit_assert_int(11, ==, bsx::nostr::leadingZeroBits(bytes, sizeof(bytes)));
+    return MUNIT_OK;
+}
+
+static MunitResult test_nostr_transport_handshake_pow(const MunitParameter params[], void *data)
+{
+    Ctx c;
+    FakeNostrRelay fake;
+    Party app, glue;
+    makeParties(c.ctx, app, glue, {fake.url()});
+    auto powInfo = [&](const unsigned char *seckey, int64_t created_at, const std::string &bits) {
+        bsx::nostr::Event info;
+        info.created_at = created_at;
+        info.kind = bsx::nostr::POW_INFO_KIND;
+        info.tags = {{"d", bsx::nostr::POW_INFO_TAG}, {"pow", bits}};
+        unsigned char aux[32] = {};
+        munit_assert_int(0, ==, bsx::nostr::sign(info, c.ctx, seckey, aux));
+        fake.sendRaw(nlohmann::json::array({"EVENT", "mbsx", bsx::nostr::toJson(info)}).dump());
+    };
+    auto needs = [&](int bits, int millis = 5000) {
+        return waitFor(
+            [&] {
+                app.transport->hasReceived();
+                return app.transport->requiredPow() == bits;
+            },
+            millis);
+    };
+
+    powInfo(glue.seckey, 1700000000, "10");
+    munit_assert_true(needs(10));
+    unsigned char other[32];
+    randomKey(c.ctx, other);
+    powInfo(other, 1700000100, "0");
+    powInfo(glue.seckey, 1699999999, "0");
+    munit_assert_false(needs(0, 300));
+
+    const std::vector<unsigned char> msg = randomMessage(300);
+    munit_assert_int(0, ==, app.transport->sendHandshake(msg));
+    std::vector<unsigned char> got;
+    munit_assert_true(waitFor([&] { return glue.transport->popReceived(got); }));
+    munit_assert_true(got == msg);
+    munit_assert_int(0, ==, app.transport->send(msg));
+    munit_assert_true(waitFor([&] { return glue.transport->popReceived(got); }));
+    std::vector<int> committed;
+    for (const auto &text : fake.received()) {
+        const nlohmann::json j = nlohmann::json::parse(text);
+        if (j[0] != "EVENT" || j[1]["pubkey"] != app.pubkey) {
+            continue;
+        }
+        bsx::nostr::Event event;
+        std::string str_error;
+        munit_assert_int(0, ==, bsx::nostr::fromJson(event, j[1], str_error));
+        int bits = 0;
+        for (const auto &tag : event.tags) {
+            if (tag.size() == 3 && tag[0] == "nonce") {
+                bits = std::stoi(tag[2]);
+                munit_assert_int(idZeroBits(event.id), >=, bits);
+            }
+        }
+        committed.push_back(bits);
+    }
+    munit_assert_true((committed == std::vector<int>{10, 0}));
+
+    powInfo(glue.seckey, 1700000200, "25");
+    munit_assert_true(needs(25));
+    munit_assert_int(1, ==, app.transport->sendHandshake(msg));
+    powInfo(glue.seckey, 1700000300, "0");
+    munit_assert_true(needs(0));
+    munit_assert_int(0, ==, app.transport->sendHandshake(msg));
+    return MUNIT_OK;
+}
+
 static MunitTest tests[] = {
     {(char *)"nostr_serialise", test_nostr_serialise, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"nostr_sign_verify", test_nostr_sign_verify, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
@@ -468,6 +577,9 @@ static MunitTest tests[] = {
     {(char *)"nostr_transport_round_trip", test_nostr_transport_round_trip, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"nostr_transport_dedupes", test_nostr_transport_dedupes, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"nostr_mine_pow", test_nostr_mine_pow, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"nostr_transport_handshake_pow", test_nostr_transport_handshake_pow, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {NULL, NULL, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL}};
 

@@ -25,6 +25,11 @@ namespace nostr {
 
 constexpr int64_t EVENT_KIND{4859};
 constexpr const char *GLUE_TAG{"mbsx-glue"};
+// The glue's NIP-33 replaceable event naming the proof of work a new app's events need
+constexpr int64_t POW_INFO_KIND{34859};
+constexpr const char *POW_INFO_TAG{"mbsx-glue-pow"};
+// Above this the app doesn't handshake, rather than mine for minutes
+constexpr int MAX_REQUIRED_POW_BITS{24};
 constexpr uint8_t PART_VERSION{1};
 constexpr size_t PART_HEADER_SIZE{19}; // version, index, count, 16-byte message id
 
@@ -81,12 +86,14 @@ class NostrTransport : public BridgeLink {
     int connect() override;
     int finalise() override;
     int send(const std::vector<unsigned char> &msg) override;
+    int sendHandshake(const std::vector<unsigned char> &msg) override;
     bool isConnected() const override { return m_connected; }
     bool hasReceived() override;
     bool popReceived(std::vector<unsigned char> &msg) override;
     bool maintain(int64_t now) override;
     bool wantsKeepalive() const override { return true; }
     const std::string &pubkey() const { return m_pubkey; }
+    int requiredPow() const { return m_required_pow; }
 
     static constexpr size_t MAX_RECEIVED{32};
     static constexpr size_t MAX_SEEN_IDS{4096};
@@ -97,6 +104,11 @@ class NostrTransport : public BridgeLink {
     nlohmann::json filters(int64_t now) const;
     void drain() REQUIRES(m_mtx_received);
     bool accept(const Event &event) const;
+    void notePowInfo(const Event &event) REQUIRES(m_mtx_received);
+    int partEvents(std::vector<Event> &events, const std::vector<unsigned char> &msg,
+                   int64_t now) const;
+    int publishSigned(std::vector<Event> &events);
+    void joinMiner();
 
     const secp256k1_context *m_ctx;
     TransportOptions m_options;
@@ -113,6 +125,11 @@ class NostrTransport : public BridgeLink {
     std::deque<std::vector<unsigned char>> m_received GUARDED_BY(m_mtx_received);
     std::set<std::string> m_seen GUARDED_BY(m_mtx_received);
     std::deque<std::string> m_seen_order GUARDED_BY(m_mtx_received);
+    int64_t m_pow_info_created_at GUARDED_BY(m_mtx_received){0};
+
+    std::atomic<int> m_required_pow{0};
+    std::atomic<bool> m_mining{false};
+    CoopThread m_miner;
 };
 
 } // namespace nostr

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -36,6 +37,12 @@ int sign(Event &event, const secp256k1_context *ctx, const unsigned char *seckey
          const unsigned char *aux_rand32);
 
 bool verify(const Event &event, const secp256k1_context *ctx);
+
+int leadingZeroBits(const unsigned char *data, size_t len);
+
+// NIP-13: appends a nonce tag committing to bits and searches for an id with that many leading
+// zero bits. The pubkey must be set; sign afterwards. 0 found, 1 refused or stopped.
+int minePow(Event &event, int bits, const std::atomic<bool> &keep_going);
 
 // To and from the event object of a relay message. fromJson refuses missing or mistyped fields.
 nlohmann::json toJson(const Event &event);
