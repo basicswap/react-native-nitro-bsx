@@ -33,6 +33,16 @@ XE_API int xe_start_lock_sweep(xe_engine *engine, const unsigned char *key, size
 XE_API int xe_lock_sweep(xe_engine *engine, const unsigned char *key, size_t key_len, char **json,
                          char **error);
 XE_API int xe_drop_sweep(xe_engine *engine, const unsigned char *key, size_t key_len, char **error);
+// Keys are big endian; *json holds "wallet", the key the wallet calls take, and "address"
+XE_API int xe_open_wallet(xe_engine *engine, const unsigned char *view_key,
+                          const unsigned char *spend_key, int64_t restore_height, char **json,
+                          char **error);
+XE_API int xe_wallet_info(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                          char **json, char **error);
+XE_API int xe_wallet_address(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                             int new_address, char **json, char **error);
+XE_API int xe_wallet_history(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                             char **json, char **error);
 XE_API int xe_refresh_tip(xe_engine *engine, char **error);
 XE_API int xe_status(xe_engine *engine, char **json);
 XE_API int xe_rekey(xe_engine *engine, const char *password, size_t password_len, char **error);

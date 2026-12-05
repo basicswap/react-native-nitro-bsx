@@ -64,6 +64,24 @@ def loadLibrary(lib_path: str | None = None) -> ctypes.CDLL:
         ],
         "xe_lock_sweep": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
         "xe_drop_sweep": [handle, ctypes.c_char_p, ctypes.c_size_t, out],
+        "xe_open_wallet": [
+            handle,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+            ctypes.c_int64,
+            out,
+            out,
+        ],
+        "xe_wallet_info": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
+        "xe_wallet_address": [
+            handle,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_int,
+            out,
+            out,
+        ],
+        "xe_wallet_history": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
         "xe_refresh_tip": [handle, out],
         "xe_status": [handle, out],
         "xe_rekey": [handle, ctypes.c_char_p, ctypes.c_size_t, out],
@@ -168,6 +186,49 @@ class XmrEngine:
 
     def dropSweep(self, key: bytes) -> None:
         self._call("xe_drop_sweep", self._handle, key, len(key))
+
+    def openWallet(
+        self, view_key: bytes, spend_key: bytes, restore_height: int
+    ) -> dict:
+        """Keys big endian; returns the wallet's hex key and its address."""
+        if len(view_key) != 32 or len(spend_key) != 32:
+            raise EngineError(
+                "A wallet needs a 32 byte view key and a 32 byte spend key"
+            )
+        return json.loads(
+            self._call(
+                "xe_open_wallet",
+                self._handle,
+                view_key,
+                spend_key,
+                restore_height,
+                result=True,
+            )
+        )
+
+    def walletInfo(self, wallet: bytes) -> dict:
+        return json.loads(
+            self._call("xe_wallet_info", self._handle, wallet, len(wallet), result=True)
+        )
+
+    def walletAddress(self, wallet: bytes, new_address: bool = False) -> str:
+        return json.loads(
+            self._call(
+                "xe_wallet_address",
+                self._handle,
+                wallet,
+                len(wallet),
+                1 if new_address else 0,
+                result=True,
+            )
+        )["address"]
+
+    def walletHistory(self, wallet: bytes) -> list:
+        return json.loads(
+            self._call(
+                "xe_wallet_history", self._handle, wallet, len(wallet), result=True
+            )
+        )["transactions"]
 
     def refreshTip(self) -> None:
         self._call("xe_refresh_tip", self._handle)

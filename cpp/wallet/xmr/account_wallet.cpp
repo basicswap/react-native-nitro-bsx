@@ -15,28 +15,24 @@
 namespace bsx {
 namespace xmr {
 
-AccountWallet::AccountWallet(BSXDB &db, const Interface &ci, int64_t watch_id, int64_t search_id,
-                             const secure_bytes &view_key, const secure_bytes &spend_key,
-                             int64_t restore_time, std::function<int64_t()> next_id)
-    : m_db(&db), m_ci(ci), m_watch_id(watch_id), m_search_id(search_id), m_view_key(view_key),
-      m_spend_key(spend_key), m_restore_time(restore_time), m_next_id(std::move(next_id))
+AccountWallet::AccountWallet(std::unique_ptr<WalletStore> store, const Interface &ci,
+                             int64_t watch_id, int64_t search_id, const secure_bytes &view_key,
+                             const secure_bytes &spend_key, int64_t restore_time,
+                             std::function<int64_t()> next_id)
+    : m_store(std::move(store)), m_ci(ci), m_watch_id(watch_id), m_search_id(search_id),
+      m_view_key(view_key), m_spend_key(spend_key), m_restore_time(restore_time),
+      m_next_id(std::move(next_id))
 {
-}
-
-std::string AccountWallet::kvKey(const char *what) const
-{
-    return strprintf("xmr_wallet:%d:%s", m_ci.coinType(), what);
 }
 
 int AccountWallet::load()
 {
     int64_t value{0};
-    m_issued = 0 == m_db->getKVInt(kvKey("issued"), value) ? value : 0;
-    m_start_height = 0 == m_db->getKVInt(kvKey("start"), value) ? value : -1;
-    m_resume_height = 0 == m_db->getKVInt(kvKey("resume"), value) ? value : m_start_height;
+    m_issued = 0 == m_store->getInt("issued", value) ? value : 0;
+    m_start_height = 0 == m_store->getInt("start", value) ? value : -1;
+    m_resume_height = 0 == m_store->getInt("resume", value) ? value : m_start_height;
     std::vector<WalletSend> sends;
-    if (0 != m_db->loadXmrWalletOutputs(m_outputs, m_ci.coinType()) ||
-        0 != m_db->loadWalletSends(sends, m_ci.coinType())) {
+    if (0 != m_store->loadOutputs(m_outputs) || 0 != m_store->loadSends(sends)) {
         return 1;
     }
     for (auto &send : sends) {
@@ -49,7 +45,9 @@ int AccountWallet::load()
 int AccountWallet::findStart(ViewKeyChain &chain, int64_t now)
 {
     int64_t height{-1};
-    if (m_restore_time > 0) {
+    if (m_restore_height >= 0) {
+        height = m_restore_height;
+    } else if (m_restore_time > 0) {
         if (!m_searching) {
             if (now < m_search_after) {
                 return 0;
@@ -76,8 +74,7 @@ int AccountWallet::findStart(ViewKeyChain &chain, int64_t now)
             return 0;
         }
     }
-    if (0 != m_db->setKVInt(kvKey("start"), height) ||
-        0 != m_db->setKVInt(kvKey("resume"), height)) {
+    if (0 != m_store->setInt("start", height) || 0 != m_store->setInt("resume", height)) {
         return 1;
     }
     m_start_height = m_resume_height = height;
@@ -245,7 +242,7 @@ int AccountWallet::reconcile(ViewKeyChain &chain)
             was->second.m_key_image != o.m_key_image ||
             was->second.m_spend_txid != o.m_spend_txid ||
             was->second.m_spend_height != o.m_spend_height) {
-            if (0 != m_db->saveXmrWalletOutput(o)) {
+            if (0 != m_store->saveOutput(o)) {
                 return 1;
             }
             stored[outpoint] = o;
@@ -258,7 +255,7 @@ int AccountWallet::reconcile(ViewKeyChain &chain)
             ++it;
             continue;
         }
-        if (0 != m_db->deleteXmrWalletOutput(m_ci.coinType(), it->first.first, it->first.second)) {
+        if (0 != m_store->deleteOutput(it->first.first, it->first.second)) {
             return 1;
         }
         it = stored.erase(it);
@@ -282,7 +279,7 @@ int AccountWallet::reconcile(ViewKeyChain &chain)
         }
     }
     if (paid_index > m_issued) {
-        if (0 != m_db->setKVInt(kvKey("issued"), paid_index)) {
+        if (0 != m_store->setInt("issued", paid_index)) {
             return 1;
         }
         m_issued = paid_index;
@@ -303,7 +300,7 @@ int AccountWallet::reconcile(ViewKeyChain &chain)
             resume = std::min(resume, (int64_t)*m_keys_from);
         }
         if (resume > m_resume_height) {
-            if (0 != m_db->setKVInt(kvKey("resume"), resume)) {
+            if (0 != m_store->setInt("resume", resume)) {
                 return 1;
             }
             m_resume_height = resume;
@@ -371,7 +368,7 @@ int AccountWallet::receiveAddress(std::string &address, bool new_address)
     }
     if (minor == 0) {
         minor = m_issued + 1;
-        if (0 != m_db->setKVInt(kvKey("issued"), minor)) {
+        if (0 != m_store->setInt("issued", minor)) {
             return 1;
         }
         m_issued = minor;
@@ -768,13 +765,13 @@ int AccountWallet::markSent(const Send &send, const Part &part, int64_t now)
         }
         o.m_spend_txid = part.m_txid;
         o.m_spend_height = PENDING_HEIGHT;
-        if (0 != m_db->saveXmrWalletOutput(o)) {
+        if (0 != m_store->saveOutput(o)) {
             return 1;
         }
     }
     const WalletSend record{m_ci.coinType(),        part.m_txid,         send.m_address,
                             (int64_t)part.m_amount, (int64_t)part.m_fee, now};
-    if (0 != m_db->saveWalletSend(record)) {
+    if (0 != m_store->saveSend(record)) {
         return 1;
     }
     m_sent[part.m_txid] = record;
@@ -793,7 +790,7 @@ int AccountWallet::unmarkSent(const std::vector<unsigned char> &txid)
         }
         o.m_spend_txid.clear();
         o.m_spend_height = 0;
-        if (0 != m_db->saveXmrWalletOutput(o)) {
+        if (0 != m_store->saveOutput(o)) {
             return 1;
         }
     }

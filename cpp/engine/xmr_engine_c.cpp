@@ -125,6 +125,73 @@ int xe_set_lock_spend_key(xe_engine *engine, const unsigned char *key, size_t ke
     }
 }
 
+int xe_open_wallet(xe_engine *engine, const unsigned char *view_key, const unsigned char *spend_key,
+                   int64_t restore_height, char **json, char **error)
+{
+    try {
+        const bsx::secure_bytes view(view_key, view_key + 32);
+        const bsx::secure_bytes spend(spend_key, spend_key + 32);
+        nlohmann::json out;
+        std::string message;
+        if (0 != engine->m_engine->openWallet(out, view, spend, restore_height, message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_wallet_info(xe_engine *engine, const unsigned char *wallet, size_t wallet_len, char **json,
+                   char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 != engine->m_engine->walletInfo(out, bytes(wallet, wallet_len), message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_wallet_address(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                      int new_address, char **json, char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 != engine->m_engine->walletAddress(out, bytes(wallet, wallet_len), new_address != 0,
+                                                 message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_wallet_history(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                      char **json, char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 != engine->m_engine->walletHistory(out, bytes(wallet, wallet_len), message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
 int xe_start_lock_sweep(xe_engine *engine, const unsigned char *key, size_t key_len,
                         const char *address, uint32_t priority, char **error)
 {

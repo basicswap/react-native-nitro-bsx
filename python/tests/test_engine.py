@@ -4,6 +4,7 @@
 
 import os
 import signal
+import sqlite3
 import time
 
 import pytest
@@ -13,6 +14,8 @@ from mbsx_engine import EngineError, EngineProcess, XmrEngine
 PLAIN_HEADER = b"SQLite format 3\x00"
 VIEW_KEY = bytes(range(1, 33))
 SPEND_PUBKEY = bytes.fromhex("58" + "66" * 31)
+SPEND_KEY = bytes(range(2, 34))
+OTHER_SPEND_KEY = bytes(range(3, 35))
 
 
 def config(tmp_path, **fields) -> dict:
@@ -123,6 +126,82 @@ def test_a_bad_config_is_refused(tmp_path, fields, message):
         XmrEngine(config(tmp_path, **fields))
 
 
+def startHeight(engine, wallet: bytes) -> int:
+    end = time.time() + 15
+    while (height := engine.walletInfo(wallet)["start_height"]) < 0:
+        assert time.time() < end
+        time.sleep(0.2)
+    return height
+
+
+def test_a_wallet_is_named_by_its_spend_key_and_kept_across_restarts(tmp_path):
+    engine = XmrEngine(config(tmp_path))
+    opened = engine.openWallet(VIEW_KEY, SPEND_KEY, 5)
+    wallet = bytes.fromhex(opened["wallet"])
+    assert len(wallet) == 20
+    assert engine.walletAddress(wallet) == opened["address"]
+    first = engine.walletAddress(wallet, new_address=True)
+    assert first != opened["address"]
+    assert engine.openWallet(VIEW_KEY, SPEND_KEY, 5) == opened
+    other = engine.openWallet(VIEW_KEY, OTHER_SPEND_KEY, 5)
+    assert other["wallet"] != opened["wallet"]
+    assert engine.status()["wallets"] == 2
+    assert startHeight(engine, wallet) == 5
+    engine.close()
+
+    engine = XmrEngine(config(tmp_path))
+    with pytest.raises(EngineError, match="No wallet .* is open"):
+        engine.walletInfo(wallet)
+    assert engine.openWallet(VIEW_KEY, SPEND_KEY, 9) == opened
+    assert startHeight(engine, wallet) == 5
+    second = engine.walletAddress(wallet, new_address=True)
+    assert second not in (opened["address"], first)
+    info = engine.walletInfo(wallet)
+    assert info["balance"] == 0
+    assert info["unlocked_balance"] == 0
+    assert engine.walletHistory(wallet) == []
+    engine.close()
+
+
+def test_a_wallet_needs_32_byte_keys_and_keeps_its_view_key(tmp_path):
+    engine = XmrEngine(config(tmp_path))
+    with pytest.raises(EngineError, match="32 byte"):
+        engine.openWallet(VIEW_KEY[:31], SPEND_KEY, 1)
+    engine.openWallet(VIEW_KEY, SPEND_KEY, 1)
+    with pytest.raises(EngineError, match="another view key"):
+        engine.openWallet(bytes(range(4, 36)), SPEND_KEY, 1)
+    engine.close()
+
+
+def test_a_version_1_db_gains_the_wallet_tables(tmp_path):
+    db = sqlite3.connect(tmp_path / "xmr_engine.db")
+    db.execute("CREATE TABLE kv (name TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+    db.execute(
+        "CREATE TABLE watches (watch_key BLOB PRIMARY KEY, view_key BLOB NOT NULL,"
+        " spend_pubkey BLOB NOT NULL, start_height INTEGER NOT NULL,"
+        " resume_height INTEGER NOT NULL, outputs TEXT NOT NULL DEFAULT '',"
+        " last_used INTEGER NOT NULL DEFAULT 0)"
+    )
+    db.execute("INSERT INTO kv (name, value) VALUES ('db_version', 1)")
+    db.commit()
+    db.close()
+
+    engine = XmrEngine(config(tmp_path))
+    wallet = bytes.fromhex(engine.openWallet(VIEW_KEY, SPEND_KEY, 1)["wallet"])
+    engine.walletAddress(wallet, new_address=True)
+    engine.close()
+
+    db = sqlite3.connect(tmp_path / "xmr_engine.db")
+    assert db.execute("SELECT value FROM kv WHERE name = 'db_version'").fetchall() == [
+        (2,)
+    ]
+    assert db.execute(
+        "SELECT name, value FROM wallet_kv WHERE wallet = ? AND name = 'issued'",
+        (wallet,),
+    ).fetchall() == [("issued", 1)]
+    db.close()
+
+
 def test_the_engine_process_restarts_after_a_crash(tmp_path):
     engine = EngineProcess(config(tmp_path), "pw")
     try:
@@ -138,6 +217,22 @@ def test_the_engine_process_restarts_after_a_crash(tmp_path):
         engine.refreshTip()
         with pytest.raises(EngineError, match="Unknown watch"):
             engine.watchOutputs(b"another bid")
+    finally:
+        engine.close()
+
+
+def test_the_engine_process_reopens_its_wallets_after_a_crash(tmp_path):
+    engine = EngineProcess(config(tmp_path), "pw")
+    try:
+        wallet = bytes.fromhex(engine.openWallet(VIEW_KEY, SPEND_KEY, 1)["wallet"])
+        first = engine.pid()
+        os.kill(first, signal.SIGKILL)
+        try:
+            engine.status()
+        except EngineError:
+            pass
+        assert engine.walletInfo(wallet)["balance"] == 0
+        assert engine.pid() != first
     finally:
         engine.close()
 

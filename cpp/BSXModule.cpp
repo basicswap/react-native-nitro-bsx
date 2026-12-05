@@ -11169,7 +11169,8 @@ int BSXModule::checkXmrWallets(int64_t now)
             const int64_t watch_id = m_next_view_key_id++;
             const int64_t search_id = m_next_view_key_id++;
             wallet = std::make_shared<xmr::AccountWallet>(
-                *this, *c_i, watch_id, search_id, view_key, spend_key, restore_time,
+                std::make_unique<xmr::BSXDBWalletStore>(*this, coin_type), *c_i, watch_id,
+                search_id, view_key, spend_key, restore_time,
                 [this]() NO_THREAD_SAFETY_ANALYSIS { return m_next_view_key_id++; });
             wallet->setGapLimit(gap_limit);
         }

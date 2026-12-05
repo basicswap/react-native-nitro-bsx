@@ -6,6 +6,7 @@
 
 #include "crypto/secure_bytes.h"
 #include "support/allocators/secure.h"
+#include "util/mutex.h"
 #include "view_key_chain.h"
 
 #include <condition_variable>
@@ -24,13 +25,14 @@ namespace bsx {
 
 class BSXContext;
 namespace xmr {
+class AccountWallet;
 class Chain;
 class Interface;
 } // namespace xmr
 
 class XmrEngine {
   public:
-    static constexpr int DB_VERSION = 1;
+    static constexpr int DB_VERSION = 2;
     static constexpr int64_t SAVE_SECONDS = 10;
 
     // config keys as read in open(); no password: plain db
@@ -52,6 +54,17 @@ class XmrEngine {
                        uint32_t priority, std::string &error);
     int lockSweep(nlohmann::json &out, const std::vector<unsigned char> &key, std::string &error);
     int dropSweep(const std::vector<unsigned char> &key, std::string &error);
+    // Keys are big endian; out's "wallet" is the Hash160 of the spend pubkey, which names the
+    // wallet in the calls below. The keys stay in memory only and are given at each open.
+    int openWallet(nlohmann::json &out, const secure_bytes &view_key, const secure_bytes &spend_key,
+                   int64_t restore_height, std::string &error);
+    int walletInfo(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                   std::string &error);
+    // The primary address, or with new_address the next subaddress
+    int walletAddress(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                      bool new_address, std::string &error);
+    int walletHistory(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                      std::string &error);
     void refreshTip();
     void status(nlohmann::json &out);
     // An empty password decrypts the db
@@ -67,6 +80,7 @@ class XmrEngine {
     void run();
     void save();
     void wake();
+    xmr::AccountWallet *openedWallet(const std::vector<unsigned char> &wallet, std::string &error);
 
     std::string m_db_path;
     sqlite3 *m_db{nullptr};
@@ -77,12 +91,17 @@ class XmrEngine {
     // Each watch as added, from its first start height, whatever the chain resumed it from
     std::map<int64_t, ViewKeyLock> m_locks;
     std::map<int64_t, int64_t> m_last_used;
+    struct OpenWallet {
+        std::unique_ptr<xmr::AccountWallet> m_wallet;
+        secure_bytes m_view_key;
+    };
+    std::map<std::vector<unsigned char>, OpenWallet> m_wallets;
     int64_t m_idle_seconds{0};
     int64_t m_next_id{1};
     int64_t m_save_at{0};
 
     // Guards everything above; the chain is driven only under it
-    std::mutex m_mtx;
+    BSX_MUTEX m_mtx;
     bool m_stop{false};
 
     // Separate from m_mtx: daemons notify from their own threads, possibly while it's held

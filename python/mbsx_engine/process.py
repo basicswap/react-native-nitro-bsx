@@ -15,6 +15,10 @@ CALLS = (
     "startLockSweep",
     "lockSweep",
     "dropSweep",
+    "openWallet",
+    "walletInfo",
+    "walletAddress",
+    "walletHistory",
     "refreshTip",
     "status",
     "rekey",
@@ -63,6 +67,7 @@ class EngineProcess:
         self._lock = threading.Lock()
         self._proc = None
         self._conn = None
+        self._wallets = {}
         with self._lock:
             self._start()
 
@@ -77,6 +82,10 @@ class EngineProcess:
         child.close()
         self._proc, self._conn = proc, parent
         self._receive("start")
+        # The engine keeps no wallet keys, so a restarted child is given them again
+        for args in self._wallets.values():
+            self._conn.send(("openWallet", args))
+            self._receive("openWallet")
 
     def _stop(self) -> None:
         if self._conn is not None:
@@ -146,6 +155,23 @@ class EngineProcess:
 
     def dropSweep(self, key: bytes) -> None:
         self._call("dropSweep", key)
+
+    def openWallet(
+        self, view_key: bytes, spend_key: bytes, restore_height: int
+    ) -> dict:
+        rv = self._call("openWallet", view_key, spend_key, restore_height)
+        with self._lock:
+            self._wallets[rv["wallet"]] = (view_key, spend_key, restore_height)
+        return rv
+
+    def walletInfo(self, wallet: bytes) -> dict:
+        return self._call("walletInfo", wallet)
+
+    def walletAddress(self, wallet: bytes, new_address: bool = False) -> str:
+        return self._call("walletAddress", wallet, new_address)
+
+    def walletHistory(self, wallet: bytes) -> list:
+        return self._call("walletHistory", wallet)
 
     def refreshTip(self) -> None:
         self._call("refreshTip")

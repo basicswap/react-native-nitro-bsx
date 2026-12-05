@@ -182,6 +182,78 @@ def test_the_engine_finds_a_payment_to_a_lock(tmp_path, chain):
     engine.close()
 
 
+def test_the_engine_wallet_agrees_with_wallet2(tmp_path, chain):
+    daemon_port, wallet_port = chain
+    rpc(wallet_port, "create_wallet", {"filename": "main", "language": "English"})
+    main_address: str = rpc(wallet_port, "get_address")["address"]
+    view_key_le = bytes.fromhex(
+        rpc(wallet_port, "query_key", {"key_type": "view_key"})["key"]
+    )
+    spend_key_le = bytes.fromhex(
+        rpc(wallet_port, "query_key", {"key_type": "spend_key"})["key"]
+    )
+    rpc(wallet_port, "create_wallet", {"filename": "funder", "language": "English"})
+    funder: str = rpc(wallet_port, "get_address")["address"]
+    rpc(
+        daemon_port,
+        "generateblocks",
+        {"amount_of_blocks": 100, "wallet_address": funder},
+    )
+    rpc(wallet_port, "refresh")
+
+    start: int = rpc(daemon_port, "get_info")["height"]
+    config = {
+        "network": "regtest",
+        "db_path": str(tmp_path / "xmr_engine.db"),
+        "daemons": [f"http://127.0.0.1:{daemon_port}"],
+    }
+    engine = XmrEngine(config)
+    opened = engine.openWallet(view_key_le[::-1], spend_key_le[::-1], start)
+    assert opened["address"] == main_address
+    wallet = bytes.fromhex(opened["wallet"])
+    subaddress = engine.walletAddress(wallet, new_address=True)
+    sent = rpc(
+        wallet_port,
+        "transfer",
+        {
+            "destinations": [
+                {"amount": 1000000000000, "address": main_address},
+                {"amount": 234000000000, "address": subaddress},
+            ]
+        },
+    )
+    rpc(
+        daemon_port,
+        "generateblocks",
+        {"amount_of_blocks": 11, "wallet_address": funder},
+    )
+    tip: int = rpc(daemon_port, "get_info")["height"]
+
+    def scanned():
+        # The chain height spendability counts from is the daemons' agreed one, read when asked
+        engine.refreshTip()
+        info = engine.walletInfo(wallet)
+        at_tip = info["chain_height"] >= tip - 1 and info["scanned_height"] >= tip - 1
+        return info if at_tip and info["synced"] else None
+
+    info = waitFor(scanned)
+    rpc(wallet_port, "open_wallet", {"filename": "main"})
+    rpc(wallet_port, "refresh")
+    balance = rpc(wallet_port, "get_balance")
+    assert balance["balance"] == 1234000000000
+    assert info["balance"] == balance["balance"]
+    assert info["unlocked_balance"] == balance["unlocked_balance"]
+    assert engine.walletHistory(wallet) == [
+        {"txid": sent["tx_hash"], "amount": "1.234000000000", "height": start}
+    ]
+    engine.close()
+
+    engine = XmrEngine(config)
+    engine.openWallet(view_key_le[::-1], spend_key_le[::-1], start)
+    assert waitFor(scanned)["balance"] == balance["balance"]
+    engine.close()
+
+
 def test_the_engine_sweeps_a_lock_and_finds_its_spend(tmp_path, chain):
     daemon_port, wallet_port = chain
     rpc(wallet_port, "create_wallet", {"filename": "lock", "language": "English"})
