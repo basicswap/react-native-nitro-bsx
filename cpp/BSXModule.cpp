@@ -6637,7 +6637,6 @@ int BSXModule::recordAccept(nlohmann::json &ai, OfferData &offer,
         }
     }
 
-    // TODO: coin_to_dest should be able to be p2wsh
     const auto &script_to = request_data.m_script_to;
     auto ci_request_to = ci(request.m_coin_to);
     if (!ci_request_to ||
