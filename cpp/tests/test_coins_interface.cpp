@@ -1217,7 +1217,7 @@ MunitResult test_address_for_script(const MunitParameter params[], void *data)
         munit_assert_string_equal(address.c_str(), c.address);
         munit_assert(0 == ci->getScriptForAddress(back, address));
         munit_assert(back == script);
-        munit_assert_string_equal(ci->addressRefusal(address).c_str(), "");
+        munit_assert(ci->addressRefusal(address).empty());
 
         const std::vector<unsigned char> op_return = {0x6a, 0x01, 0x00};
         munit_assert(0 != ci->getAddressForScript(address, op_return));
@@ -1227,12 +1227,12 @@ MunitResult test_address_for_script(const MunitParameter params[], void *data)
     munit_assert(btc != nullptr);
     std::string taproot;
     munit_assert(0 == btc->encodeSegwitAddress(taproot, 1, h32));
-    munit_assert_string_equal(btc->addressRefusal(taproot).c_str(), "witness_version");
-    munit_assert_string_equal(btc->addressRefusal(cases[3].address).c_str(), "base58");
-    munit_assert_string_equal(btc->addressRefusal(cases[2].address).c_str(), "invalid");
-    munit_assert_string_equal(btc->addressRefusal("not an address").c_str(), "invalid");
+    munit_assert(btc->addressRefusal(taproot) == "witness_version");
+    munit_assert(btc->addressRefusal(cases[3].address) == "base58");
+    munit_assert(btc->addressRefusal(cases[2].address) == "invalid");
+    munit_assert(btc->addressRefusal("not an address") == "invalid");
     if (auto part = module.ci(bsx::Coins::PART)) {
-        munit_assert_string_equal(part->addressRefusal(cases[0].address).c_str(), "invalid");
+        munit_assert(part->addressRefusal(cases[0].address) == "invalid");
     }
     return MUNIT_OK;
 }
