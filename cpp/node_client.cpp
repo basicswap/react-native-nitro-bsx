@@ -11,6 +11,7 @@
 #include "network/url.h"
 #include "support/cleanse.h"
 #include "uint256.h"
+#include "util/json.h"
 #include "util/log.h"
 #include "util/str.h"
 #include "util/tinyformat.h"
@@ -808,9 +809,11 @@ bool NodeClient::post(const json &body, json &reply)
         setError("The node refused the RPC login");
         return false;
     }
-    reply = json::parse(http.body, nullptr, false);
-    if (reply.is_discarded()) {
-        setError("The node's reply is not JSON (HTTP " + std::to_string(http.status) + ")");
+    const int rv_parse = parse_json(reply, http.body, str_error);
+    if (rv_parse != 0) {
+        setError(rv_parse == 2
+                     ? "The node's reply is " + str_error
+                     : "The node's reply is not JSON (HTTP " + std::to_string(http.status) + ")");
         return false;
     }
     return true;

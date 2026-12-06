@@ -18,6 +18,9 @@ class EchoServer {
   public:
     explicit EchoServer(bool echo = true) : m_echo(echo) {}
 
+    // Sent to each connection as it is accepted; set before start()
+    void greet(std::string text) { m_greeting = std::move(text); }
+
     bool start(const char *port)
     {
         mbedtls_net_init(&m_listen);
@@ -55,6 +58,15 @@ class EchoServer {
             if (0 != mbedtls_net_accept(&m_listen, &client, nullptr, 0, nullptr)) {
                 return;
             }
+            for (size_t sent = 0; sent < m_greeting.size();) {
+                const int rv =
+                    mbedtls_net_send(&client, (const unsigned char *)m_greeting.data() + sent,
+                                     m_greeting.size() - sent);
+                if (rv <= 0) {
+                    break;
+                }
+                sent += (size_t)rv;
+            }
             while (m_running) {
                 const int rv = mbedtls_net_recv_timeout(&client, buf, sizeof(buf), 20);
                 if (rv == 0) {
@@ -79,6 +91,7 @@ class EchoServer {
     std::thread m_thread;
     std::atomic<bool> m_running{false};
     bool m_echo{true};
+    std::string m_greeting;
     mutable std::mutex m_mtx_received;
     std::string m_received;
 };

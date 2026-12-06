@@ -4,6 +4,7 @@
 
 #include "electrum.h"
 #include "crypto/util.h"
+#include "util/json.h"
 #include "util/log.h"
 #include "util/str.h"
 #include "util/tinyformat.h"
@@ -198,14 +199,24 @@ void ElectrumClient::tcpListener()
                     }
                     json jbody;
                     try {
-                        jbody = json::parse(response_buffer.data(),
-                                            response_buffer.data() + response_buffer.size());
-
-                        processMessage(jbody);
-                    } catch (json::parse_error &ex) {
-                        LOGW("Electrum %s %s: JSON parse error: %s", m_ci->coinTicker(),
-                             m_host.c_str(), ex.what());
-                        LOGW("response_buffer: %s", bsx::hex_str(response_buffer).c_str());
+                        std::string str_error;
+                        const int rv_parse =
+                            parse_json(jbody,
+                                       std::string_view((const char *)response_buffer.data(),
+                                                        response_buffer.size()),
+                                       str_error);
+                        if (rv_parse == 0) {
+                            processMessage(jbody);
+                        } else {
+                            LOGW("Electrum %s %s: JSON parse error: %s", m_ci->coinTicker(),
+                                 m_host.c_str(), str_error.c_str());
+                            if (rv_parse == 2) {
+                                BSX_SCOPED_LOCK lock(m_mtx_req);
+                                noteBadReply();
+                            } else {
+                                LOGW("response_buffer: %s", bsx::hex_str(response_buffer).c_str());
+                            }
+                        }
                     } catch (std::exception &ex) {
                         LOGW("Electrum %s %s: listener error: %s", m_ci->coinTicker(),
                              m_host.c_str(), ex.what());

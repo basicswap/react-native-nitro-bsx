@@ -233,6 +233,18 @@ MunitResult test_xmr_daemon_failures(const MunitParameter params[], void *data)
     return MUNIT_OK;
 }
 
+MunitResult test_xmr_daemon_deep_json(const MunitParameter params[], void *data)
+{
+    FakeHttpServer server(
+        [](const Received &) { return reply(std::string(101, '[') + std::string(101, ']')); });
+    bsx::xmr::DaemonClient client;
+    munit_assert_int(0, ==, client.initialise(server.url(), 1));
+    munit_assert_int(0, ==, client.start());
+    assertError(client, client.getInfo(0), "json nested deeper than 100 levels");
+    client.stop();
+    return MUNIT_OK;
+}
+
 MunitResult test_xmr_daemon_distribution_blob(const MunitParameter params[], void *data)
 {
     // 34 and 92 need epee's escapes, 0x80 and above are not valid json text
@@ -504,6 +516,8 @@ static MunitTest tests[] = {
     {(char *)"xmr_daemon_backlog_blob", test_xmr_daemon_backlog_blob, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_daemon_failures", test_xmr_daemon_failures, NULL, NULL, MUNIT_TEST_OPTION_NONE,
+     NULL},
+    {(char *)"xmr_daemon_deep_json", test_xmr_daemon_deep_json, NULL, NULL, MUNIT_TEST_OPTION_NONE,
      NULL},
     {(char *)"xmr_epee", test_xmr_epee, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_daemon_blocks_bin", test_xmr_daemon_blocks_bin, NULL, NULL,

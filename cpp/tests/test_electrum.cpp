@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -211,6 +212,52 @@ MunitResult test_scripthash_subscribe(const MunitParameter params[], void *data)
     return MUNIT_OK;
 }
 
+MunitResult test_deep_reply(const MunitParameter params[], void *data)
+{
+    bsx::BSXModule module;
+    munit_assert(0 == module.addCi(bsx::Coins::LTC));
+    const std::vector<unsigned char> script(22, 0x14);
+    std::vector<unsigned char> hash(32);
+    munit_assert(0 == bsx::sha256(hash.data(), script.data(), script.size()));
+    std::reverse(hash.begin(), hash.end());
+    const std::string status =
+        "{\"jsonrpc\":\"2.0\",\"method\":\"blockchain.scripthash.subscribe\","
+        "\"params\":[\"" +
+        bsx::hex_str(hash) + "\",";
+    const size_t depth = 1 << 20;
+    mock::EchoServer server(false);
+    server.greet(status + std::string(depth, '[') + std::string(depth, ']') + "]}\n" + status +
+                 "\"ab12\"]}\n");
+    munit_assert(server.start("15155"));
+
+    auto client = std::make_shared<bsx::ElectrumClient>(module.m_time);
+    munit_assert(
+        0 == client->initialise("tcp://127.0.0.1:15155", module.ci(bsx::Coins::LTC).get(), 1, 0));
+    munit_assert(0 == client->subscribeScripthash(7, script));
+    munit_assert(0 == client->start(module.getTime()));
+
+    bool answered{false};
+    for (size_t i = 0; i < 200 && !answered; i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        BSX_SCOPED_LOCK lock(client->m_mtx_response);
+        answered = !client->m_responses.empty();
+    }
+    munit_assert(answered);
+    {
+        BSX_SCOPED_LOCK lock(client->m_mtx_response);
+        munit_assert_size(client->m_responses.size(), ==, 1);
+        munit_assert(client->m_responses.front()->m_jdata["result"] == "ab12");
+    }
+    {
+        BSX_SCOPED_LOCK lock(client->m_mtx_req);
+        munit_assert_int(client->m_bad_replies, ==, 1);
+    }
+
+    client->stop();
+    server.stop();
+    return MUNIT_OK;
+}
+
 static MunitTest tests[] = {
     {(char *)"url", test_url, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"version_params", test_version_params, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
@@ -218,6 +265,7 @@ static MunitTest tests[] = {
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"scripthash_subscribe", test_scripthash_subscribe, NULL, NULL, MUNIT_TEST_OPTION_NONE,
      NULL},
+    {(char *)"deep_reply", test_deep_reply, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {NULL, NULL, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL}};
 
 extern "C" const MunitTest *get_electrum_tests() { return tests; }

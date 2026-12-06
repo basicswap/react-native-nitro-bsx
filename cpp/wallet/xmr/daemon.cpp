@@ -6,6 +6,7 @@
 
 #include "network/http_client.h"
 #include "network/url.h"
+#include "util/json.h"
 #include "util/log.h"
 #include "util/str.h"
 #include "wallet/xmr/epee.h"
@@ -391,9 +392,10 @@ DaemonResponse DaemonClient::call(const Request &request)
         }
         return checkStatus(response);
     }
-    nlohmann::json j = nlohmann::json::parse(http.body, nullptr, false);
-    if (j.is_discarded() || !j.is_object()) {
-        response.m_error = "malformed json";
+    nlohmann::json j;
+    const int rv_parse = parse_json(j, http.body, str_error);
+    if (rv_parse != 0 || !j.is_object()) {
+        response.m_error = rv_parse == 2 ? "json " + str_error : "malformed json";
         return response;
     }
     if (request.m_json_rpc) {

@@ -89,6 +89,7 @@ struct FakeNode {
         return -1;
     }
     std::string credentials = "__cookie__:abc";
+    std::string raw_body;
     int blocks = 3;
     bool syncing = false;
     json fee = {{"feerate", 0.00012}, {"blocks", 6}};
@@ -176,6 +177,9 @@ struct FakeNode {
         if (decodeBasic(request.headers.count("authorization") ? request.headers.at("authorization")
                                                                : "") != credentials) {
             return reply("", 401);
+        }
+        if (!raw_body.empty()) {
+            return reply(raw_body);
         }
         const json body = json::parse(request.body);
         if (hold && !body.is_array() && body["method"] == hold_method &&
@@ -381,6 +385,16 @@ static MunitResult test_refuses_another_chain(const MunitParameter[], void *)
     munit_assert(rig.waitError("another chain"));
     munit_assert(!rig.client->live(rig.client->getTime()));
     munit_assert_int(1, ==, rig.client->estimateFee(6));
+    return MUNIT_OK;
+}
+
+static MunitResult test_refuses_deep_json(const MunitParameter[], void *)
+{
+    Rig rig;
+    rig.node.raw_body = std::string(101, '[') + std::string(101, ']');
+    munit_assert_int(0, ==, rig.client->start(0));
+    munit_assert(rig.waitError("The node's reply is nested deeper than 100 levels"));
+    munit_assert(!rig.client->live(rig.client->getTime()));
     return MUNIT_OK;
 }
 
@@ -838,6 +852,8 @@ static MunitResult test_stop_cancels_a_held_request(const MunitParameter[], void
 static MunitTest tests[] = {
     {(char *)"node_refuses_another_chain", test_refuses_another_chain, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"node_refuses_deep_json", test_refuses_deep_json, NULL, NULL, MUNIT_TEST_OPTION_NONE,
+     NULL},
     {(char *)"node_cookie_login", test_cookie_login, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"node_user_password_login", test_user_password_login, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},

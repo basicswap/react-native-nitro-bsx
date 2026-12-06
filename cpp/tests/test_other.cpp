@@ -9,6 +9,7 @@
 #include "util/base58.h"
 #include "util/bech32.h"
 #include "util/int.h"
+#include "util/json.h"
 #include "util/random.h"
 #include "util/str.h"
 #include <cmath>
@@ -179,6 +180,36 @@ void test_random()
     }
 }
 
+void test_json_depth()
+{
+    const auto arrays = [](size_t depth) {
+        return std::string(depth, '[') + std::string(depth, ']');
+    };
+    const auto objects = [](size_t depth) {
+        std::string text;
+        for (size_t i = 1; i < depth; i++) {
+            text += "{\"a\":";
+        }
+        return text + "{}" + std::string(depth - 1, '}');
+    };
+    nlohmann::json j;
+    std::string str_error;
+    munit_assert_int(0, ==, bsx::parse_json(j, arrays(bsx::MAX_JSON_DEPTH), str_error));
+    munit_assert_int(0, ==, bsx::parse_json(j, objects(bsx::MAX_JSON_DEPTH), str_error));
+    munit_assert(j.is_object());
+
+    munit_assert_int(2, ==, bsx::parse_json(j, arrays(bsx::MAX_JSON_DEPTH + 1), str_error));
+    munit_assert(j.is_discarded());
+    munit_assert_string_equal(str_error.c_str(), "nested deeper than 100 levels");
+    munit_assert_int(2, ==, bsx::parse_json(j, objects(bsx::MAX_JSON_DEPTH + 1), str_error));
+    munit_assert_int(2, ==, bsx::parse_json(j, arrays(1 << 20), str_error));
+
+    str_error.clear();
+    munit_assert_int(1, ==, bsx::parse_json(j, "not json", str_error));
+    munit_assert(j.is_discarded());
+    munit_assert(!str_error.empty());
+}
+
 MunitResult test_other(const MunitParameter params[], void *data)
 {
     test_compactsize();
@@ -188,6 +219,7 @@ MunitResult test_other(const MunitParameter params[], void *data)
     test_bech32();
     test_fee_calc();
     test_random();
+    test_json_depth();
 
     return MUNIT_OK;
 }
