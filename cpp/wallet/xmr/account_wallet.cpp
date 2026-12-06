@@ -7,6 +7,7 @@
 #include "util/log.h"
 #include "util/str.h"
 #include "util/tinyformat.h"
+#include "wallet/xmr/builder.h"
 #include "wallet/xmr/chain.h"
 
 #include <algorithm>
@@ -224,7 +225,8 @@ int AccountWallet::reconcile(ViewKeyChain &chain)
         if (f != found.end()) {
             o.m_key_image = f->second.m_key_image;
         }
-        if (o.m_unlock_time == 0 && o.m_height + depth <= trusted) {
+        if (unlockTimePassed((uint64_t)o.m_unlock_time, (uint64_t)trusted) &&
+            o.m_height + depth <= trusted) {
             spendable.insert(outpoint);
         }
         const auto was = stored.find(outpoint);

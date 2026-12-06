@@ -634,8 +634,11 @@ MunitResult test_xmr_can_spend(const MunitParameter params[], void *data)
     out.m_output.amount = threshold - 1;
     munit_assert_false(bsx::xmr::canSpend(out, 110, base_fee));
     out.m_output.amount = threshold;
-    out.m_unlock_time = 1;
-    munit_assert_false(bsx::xmr::canSpend(out, 1000, base_fee));
+    out.m_unlock_time = out.m_height + CRYPTONOTE_MINED_MONEY_UNLOCK_WINDOW;
+    munit_assert_true(bsx::xmr::canSpend(out, 160, base_fee));
+    munit_assert_false(bsx::xmr::canSpend(out, 159, base_fee));
+    out.m_unlock_time = CRYPTONOTE_MAX_BLOCK_NUMBER;
+    munit_assert_false(bsx::xmr::canSpend(out, UINT64_MAX, base_fee));
     return MUNIT_OK;
 }
 

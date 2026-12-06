@@ -254,6 +254,50 @@ def test_the_engine_wallet_agrees_with_wallet2(tmp_path, chain):
     engine.close()
 
 
+def test_the_engine_unlocks_mined_outputs_with_wallet2(tmp_path, chain):
+    daemon_port, wallet_port = chain
+    rpc(wallet_port, "create_wallet", {"filename": "miner", "language": "English"})
+    address: str = rpc(wallet_port, "get_address")["address"]
+    view_key_le = bytes.fromhex(
+        rpc(wallet_port, "query_key", {"key_type": "view_key"})["key"]
+    )
+    spend_key_le = bytes.fromhex(
+        rpc(wallet_port, "query_key", {"key_type": "spend_key"})["key"]
+    )
+    start: int = rpc(daemon_port, "get_info")["height"]
+    engine = XmrEngine(
+        {
+            "network": "regtest",
+            "db_path": str(tmp_path / "xmr_engine.db"),
+            "daemons": [f"http://127.0.0.1:{daemon_port}"],
+        }
+    )
+    wallet = bytes.fromhex(
+        engine.openWallet(view_key_le[::-1], spend_key_le[::-1], start)["wallet"]
+    )
+    # A coinbase unlocks 60 blocks on, so 75 leave some of them spendable and some not
+    rpc(
+        daemon_port,
+        "generateblocks",
+        {"amount_of_blocks": 75, "wallet_address": address},
+    )
+    tip: int = rpc(daemon_port, "get_info")["height"]
+
+    def scanned():
+        engine.refreshTip()
+        info = engine.walletInfo(wallet)
+        at_tip = info["chain_height"] >= tip - 1 and info["scanned_height"] >= tip - 1
+        return info if at_tip and info["synced"] else None
+
+    info = waitFor(scanned)
+    rpc(wallet_port, "refresh")
+    balance = rpc(wallet_port, "get_balance")
+    assert 0 < balance["unlocked_balance"] < balance["balance"]
+    assert info["balance"] == balance["balance"]
+    assert info["unlocked_balance"] == balance["unlocked_balance"]
+    engine.close()
+
+
 def test_the_engine_sweeps_a_lock_and_finds_its_spend(tmp_path, chain):
     daemon_port, wallet_port = chain
     rpc(wallet_port, "create_wallet", {"filename": "lock", "language": "English"})

@@ -57,7 +57,9 @@ int buildSweep(BuiltTx &built, const Interface &ci, const SpendAccount &account,
                const std::vector<SpendSource> &sources, const std::vector<unsigned char> &dest,
                uint64_t base_fee, uint64_t quantization_mask);
 
-// wallet2's is_transfer_unlocked for unlock_time 0, at get_info's height, and its fractional threshold.
+// Consensus's height rule for unlock_time; a time-valued unlock_time is never taken as passed.
+bool unlockTimePassed(uint64_t unlock_time, uint64_t chain_height);
+// wallet2's is_transfer_unlocked at get_info's height, and its fractional threshold.
 bool canSpend(const ScannedOutput &output, uint64_t chain_height, uint64_t base_fee);
 uint64_t spendableAge();
 

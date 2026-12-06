@@ -557,9 +557,14 @@ int buildSweep(BuiltTx &built, const Interface &ci, const SpendAccount &account,
 
 uint64_t spendableAge() { return CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE; }
 
+bool unlockTimePassed(uint64_t unlock_time, uint64_t chain_height)
+{
+    return unlock_time < CRYPTONOTE_MAX_BLOCK_NUMBER && unlock_time <= chain_height;
+}
+
 bool canSpend(const ScannedOutput &output, uint64_t chain_height, uint64_t base_fee)
 {
-    return output.m_unlock_time == 0 &&
+    return unlockTimePassed(output.m_unlock_time, chain_height) &&
            output.m_height + CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE <= chain_height &&
            output.m_output.amount >= fractionalThreshold(base_fee);
 }
