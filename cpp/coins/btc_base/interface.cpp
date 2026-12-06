@@ -1942,8 +1942,8 @@ int Interface::createBLockSpendTx(SwapTx &stx_lock_b_spend, const SwapInfo &swap
     txout->setValue(lock_b_tx.m_txout_value);
     std::vector<unsigned char> *pscript = txout->script();
 
-    // The leader's m_script_to is already chain B's; m_change_script is chain from
-    if (!refund) {
+    // A leader always pays its chain B payout, a mercy recovery included; m_change_script is chain from
+    if (!refund || swap_info.m_initiating) {
         *pscript = swap_info.m_script_to;
     } else if (0 != convertScriptForThisChain(*pscript, swap_info.m_change_script)) {
         str_error = "createBLockSpendTx: destination script not for this chain";
