@@ -195,6 +195,8 @@ static int requireServerIdentity(bool required, int chain_type, const std::strin
 
 BSXModule::BSXModule() : m_main_key(*this)
 {
+    // Built before the module completes, so a static module is destroyed before the pool it frees into
+    LockedPoolManager::Instance();
     BSXDB::m_time = std::make_shared<TimeKeeper>();
     m_bridge = std::make_unique<Bridge>();
     m_bridge->m_time = m_time;
