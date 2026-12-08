@@ -891,6 +891,8 @@ class BSXModule : public BSXContext, public BSXDB {
     int withViewKeyChain(int coin_type, const std::function<int(ViewKeyChain &)> &f)
         LOCKS_EXCLUDED(m_mtx_view_key_chains);
     int64_t viewKeyChainHeight(int coin_type) LOCKS_EXCLUDED(m_mtx_view_key_chains);
+    void publishViewKeyInfo(int coin_type, const ViewKeyChain &chain)
+        REQUIRES(m_mtx_view_key_chains) LOCKS_EXCLUDED(m_mtx_view_key_info);
     int64_t viewKeyId(const SwapId &swap_id) const REQUIRES(m_mtx_swap_state);
     int viewKeyLock(ViewKeyLock &lock, const SwapInfo &swap_info) REQUIRES(m_mtx_db);
     int watchViewKeyLock(const SwapInfo &swap_info) REQUIRES(m_mtx_swap_state, m_mtx_db);
@@ -1399,6 +1401,9 @@ class BSXModule : public BSXContext, public BSXDB {
     std::map<int, bool> m_view_key_reserve_proofs GUARDED_BY(m_mtx_view_key_chains);
     std::map<int, int> m_view_key_anchor_states GUARDED_BY(m_mtx_view_key_chains);
     std::map<int, int> m_view_key_anchor_logged GUARDED_BY(m_mtx_view_key_chains);
+    // Each chain's info as update() last left it, read by getInfo: a scan holds m_mtx_view_key_chains for a whole pass
+    mutable BSX_MUTEX m_mtx_view_key_info;
+    std::map<int, nlohmann::json> m_view_key_info GUARDED_BY(m_mtx_view_key_info);
     std::map<int, std::array<int64_t, 3>> m_notified_balances;
     struct ViewKeySwap {
         SwapId m_swap_id;
