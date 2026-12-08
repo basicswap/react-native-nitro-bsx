@@ -463,6 +463,12 @@ void Scanner::onBlocks(const DaemonResponse &response, uint64_t start, bool prun
             if (pruned) {
                 const auto tx_blob = tx_entry.is_object() ? tx_entry.find("blob") : tx_entry.end();
                 const std::vector<unsigned char> unknown(32, 0);
+                if (tx_blob != tx_entry.end() && tx_blob->is_binary() &&
+                    m_ci.isVersion1Tx(tx_blob->get_binary())) {
+                    LOGD("Scanner: skipping version 1 tx %zu of block %llu", j,
+                         (unsigned long long)height);
+                    continue;
+                }
                 if (tx_blob == tx_entry.end() || !tx_blob->is_binary() ||
                     0 != m_ci.parsePrunedTx(tx, tx_blob->get_binary(), unknown, nullptr, false) ||
                     tx.inputs[0].coinbase) {
@@ -470,6 +476,11 @@ void Scanner::onBlocks(const DaemonResponse &response, uint64_t start, bool prun
                     return;
                 }
             } else {
+                if (tx_entry.is_binary() && m_ci.isVersion1Tx(tx_entry.get_binary())) {
+                    LOGD("Scanner: skipping version 1 tx %zu of block %llu", j,
+                         (unsigned long long)height);
+                    continue;
+                }
                 std::vector<unsigned char> txid;
                 if (!tx_entry.is_binary() || 0 != m_ci.parseTx(tx, tx_entry.get_binary(), &txid) ||
                     0 != memcmp(txid.data(), block.tx_hashes[j].data(), 32) ||

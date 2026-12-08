@@ -338,6 +338,12 @@ int Interface::parsePrunedTx(Tx &tx, std::span<const unsigned char> data,
     return 0;
 }
 
+bool Interface::isVersion1Tx(std::span<const unsigned char> data) const
+{
+    // The version is a varint, and Monero's parser takes 1 only as the single byte 1
+    return !data.empty() && data[0] == 1;
+}
+
 int Interface::serializeTx(std::vector<unsigned char> &out, const Tx &tx) const
 {
     if (tx.inputs.empty() || !rctTypeAllowed(tx) || tx.inputs[0].coinbase != tx.prunable.empty()) {

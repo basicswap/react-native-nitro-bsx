@@ -8,6 +8,7 @@
 #include "coin_config.h"
 #include "coins/xmr/xmr.h"
 #include "common/base58.h"
+#include "common/varint.h"
 #include "crypto/crypto.h"
 #include "cryptonote_config.h"
 #include "ringct/rctOps.h"
@@ -427,6 +428,50 @@ MunitResult test_xmr_pruned_tx(const MunitParameter params[], void *data)
     return MUNIT_OK;
 }
 
+MunitResult test_xmr_version_1_tx(const MunitParameter params[], void *data)
+{
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet w = testWallet(ci);
+    // A pre-RingCT sweep as monerod prunes it: its prefix, with ring size 1 and a clear amount
+    const bsx::xmr::Tx paid = sendTx({toDest(w.std_dest, 70000000000)}, true);
+    std::vector<unsigned char> v1;
+    auto varint = [&v1](uint64_t v) { tools::write_varint(std::back_inserter(v1), v); };
+    varint(1);
+    varint(0);
+    varint(1);
+    v1.push_back(0x02);
+    varint(2016727327);
+    varint(1);
+    varint(5000);
+    const rct::key key_image = rct::pkGen();
+    v1.insert(v1.end(), key_image.bytes, key_image.bytes + 32);
+    varint(paid.outputs.size());
+    for (const auto &out : paid.outputs) {
+        varint(out.amount);
+        v1.push_back(0x03);
+        v1.insert(v1.end(), out.key.begin(), out.key.end());
+        v1.push_back(*out.view_tag);
+    }
+    varint(paid.extra.size());
+    v1.insert(v1.end(), paid.extra.begin(), paid.extra.end());
+
+    munit_assert_true(ci.isVersion1Tx(v1));
+    bsx::xmr::Tx tx;
+    const std::vector<unsigned char> unknown(32, 0);
+    munit_assert_int(0, !=, ci.parsePrunedTx(tx, v1, unknown));
+
+    std::vector<unsigned char> v2;
+    munit_assert_int(0, ==, ci.serializeTx(v2, sendTx({toDest(w.std_dest, 1000000000000)}, false)));
+    munit_assert_false(ci.isVersion1Tx(v2));
+    munit_assert_false(ci.isVersion1Tx({}));
+    const std::vector<unsigned char> unterminated{0x81};
+    munit_assert_false(ci.isVersion1Tx(unterminated));
+    const std::vector<unsigned char> non_canonical{0x81, 0x00};
+    munit_assert_false(ci.isVersion1Tx(non_canonical));
+    return MUNIT_OK;
+}
+
 static std::vector<unsigned char> blockId(bsx::xmr::Interface &ci, const bsx::xmr::Block &block)
 {
     std::vector<unsigned char> bytes, bytes2, id;
@@ -595,6 +640,7 @@ static MunitTest tests[] = {
     {(char *)"xmr_subaddresses", test_xmr_subaddresses, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_tx", test_xmr_tx, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_pruned_tx", test_xmr_pruned_tx, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"xmr_version_1_tx", test_xmr_version_1_tx, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_blocks", test_xmr_blocks, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
 #if BSX_WALLET_XMR
     {(char *)"xmr_ringct_proofs_verify", test_xmr_ringct_proofs_verify, NULL, NULL,

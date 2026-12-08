@@ -104,6 +104,8 @@ class Interface : public CoinInterface {
     int parsePrunedTx(Tx &tx, std::span<const unsigned char> data,
                       std::span<const unsigned char> prunable_hash,
                       std::vector<unsigned char> *txid = nullptr, bool miner_tx = false) const;
+    // A pre-RingCT tx, which the parsers refuse; it can only spend pre-RingCT outputs.
+    bool isVersion1Tx(std::span<const unsigned char> data) const;
     int parseBlock(Block &block, std::span<const unsigned char> data,
                    std::vector<unsigned char> *block_id = nullptr,
                    std::vector<unsigned char> *miner_txid = nullptr) const;
