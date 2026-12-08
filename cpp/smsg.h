@@ -18,6 +18,7 @@ class EncryptOptions {
     int64_t timestamp = 0;
     int32_t ttl = 60 * 60;
     int32_t difficulty_target = 0x1EFFFFFF;
+    uint8_t minor_version = 2;
 };
 
 int getID(unsigned char *out, const unsigned char *msg, size_t msg_len);

@@ -5,13 +5,47 @@
 #include "munit.h"
 
 #include "BSXContext.h"
+#include "crypto/aes.h"
+#include "crypto/common.h"
 #include "smsg.h"
 #include "util/log.h"
 #include "util/str.h"
 
+#include <functional>
+#include <secp256k1_ecdh.h>
+#include <secp256k1_ed25519.h>
+#include <secp256k1_hash.h>
 #include <stdio.h>
 #include <string>
 #include <vector>
+
+// Re-encrypts msg's plaintext after change(), as its recipient can, keeping the signed header
+static std::vector<unsigned char>
+reencrypt(const std::vector<unsigned char> &msg, const std::vector<unsigned char> &vk_to,
+          bsx::BSXContext &context, const std::function<void(std::vector<unsigned char> &)> &change,
+          uint32_t size_delta = 0)
+{
+    secp256k1_pubkey R;
+    unsigned char p[32], h[64];
+    munit_assert(secp256k1_ec_pubkey_parse(context.m_ctx, &R, msg.data() + 39, 33));
+    munit_assert(secp256k1_ecdh(context.m_ctx, p, &R, vk_to.data(), nullptr, nullptr));
+    munit_assert(0 == crypto_hash_sha512(h, p, 32));
+    std::vector<unsigned char> plain(msg.size() - 108);
+    AES256CBCDecrypt dec(h, msg.data() + 23, true);
+    plain.resize(dec.Decrypt(msg.data() + 108, msg.size() - 108, plain.data()));
+    change(plain);
+    std::vector<unsigned char> out(msg.begin(), msg.begin() + 108);
+    out.resize(108 + plain.size() + 16 - plain.size() % 16);
+    AES256CBCEncrypt enc(h, msg.data() + 23, true);
+    out.resize(108 + enc.Encrypt(plain.data(), plain.size(), out.data() + 108));
+    WriteLE32(out.data() + 104, out.size() - 108 + size_delta);
+    secp256k1_hmac_sha256 hmac;
+    secp256k1_hmac_sha256_initialize_(&hmac, h + 32, 32);
+    secp256k1_hmac_sha256_write_(&hmac, out.data() + 8, 64);
+    secp256k1_hmac_sha256_write_(&hmac, out.data() + 104, out.size() - 104);
+    secp256k1_hmac_sha256_finalize_(&hmac, out.data() + 72);
+    return out;
+}
 
 MunitResult test_smsg(const MunitParameter params[], void *data)
 {
@@ -67,11 +101,15 @@ MunitResult test_smsg(const MunitParameter params[], void *data)
 
     std::vector<unsigned char> unknown_msg(smsg_msg);
     for (auto [major, minor] : std::vector<std::pair<uint8_t, uint8_t>>{
-             {2, 1}, {3, 2}, {0, 2}, {1, 2}, {2, 0}, {2, 3}, {255, 2}}) {
+             {2, 1}, {3, 2}, {0, 2}, {1, 2}, {2, 0}, {2, 4}, {255, 2}}) {
         unknown_msg[8] = major;
         unknown_msg[9] = minor;
         munit_assert(3 == bsx::smsg::decrypt(out_decoded, pk_short, vk1, unknown_msg, &context));
     }
+    // Relabelled as 2.3, the MAC over the version refuses it
+    unknown_msg[8] = 2;
+    unknown_msg[9] = 3;
+    munit_assert(2 == bsx::smsg::decrypt(out_decoded, pk_short, vk1, unknown_msg, &context));
 
     int32_t ttl{0};
     munit_assert(0 == bsx::smsg::getTTL(ttl, smsg_msg.data(), smsg_msg.size()));
@@ -100,6 +138,54 @@ MunitResult test_smsg(const MunitParameter params[], void *data)
     munit_assert(0 != bsx::smsg::decrypt(out_decoded, pk_short, bad_key, smsg_msg, &context));
     munit_assert(0 != bsx::smsg::encrypt(out_decoded, bad_key, pk1, vec_message, &context,
                                          &encrypt_options));
+
+    bsx::smsg::EncryptOptions options_23 = encrypt_options;
+    options_23.minor_version = 3;
+    std::vector<unsigned char> msg_23, sig_23, pk_as_22;
+    munit_assert(0 == bsx::smsg::encrypt(msg_23, vk0, pk1, vec_message, &context, &options_23));
+    munit_assert(msg_23[8] == 2 && msg_23[9] == 3);
+    munit_assert(0 == bsx::smsg::decrypt(out_decoded, pk_short, vk1, msg_23, &context, &sig_23));
+    munit_assert(out_decoded == vec_message);
+    munit_assert(pk_short == pk0);
+    munit_assert(0 != bsx::smsg::recoverSender(pk_as_22, sig_23.data(), options_23.timestamp,
+                                               pk1.data(), vec_message.data(), vec_message.size(),
+                                               &context) ||
+                 pk_as_22 != pk0);
+    std::vector<unsigned char> longer_ttl_23(msg_23);
+    longer_ttl_23[19] ^= 1;
+    munit_assert(2 == bsx::smsg::decrypt(out_decoded, pk_short, vk1, longer_ttl_23, &context));
+    munit_assert(0 != bsx::smsg::decrypt(out_decoded, pk_short, vk2, msg_23, &context));
+    // Every plaintext field the 2.3 signature leaves out has one valid value
+    const size_t sig_ofs = 2 + 20;
+    munit_assert(msg_23 == reencrypt(msg_23, vk1, context, [](auto &) {}));
+    std::vector<unsigned char> copy_23 = reencrypt(msg_23, vk1, context, [&](auto &pt) {
+        WriteLE32(&pt[sig_ofs + 65], ReadLE32(&pt[sig_ofs + 65]) + 1);
+    });
+    munit_assert(1 == bsx::smsg::decrypt(out_decoded, pk_short, vk1, copy_23, &context));
+    copy_23 = reencrypt(msg_23, vk1, context, [](auto &) {}, 16);
+    munit_assert(1 == bsx::smsg::decrypt(out_decoded, pk_short, vk1, copy_23, &context));
+    copy_23 = reencrypt(msg_23, vk1, context, [&](auto &pt) { pt[sig_ofs] += 4; });
+    munit_assert(1 == bsx::smsg::decrypt(out_decoded, pk_short, vk1, copy_23, &context));
+    copy_23 = reencrypt(msg_23, vk1, context, [&](auto &pt) {
+        static const unsigned char n[32] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                                            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE,
+                                            0xBA, 0xAE, 0xDC, 0xE6, 0xAF, 0x48, 0xA0, 0x3B,
+                                            0xBF, 0xD2, 0x5E, 0x8C, 0xD0, 0x36, 0x41, 0x41};
+        int borrow = 0;
+        for (int i = 31; i >= 0; i--) {
+            int d = n[i] - pt[sig_ofs + 33 + i] - borrow;
+            borrow = d < 0;
+            pt[sig_ofs + 33 + i] = (unsigned char)(d + (borrow ? 256 : 0));
+        }
+        pt[sig_ofs] = 31 + ((pt[sig_ofs] - 31) ^ 1);
+    });
+    munit_assert(1 == bsx::smsg::decrypt(out_decoded, pk_short, vk1, copy_23, &context));
+
+    for (uint8_t minor : {0, 1, 4}) {
+        options_23.minor_version = minor;
+        munit_assert(0 !=
+                     bsx::smsg::encrypt(out_decoded, vk0, pk1, vec_message, &context, &options_23));
+    }
 
     bsx::smsg::EncryptOptions bad_options;
     bad_options.timestamp = 0;
