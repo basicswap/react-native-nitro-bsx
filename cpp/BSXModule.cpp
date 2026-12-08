@@ -1179,12 +1179,21 @@ int BSXModule::addViewKeyChain(CoinInterface &c_i, const nlohmann::json &coin_da
     chain->m_info_refresh_seconds = m_settings.m_view_key_info_refresh_seconds;
     chain->scanner().m_tip_refresh_seconds = m_settings.m_view_key_tip_refresh_seconds;
     m_view_key_chains[c_i.coinType()] = chain;
+    publishViewKeyInfo(c_i.coinType(), *chain);
     m_view_key_reserve_proofs[c_i.coinType()] = coin_data.value("reserve_proof", true);
     return 0;
 #else
     LOGW("addViewKeyChain: %s needs BSX_WALLET_XMR", c_i.coinTicker());
     return 0;
 #endif
+}
+
+void BSXModule::publishViewKeyInfo(int coin_type, const ViewKeyChain &chain)
+{
+    nlohmann::json info = nlohmann::json::object();
+    chain.getInfo(info);
+    BSX_SCOPED_LOCK lock(m_mtx_view_key_info);
+    m_view_key_info[coin_type] = std::move(info);
 }
 
 int BSXModule::withViewKeyChain(int coin_type, const std::function<int(ViewKeyChain &)> &f)
@@ -7132,10 +7141,10 @@ int BSXModule::getInfo(nlohmann::json &ji)
         j_coin["chain_height"] = ci->getChainHeight();
         j_coin["bridge_supported"] = ci->m_bridge_supported;
         if (ci->viewKeyChain()) {
-            BSX_SCOPED_LOCK lock(m_mtx_view_key_chains);
-            const auto it = m_view_key_chains.find(ci->coinType());
-            if (it != m_view_key_chains.end()) {
-                it->second->getInfo(j_coin);
+            BSX_SCOPED_LOCK lock(m_mtx_view_key_info);
+            const auto it = m_view_key_info.find(ci->coinType());
+            if (it != m_view_key_info.end()) {
+                j_coin.update(it->second);
             }
         }
         {
@@ -13645,6 +13654,10 @@ void BSXModule::clearCoinRegistries()
         }
         m_view_key_chains.clear();
     }
+    {
+        BSX_SCOPED_LOCK lock(m_mtx_view_key_info);
+        m_view_key_info.clear();
+    }
     BSX_SCOPED_LOCK lock(m_mtx_registry);
     m_wallets.clear();
     for (auto &ci : m_coin_interfaces) {
@@ -19510,6 +19523,7 @@ void BSXModule::update()
         BSX_SCOPED_LOCK lock(m_mtx_view_key_chains);
         for (auto &[coin_type, chain] : m_view_key_chains) {
             chain->update(now);
+            publishViewKeyInfo(coin_type, *chain);
             const int state = chain->anchorState();
             int &logged = m_view_key_anchor_logged[coin_type];
             if (logged != state) {
