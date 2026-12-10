@@ -73,6 +73,7 @@ class Interface : public CoinInterface {
     // address_data is the spend and view keys, then the payment id of an integrated address.
     int decodeAddress(int &address_type, std::vector<unsigned char> &address_data,
                       const std::string &address) const override;
+    std::string addressRefusal(const std::string &address) const override;
     int getScriptForAddress(std::vector<unsigned char> &script_dest,
                             const std::string &address) const override;
     int getAddressForScript(std::string &address,

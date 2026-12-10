@@ -205,6 +205,7 @@ MunitResult test_xmr_addresses(const MunitParameter params[], void *data)
     munit_assert_int(address_type, ==, bsx::xmr::DestKinds::INTEGRATED);
     munit_assert_size(address_data.size(), ==, 72);
     munit_assert_int(0, !=, ci.getScriptForAddress(script, integrated));
+    munit_assert(ci.addressRefusal(integrated) == "integrated");
 
     const std::string stagenet =
         tools::base58::encode_addr(config::stagenet::CRYPTONOTE_PUBLIC_ADDRESS_BASE58_PREFIX, keys);

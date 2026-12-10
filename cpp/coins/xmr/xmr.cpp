@@ -220,6 +220,16 @@ int Interface::decodeAddress(int &address_type, std::vector<unsigned char> &addr
     return 0;
 }
 
+std::string Interface::addressRefusal(const std::string &address) const
+{
+    int address_type;
+    std::vector<unsigned char> address_data;
+    if (0 != decodeAddress(address_type, address_data, address)) {
+        return "invalid";
+    }
+    return address_type == DestKinds::INTEGRATED ? "integrated" : "";
+}
+
 int Interface::getScriptForAddress(std::vector<unsigned char> &script_dest,
                                    const std::string &address) const
 {
