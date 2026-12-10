@@ -2623,12 +2623,9 @@ static std::string restoreRefundKey(int coin_type)
 
 static const char *refundAddressError(CoinInterface &c_i, const std::string &address)
 {
-    std::vector<unsigned char> refund_script, refund_pkh;
-    const bool view_key = c_i.viewKeyChain();
-    // It becomes the request's change script, which the wire carries as a 20 byte hash
-    if (0 != c_i.getScriptForAddress(refund_script, address) ||
-        (!view_key && 0 != c_i.getPubkeyHashFromScript(refund_pkh, refund_script))) {
-        return view_key ? "Invalid refund_address" : "refund_address is not a pubkey hash address";
+    std::vector<unsigned char> refund_script;
+    if (0 != c_i.getScriptForAddress(refund_script, address)) {
+        return "Invalid refund_address";
     }
     return nullptr;
 }
@@ -4486,10 +4483,20 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
     }
     const bool deposit_change = ci_to->viewKeyChain() && offer.m_coin_to == request.m_coin_from &&
                                 offer.m_change_script.empty();
-    if (!deposit_change &&
-        0 != ci_from->getScriptForPubkeyHash(swap_info.m_change_script, offer.m_change_script)) {
-        closeDB();
-        return 5;
+    if (!deposit_change) {
+        if (offer.m_change_script.size() == 20) {
+            if (0 != ci_from->getScriptForPubkeyHash(swap_info.m_change_script,
+                                                     offer.m_change_script)) {
+                closeDB();
+                return 5;
+            }
+        } else if (offer.m_change_script.empty()) {
+            closeDB();
+            return 5;
+        } else {
+            swap_info.m_change_script = offer.m_change_script;
+            swap_info.m_change_as_given = true;
+        }
     }
 
     std::vector<unsigned char> *premote_pkb{nullptr}, *premote_pkb_a{nullptr};
@@ -5794,16 +5801,17 @@ int BSXModule::requestSwap(SwapOptions &swap_options, SwapRequestReturn &srr)
     const int64_t created_at = getTime();
     sr.expire_at = created_at + m_settings.m_swap_request_valid_seconds;
 
-    std::vector<unsigned char> change_pkh;
+    std::vector<unsigned char> change_dest;
     if (!swap_options.m_change_address.empty()) {
-        // Pubkey hash only, matching what the module can sign and what the wire
-        // field carries: 20 bytes that the receiving side turns back into a script.
+        // A pubkey hash where the coin rebuilds the script from it, else the script itself
         std::vector<unsigned char> change_script;
-        if (0 != ci_from->getScriptForAddress(change_script, swap_options.m_change_address) ||
-            0 != ci_from->getPubkeyHashFromScript(change_pkh, change_script)) {
-            srr.m_str_error = "change_address is not a pubkey hash address";
+        if (0 != ci_from->getScriptForAddress(change_script, swap_options.m_change_address)) {
+            srr.m_str_error = "Invalid change_address";
             LOGE("requestSwap - %s.", srr.m_str_error.c_str());
             return 1;
+        }
+        if (0 != ci_from->getPubkeyHashFromScript(change_dest, change_script)) {
+            change_dest = change_script;
         }
     }
 
@@ -5887,7 +5895,7 @@ int BSXModule::requestSwap(SwapOptions &swap_options, SwapRequestReturn &srr)
     swap_request_data.m_request_id = request_id.data();
     swap_request_data.m_state = SwapRequestStates::SENT;
     swap_request_data.m_script_to = script_to;
-    swap_request_data.m_change_script = change_pkh;
+    swap_request_data.m_change_script = change_dest;
 
     openDB();
     int64_t req_rowid{0};
@@ -18817,8 +18825,10 @@ int BSXModule::buildLockBTx(SwapTx &swap_txb, std::string &str_error, const Swap
 
         int change_pos = random_position(txb->m_vout.size());
         auto txout_change = txb->makeOutput();
-        if (0 !=
-            ci_to->convertScriptForThisChain(*txout_change->script(), swap_info.m_change_script)) {
+        if (swap_info.m_change_as_given) {
+            *txout_change->script() = swap_info.m_change_script;
+        } else if (0 != ci_to->convertScriptForThisChain(*txout_change->script(),
+                                                         swap_info.m_change_script)) {
             throw std::runtime_error("Change script not for the chain b wallet");
         }
         txb->m_vout.insert(txb->m_vout.begin() + change_pos, std::move(txout_change));

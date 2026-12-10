@@ -3619,10 +3619,10 @@ MunitResult test_wallet_deposit_watch(const MunitParameter params[], void *data)
     };
 
     std::vector<unsigned char> expiring, refused;
-    bsx::DepositOptions p2wsh_refund = options;
-    munit_assert(0 == ci->encodeSegwitAddress(p2wsh_refund.m_refund_address, 0,
+    bsx::DepositOptions taproot_refund = options;
+    munit_assert(0 == ci->encodeSegwitAddress(taproot_refund.m_refund_address, 1,
                                               std::vector<unsigned char>(32, 0x22)));
-    munit_assert(0 != create(refused, p2wsh_refund));
+    munit_assert(0 != create(refused, taproot_refund));
     bsx::DepositOptions dust = options;
     dust.m_amount_from = ci->dustThreshold();
     munit_assert(0 != create(refused, dust));

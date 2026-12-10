@@ -25,6 +25,10 @@ void ChainParams::initMainnet()
 {
     m_genesis_hash = uint256S("12a765e31ffd4059bada1e25190f6e98c99d9714d334efa41a195a7e7e04bfe2");
     m_bech32_hrp = "ltc";
+    m_base58Prefixes.resize(3);
+    m_base58Prefixes[Base58Type::PUBKEY_ADDRESS] = {48};
+    m_base58Prefixes[Base58Type::SCRIPT_ADDRESS] = {5};
+    m_base58Prefixes[Base58Type::SCRIPT_ADDRESS2] = {50};
     m_pow_limit = uint256S("00000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
     m_pow_target_timespan = 84 * 60 * 60;
     m_pow_target_spacing = 150;
@@ -42,6 +46,10 @@ void ChainParams::initTestnet()
 {
     m_genesis_hash = uint256S("4966625a4b2851d9fdee139e56211a0d88575f59ed816ff5e6a63deb4e3e29a0");
     m_bech32_hrp = "tltc";
+    m_base58Prefixes.resize(3);
+    m_base58Prefixes[Base58Type::PUBKEY_ADDRESS] = {111};
+    m_base58Prefixes[Base58Type::SCRIPT_ADDRESS] = {196};
+    m_base58Prefixes[Base58Type::SCRIPT_ADDRESS2] = {58};
     m_pow_limit = uint256S("00000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
     m_pow_target_timespan = 84 * 60 * 60;
     m_pow_target_spacing = 150;
@@ -59,6 +67,10 @@ void ChainParams::initRegtest()
 {
     m_genesis_hash = uint256S("530827f38f93b43ed12af0b3ad25a288dc02ed74d6d7857862df51fc56c416f9");
     m_bech32_hrp = "rltc";
+    m_base58Prefixes.resize(3);
+    m_base58Prefixes[Base58Type::PUBKEY_ADDRESS] = {111};
+    m_base58Prefixes[Base58Type::SCRIPT_ADDRESS] = {196};
+    m_base58Prefixes[Base58Type::SCRIPT_ADDRESS2] = {58};
     m_pow_limit = uint256S("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
     m_pow_target_timespan = 84 * 60 * 60;
     m_pow_target_spacing = 150;

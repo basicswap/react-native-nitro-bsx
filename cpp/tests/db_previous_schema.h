@@ -1,4 +1,4 @@
-// Module db version 23 as 4e68b63 creates it
+// Module db version 24 as eb110f7 creates it
 #pragma once
 
 static const char *DB_PREVIOUS_SCHEMA =
@@ -15,6 +15,9 @@ CREATE TABLE kvint (key TEXT PRIMARY KEY ,value INTEGER);
 CREATE TABLE kvstring (key TEXT PRIMARY KEY ,value TEXT);
 CREATE TABLE links (link_id INTEGER PRIMARY KEY ,active_ind INTEGER ,created_at INTEGER ,link_type INTEGER ,from_type INTEGER ,from_id BLOB ,to_type INTEGER ,to_id BLOB ,link_data BLOB);
 CREATE TABLE main_extkey (id INTEGER PRIMARY KEY ,encrypted_extkey BLOB ,encrypted_mnemonic BLOB ,birthday TEXT);
+CREATE TABLE node_scan_blocks (id INTEGER PRIMARY KEY ,coin_type INTEGER ,block_height INTEGER ,block_hash BLOB);
+CREATE TABLE node_scan_outputs (id INTEGER PRIMARY KEY ,coin_type INTEGER ,txid BLOB ,txout_n INTEGER ,script BLOB ,value INTEGER ,block_height INTEGER ,spent_by BLOB ,spent_height INTEGER);
+CREATE TABLE node_scan_watches (id INTEGER PRIMARY KEY ,coin_type INTEGER ,script BLOB ,since INTEGER ,from_height INTEGER);
 CREATE TABLE offers (offer_id BLOB UNIQUE ,request_id BLOB ,kind INTEGER ,bsx_offer_id BLOB ,offerer_address TEXT ,offerer_reliability INTEGER ,coin_from INTEGER ,coin_to INTEGER ,amount_from INTEGER ,amount_to INTEGER ,lock_type INTEGER ,lock_time_1 INTEGER ,lock_time_2 INTEGER ,fee_rate_from INTEGER ,fee_rate_to INTEGER ,expire_at INTEGER ,received_at INTEGER ,chosen INTEGER ,state INTEGER ,accepted_at INTEGER ,day_key_count INTEGER ,pubkey_a BLOB ,pubkey_b BLOB ,kbs_dleag BLOB ,kbv BLOB ,accept_utxos BLOB ,change_script BLOB ,coin_to_dest BLOB ,fee_outputs BLOB ,core_token_fees BLOB ,provider_key BLOB ,provider_label_changed INTEGER);
 CREATE TABLE outputlinks (id INTEGER PRIMARY KEY ,output_id INTEGER ,link_type INTEGER ,linked_type INTEGER ,linked_id INTEGER);
 CREATE TABLE outputs (id INTEGER PRIMARY KEY ,coin_type INTEGER ,txid BLOB ,n INTEGER ,value INTEGER ,script BLOB);
@@ -41,6 +44,9 @@ CREATE INDEX deposits_state ON deposits (state);
 CREATE INDEX eventlog_swap_id ON eventlog (swap_id);
 CREATE UNIQUE INDEX kp_key ON known_providers (provider_key);
 CREATE INDEX main_index ON eventlog (linked_type, linked_id);
+CREATE UNIQUE INDEX nsb_coin_height ON node_scan_blocks (coin_type, block_height);
+CREATE UNIQUE INDEX nso_coin_txid_n ON node_scan_outputs (coin_type, txid, txout_n);
+CREATE UNIQUE INDEX nsw_coin_script ON node_scan_watches (coin_type, script);
 CREATE INDEX offers_request ON offers (request_id);
 CREATE UNIQUE INDEX pc_host_port ON pinned_certs (host, port);
 CREATE UNIQUE INDEX sa_coin_address ON saved_addresses (coin_type, address);
@@ -56,4 +62,4 @@ CREATE UNIQUE INDEX wo_coin_txid_n ON wallet_outputs (coin_type, txid, txout_n);
 CREATE UNIQUE INDEX ws_coin_txid ON wallet_sends (coin_type, txid);
 CREATE UNIQUE INDEX xwo_coin_txid_n ON xmr_wallet_outputs (coin_type, txid, txout_n);
 )sql";
-static const int DB_PREVIOUS_SCHEMA_VERSION = 23;
+static const int DB_PREVIOUS_SCHEMA_VERSION = 24;

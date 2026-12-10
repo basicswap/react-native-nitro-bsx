@@ -119,13 +119,24 @@ int Interface::decodeAddress(int &address_type, std::vector<unsigned char> &addr
     address_data.resize(0);
     if (DecodeBase58Check(address, address_data, 256)) {
         int prefix_type{0}, prefix_len{0};
-        if (0 != m_chain_params->getAddressPrefixType(prefix_type, prefix_len, address_data) ||
-            prefix_type != Base58Type::PUBKEY_ADDRESS) {
+        if (0 != m_chain_params->getAddressPrefixType(prefix_type, prefix_len, address_data)) {
+            LOGE("Unknown address prefix type.");
+            return 1;
+        }
+        if (prefix_type == Base58Type::PUBKEY_ADDRESS) {
+            address_type = AddressTypes::P2PKH;
+        } else if (prefix_type == Base58Type::SCRIPT_ADDRESS ||
+                   prefix_type == Base58Type::SCRIPT_ADDRESS2) {
+            address_type = AddressTypes::P2SH;
+        } else {
             LOGE("Unknown address prefix type.");
             return 1;
         }
         address_data.erase(address_data.begin(), address_data.begin() + prefix_len);
-        address_type = AddressTypes::P2PKH;
+        if (address_data.size() != 20) {
+            LOGE("Unexpected base58 address data size %zu", address_data.size());
+            return 1;
+        }
         return 0;
     }
 
@@ -162,9 +173,6 @@ std::string Interface::addressRefusal(const std::string &address) const
     std::vector<unsigned char> data;
     if (0 == getScriptForAddress(data, address)) {
         return "";
-    }
-    if (m_chain_params->m_base58Prefixes.empty() && DecodeBase58Check(address, data, 256)) {
-        return "base58";
     }
     const auto dec = bech32::Decode(address);
     if (dec.encoding != bech32::Encoding::INVALID && dec.hrp == m_chain_params->m_bech32_hrp &&
@@ -367,11 +375,10 @@ int Interface::getScriptForAddress(std::vector<unsigned char> &script_dest,
     }
 
     if (address_type == AddressTypes::P2PKH) {
-        if (0 != make_script_P2PKH(script_dest, address_data)) {
-            LOGE("Unexpected address data size for P2PKH %zu", address_data.size());
-            return 1;
-        }
-        return 0;
+        return make_script_P2PKH(script_dest, address_data);
+    }
+    if (address_type == AddressTypes::P2SH) {
+        return make_script_P2SH(script_dest, address_data);
     }
     if (address_data.size() == 21 && address_data[0] == 0) {
         script_dest.resize(22);
@@ -407,6 +414,16 @@ int Interface::getAddressForScript(std::string &address,
             return 1;
         }
         data.insert(data.end(), pkh.begin(), pkh.end());
+        address = EncodeBase58Check(data);
+        return address.empty() ? 1 : 0;
+    }
+    if (is_script_P2SH(script)) {
+        std::vector<unsigned char> data;
+        if (0 != m_chain_params->getBase58Prefix(data, Base58Type::SCRIPT_ADDRESS2) &&
+            0 != m_chain_params->getBase58Prefix(data, Base58Type::SCRIPT_ADDRESS)) {
+            return 1;
+        }
+        data.insert(data.end(), script.begin() + 2, script.begin() + 22);
         address = EncodeBase58Check(data);
         return address.empty() ? 1 : 0;
     }
@@ -1945,6 +1962,8 @@ int Interface::createBLockSpendTx(SwapTx &stx_lock_b_spend, const SwapInfo &swap
     // A leader always pays its chain B payout, a mercy recovery included; m_change_script is chain from
     if (!refund || swap_info.m_initiating) {
         *pscript = swap_info.m_script_to;
+    } else if (swap_info.m_change_as_given) {
+        *pscript = swap_info.m_change_script;
     } else if (0 != convertScriptForThisChain(*pscript, swap_info.m_change_script)) {
         str_error = "createBLockSpendTx: destination script not for this chain";
         return 1;

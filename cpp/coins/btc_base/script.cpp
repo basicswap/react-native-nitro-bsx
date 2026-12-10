@@ -149,6 +149,25 @@ int make_script_P2PKH(std::vector<unsigned char> &script, const std::vector<unsi
     return 0;
 }
 
+int make_script_P2SH(std::vector<unsigned char> &script,
+                     const std::vector<unsigned char> &script_hash)
+{
+    if (script_hash.size() != 20) {
+        script.clear();
+        return 1;
+    }
+    script = {OP_HASH160, 20};
+    script.insert(script.end(), script_hash.begin(), script_hash.end());
+    script.push_back(OP_EQUAL);
+    return 0;
+}
+
+int is_script_P2SH(const std::vector<unsigned char> &script)
+{
+    return script.size() == 23 && script[0] == OP_HASH160 && script[1] == 20 &&
+           script[22] == OP_EQUAL;
+}
+
 int get_P2PKH_pubkey_hash(std::vector<unsigned char> &pkh, const std::vector<unsigned char> &script)
 {
     if (!is_script_P2PKH(script)) {

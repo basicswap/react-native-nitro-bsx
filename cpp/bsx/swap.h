@@ -241,7 +241,9 @@ class SwapInfo {
     std::vector<unsigned char> m_lock_spend_tx_a;
     std::vector<unsigned char> m_lock_refund_tx_a;
     std::vector<unsigned char> m_lock_refund_spend_tx_a;
-    std::vector<unsigned char> m_change_script; // chain from
+    std::vector<unsigned char> m_change_script; // chain from, unless m_change_as_given
+    // m_change_script is the requester's own script for the chain it pays from, paid unconverted
+    bool m_change_as_given{false};
     std::vector<unsigned char> m_script_to;     // chain to when m_initiating else chain from
 
     std::vector<unsigned char> m_lock_tx_spend_a_vout;

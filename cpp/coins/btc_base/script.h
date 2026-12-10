@@ -165,7 +165,10 @@ int SegwitV0SignatureHash(unsigned char *out, const std::vector<unsigned char> &
 
 int is_script_P2PKH(const std::vector<unsigned char> &script);
 int is_script_P2WPKH(const std::vector<unsigned char> &script);
+int is_script_P2SH(const std::vector<unsigned char> &script);
 int make_script_P2PKH(std::vector<unsigned char> &script, const std::vector<unsigned char> &pkh);
+int make_script_P2SH(std::vector<unsigned char> &script,
+                     const std::vector<unsigned char> &script_hash);
 int get_P2PKH_pubkey_hash(std::vector<unsigned char> &pkh,
                           const std::vector<unsigned char> &script);
 

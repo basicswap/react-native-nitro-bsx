@@ -15,6 +15,7 @@
 #include "coins/part/part.h"
 #include "coins/types.h"
 #include "crypto/merkle.h"
+#include "crypto/util.h"
 #include "schema.h"
 #include "util/log.h"
 #include "util/random.h"
@@ -945,6 +946,35 @@ MunitResult test_dest_script_follows_the_chain(const MunitParameter params[], vo
     munit_assert(0 == ci_part->convertScriptForThisChain(converted, p2wsh));
     munit_assert(converted == p2wsh);
 
+    // A follower's lock tx b refund pays its change: a chain from key hash converted, an
+    // address it gave as it is, though P2PKH on LTC looks like PART's key hash script
+    bsx::BSXContext context;
+    std::vector<unsigned char> k1(32, 0x11), k2(32, 0x22), kbs(32), Kbs, lock_pkh(20);
+    munit_assert(0 == context.sumKeys(kbs.data(), k1.data(), k2.data()));
+    munit_assert(0 == context.getPubkey(Kbs, kbs));
+    munit_assert(0 == bsx::get_pubkeyid(lock_pkh.data(), Kbs.data()));
+    bsx::SwapTx lock_b;
+    lock_b.m_txid.assign(32, 0xab);
+    lock_b.m_txout_n = 1;
+    lock_b.m_txout_value = 100000000;
+    munit_assert(0 == ci_ltc->getScriptForPubkeyHash(lock_b.m_txout_script, lock_pkh));
+    bsx::SwapInfo swap_info;
+    swap_info.m_swap_id.assign(28, 0x01);
+    swap_info.m_fee_rate_to = 1000;
+    swap_info.m_change_script = part_script;
+    const std::vector<std::span<const unsigned char>> vkeys = {k1, k2};
+    for (const bool as_given : {false, true}) {
+        swap_info.m_change_as_given = as_given;
+        bsx::SwapTx refund;
+        std::string str_error;
+        munit_assert(0 ==
+                     ci_ltc->createBLockSpendTx(refund, swap_info, lock_b, vkeys, str_error, true));
+        auto tx = ci_ltc->getTransaction();
+        const auto &raw = refund.m_tx_data;
+        munit_assert_int(tx->from_bytes(raw.data(), raw.size()), ==, (int)raw.size());
+        munit_assert(*tx->m_vout[0]->script() == (as_given ? part_script : ltc_script));
+    }
+
     return MUNIT_OK;
 }
 
@@ -1190,26 +1220,40 @@ MunitResult test_address_for_script(const MunitParameter params[], void *data)
     }
     std::vector<unsigned char> p2wsh = {0x00, 0x20};
     p2wsh.insert(p2wsh.end(), h32.begin(), h32.end());
+    std::vector<unsigned char> p2pkh = {0x76, 0xa9, 0x14};
+    p2pkh.insert(p2pkh.end(), pkh.begin(), pkh.end());
+    p2pkh.insert(p2pkh.end(), {0x88, 0xac});
+    std::vector<unsigned char> p2sh = {0xa9, 0x14};
+    p2sh.insert(p2sh.end(), pkh.begin(), pkh.end());
+    p2sh.push_back(0x87);
     struct Case {
         int coin;
-        bool pubkey_hash;
+        const std::vector<unsigned char> *script; // nullptr: the coin's pubkey hash script
         const char *address;
     };
     const Case cases[] = {
-        {bsx::Coins::BTC, true, "bcrt1qqypqxpq9qcrsszg2pvxq6rs0zqg3yyc5phstwt"},
-        {bsx::Coins::BTC, false,
+        {bsx::Coins::BTC, nullptr, "bcrt1qqypqxpq9qcrsszg2pvxq6rs0zqg3yyc5phstwt"},
+        {bsx::Coins::BTC, &p2wsh,
          "bcrt1qqypqxpq9qcrsszg2pvxq6rs0zqg3yyc5z5tpwxqergd3c8g7rusq7snjn6"},
-        {bsx::Coins::LTC, true, "rltc1qqypqxpq9qcrsszg2pvxq6rs0zqg3yyc5l62ze4"},
-        {bsx::Coins::PART, true, "pUyWGnbNAkb1Db8k9o9AAaGCMu477trzVi"},
-        {bsx::Coins::FIRO, true, "TA4Y62o6YC2Zsck9rZVGTvqW1AQ7X9zTnj"},
+        {bsx::Coins::LTC, nullptr, "rltc1qqypqxpq9qcrsszg2pvxq6rs0zqg3yyc5l62ze4"},
+        {bsx::Coins::PART, nullptr, "pUyWGnbNAkb1Db8k9o9AAaGCMu477trzVi"},
+        {bsx::Coins::FIRO, nullptr, "TA4Y62o6YC2Zsck9rZVGTvqW1AQ7X9zTnj"},
+        {bsx::Coins::BTC, &p2pkh, "mfcHP2WMCVLsVZA8yrovmhMgxNFW9r98xw"},
+        {bsx::Coins::BTC, &p2sh, "2MsLZ5FqqYpjM1Q1W4X81zMVZTF9gdbhVwd"},
+        {bsx::Coins::LTC, &p2pkh, "mfcHP2WMCVLsVZA8yrovmhMgxNFW9r98xw"},
+        {bsx::Coins::LTC, &p2sh, "QLhKCGi5ZvnS9amYgdA353vzbdbWYBoxD8"},
+        {bsx::Coins::PART, &p2sh, "r6KvDDnX1USWVKh6FUUS75MLsv5t1Gfy1c"},
+        {bsx::Coins::FIRO, &p2sh, "2EdFhMJUemaPaHbVwcy8HG6bQ8AWhqkABF6"},
     };
     for (const auto &c : cases) {
         if (!module.ci(c.coin) && 0 != module.addCi(c.coin)) {
             continue;
         }
         auto ci = module.ci(c.coin);
-        std::vector<unsigned char> script = p2wsh, back;
-        if (c.pubkey_hash) {
+        std::vector<unsigned char> script, back;
+        if (c.script) {
+            script = *c.script;
+        } else {
             munit_assert(0 == ci->getScriptForPubkeyHash(script, pkh));
         }
         std::string address;
@@ -1228,7 +1272,12 @@ MunitResult test_address_for_script(const MunitParameter params[], void *data)
     std::string taproot;
     munit_assert(0 == btc->encodeSegwitAddress(taproot, 1, h32));
     munit_assert(btc->addressRefusal(taproot) == "witness_version");
-    munit_assert(btc->addressRefusal(cases[3].address) == "base58");
+    munit_assert(btc->addressRefusal(cases[3].address) == "invalid");
+    if (auto ltc = module.ci(bsx::Coins::LTC)) {
+        std::vector<unsigned char> back;
+        munit_assert(0 == ltc->getScriptForAddress(back, "2MsLZ5FqqYpjM1Q1W4X81zMVZTF9gdbhVwd"));
+        munit_assert(back == p2sh);
+    }
     munit_assert(btc->addressRefusal(cases[2].address) == "invalid");
     munit_assert(btc->addressRefusal("not an address") == "invalid");
     if (auto part = module.ci(bsx::Coins::PART)) {

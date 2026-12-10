@@ -56,7 +56,11 @@ MunitResult test_firo_addresses(const MunitParameter params[], void *data)
 
     munit_assert(0 != regtest.getScriptForAddress(script, MAINNET_P2PKH));
     munit_assert(0 != mainnet.getScriptForAddress(script, REGTEST_P2PKH));
-    munit_assert(0 != regtest.getScriptForAddress(script, REGTEST_P2SH));
+    std::vector<unsigned char> p2sh;
+    munit_assert(0 == bsx::decode_hex(p2sh, "a914" + bsx::hex_str(pkh) + "87"));
+    munit_assert(0 == regtest.getScriptForAddress(script, REGTEST_P2SH));
+    munit_assert(script == p2sh);
+    munit_assert(0 != regtest.getPubkeyHashFromScript(pkh_out, p2sh));
     munit_assert(
         0 != regtest.getScriptForAddress(script, "rltc1qqypqxpq9qcrsszg2pvxq6rs0zqg3yyc5l62ze4"));
 

@@ -16,7 +16,7 @@
 
 namespace bsx {
 namespace db {
-const static int CURRENT_DB_VERSION = 24;
+const static int CURRENT_DB_VERSION = 25;
 const static int CURRENT_DB_DATA_VERSION = 3;
 
 std::vector<Table> tables = {
@@ -169,6 +169,7 @@ std::vector<Table> tables = {
               Column("lock_b_scan_height", CT_INT64),
               Column("bsx_bid_id", CT_BYTES),
               Column("kbsl_dleag", CT_BYTES),
+              Column("change_as_given", CT_INT),
           },
           {
               Index("swapinfo_request_id", {"request_id"}),

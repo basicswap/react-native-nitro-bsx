@@ -14,6 +14,8 @@ namespace Base58Type {
 enum Base58Type {
     PUBKEY_ADDRESS = 0,
     SCRIPT_ADDRESS = 1,
+    // Litecoin's second P2SH prefix, the one its wallets encode with
+    SCRIPT_ADDRESS2 = 2,
 };
 } // namespace Base58Type
 

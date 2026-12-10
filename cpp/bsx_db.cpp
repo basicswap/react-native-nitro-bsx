@@ -1030,6 +1030,7 @@ int BSXDB::loadSwapInfo(SwapInfo &swap_info, const std::vector<unsigned char> &s
         setDataVector(stmt, "lock_spend_a_fee_outputs", swap_info.m_lock_spend_a_fee_outputs);
         setDataVector(stmt, "lock_spend_b_fee_outputs", swap_info.m_lock_spend_b_fee_outputs);
         setInt64(stmt, "lock_b_scan_height", swap_info.m_lock_b_scan_height);
+        setBool(stmt, "change_as_given", swap_info.m_change_as_given);
         setDataVector(stmt, "bsx_bid_id", swap_info.m_bsx_bid_id);
         setDataVector(stmt, "kbsl_dleag", swap_info.m_kbsl_dleag);
         rv = 0;
@@ -4952,6 +4953,7 @@ int BSXDB::bindSwapInfoData(sqlite3_stmt *stmt, const SwapInfo &swap_info)
     bindDataVector(stmt, "@lock_spend_a_fee_outputs", swap_info.m_lock_spend_a_fee_outputs);
     bindDataVector(stmt, "@lock_spend_b_fee_outputs", swap_info.m_lock_spend_b_fee_outputs);
     bindInt64(stmt, "@lock_b_scan_height", swap_info.m_lock_b_scan_height);
+    bindInt(stmt, "@change_as_given", swap_info.m_change_as_given);
     bindDataVector(stmt, "@bsx_bid_id", swap_info.m_bsx_bid_id);
     bindDataVector(stmt, "@kbsl_dleag", swap_info.m_kbsl_dleag);
     return 0;
