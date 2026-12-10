@@ -992,6 +992,14 @@ int CoinInterface::processBlockHeaders(std::shared_ptr<ElectrumResponse> respons
 
         uint256 last_hash;
         int request_previous{-1};
+        const size_t index_size = m_block_index.size();
+        int lowest_inserted{-1}, highest_inserted{-1};
+        auto noteInserted = [&](int height) {
+            if (lowest_inserted < 0 || height < lowest_inserted) {
+                lowest_inserted = height;
+            }
+            highest_inserted = std::max(highest_inserted, height);
+        };
         int nb;
         size_t o{0};
         for (int i = 0; i < count; i++) {
@@ -1048,6 +1056,7 @@ int CoinInterface::processBlockHeaders(std::shared_ptr<ElectrumResponse> respons
                 throw std::runtime_error(strprintf("Failed to insert block header %s %d",
                                                    block_hash.ToString().c_str(), height));
             }
+            noteInserted(height);
         }
 
         if (o != data.size()) {
@@ -1089,6 +1098,14 @@ int CoinInterface::processBlockHeaders(std::shared_ptr<ElectrumResponse> respons
                 throw std::runtime_error(strprintf("Failed to insert block header %s %d",
                                                    block_hash.ToString().c_str(), height));
             }
+            noteInserted(height);
+        }
+        const size_t new_headers = m_block_index.size() - index_size;
+        if (!(m_context && m_context->debug()) && new_headers > 0 && m_best_block) {
+            LOGI("New block headers %s: %zu in %d to %d, best %d, %s, work: %s", coinTicker(),
+                 new_headers, lowest_inserted, highest_inserted, m_best_block->m_height,
+                 m_best_block->getHashHex().c_str(),
+                 ArithToUint256(m_best_block->m_chain_work).ToString().c_str());
         }
         requestStakeProofs();
     } catch (const std::exception &e) {
@@ -1685,7 +1702,10 @@ BlockIndex *CoinInterface::insertBlockHeader(int height, std::shared_ptr<BlockHe
         return &mi->second;
     }
     auto &inserted_index = mi->second;
-    if (!m_loading_block_index) {
+    // With debug off processBlockHeaders logs one line for the whole batch
+    const bool log_header =
+        !m_loading_block_index && (!processing_batch || (m_context && m_context->debug()));
+    if (log_header) {
         LOGI("New block header %s: %d, %s, work: %s", coinTicker(), height,
              block_hash.ToString().c_str(),
              ArithToUint256(mi->second.m_chain_work).ToString().c_str());
@@ -1760,7 +1780,7 @@ BlockIndex *CoinInterface::insertBlockHeader(int height, std::shared_ptr<BlockHe
         }
         // LOGW("Connecting %s block %d %s", coinTicker(), (*it)->m_height,
         // (*it)->getHashHex().c_str());
-        if (!m_loading_block_index) {
+        if (log_header) {
             LOGI("New best block header %s: %d, %s", coinTicker(), height,
                  block_hash.ToString().c_str());
         }

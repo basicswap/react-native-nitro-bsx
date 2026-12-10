@@ -354,6 +354,7 @@ class BSXModule : public BSXContext, public BSXDB {
     int finalise();
 
     int addCi(int coin_type);
+    bool debug() const override { return m_settings.m_debug; }
     std::shared_ptr<CoinInterface> ci(int coin_type) LOCKS_EXCLUDED(m_mtx_registry);
     // Snapshots: iterate these instead of the members, so no lock is held
     // across the loop body.

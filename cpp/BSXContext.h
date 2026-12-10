@@ -17,6 +17,8 @@ class BSXContext {
     BSXContext();
     virtual ~BSXContext();
 
+    virtual bool debug() const { return false; }
+
     int getKeyId(std::vector<unsigned char> &out, std::span<const unsigned char> vk) const;
     int getPubkey(std::vector<unsigned char> &out, std::span<const unsigned char> vk) const;
     int getPubkeyED25519(std::vector<unsigned char> &out, std::span<const unsigned char> vk) const;
