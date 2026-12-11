@@ -4577,12 +4577,21 @@ MunitResult test_wallet_deposit_spent(const MunitParameter params[], void *data)
                  unspentReply(ended, nlohmann::json::array({listed(ended_paid), listed(extra)})));
     reveal(ended, extra);
     storeSwap(bsx::RequestId(28, 0x87), 0x89, bsx::SwapStates::EXPIRED, true);
+    munit_assert_int(checked(ended), ==, bsx::DepositStates::NO_OFFER);
+    module.m_time->m_offset += bsx::BSXModule::DEPOSIT_VALID_SECONDS;
     munit_assert_int(checked(ended), ==, bsx::DepositStates::SWEEPING);
+    module.m_time->m_offset -= bsx::BSXModule::DEPOSIT_VALID_SECONDS;
     const bsx::DepositInfo ended_swept = loadDeposit(ended);
     auto ended_sweep = ci->getTransaction();
     munit_assert(
         ended_sweep->from_bytes(ended_swept.m_sweep_tx.data(), ended_swept.m_sweep_tx.size()) > 0);
     munit_assert_size(ended_sweep->m_vin.size(), ==, 2);
+
+    const std::vector<unsigned char> published = requested(bsx::RequestId(28, 0x8d));
+    storeOffer(bsx::RequestId(28, 0x8d), 0x8e, true);
+    storeLockTx(0x8e, bsx::TxTypes::A_LOCK, bsx::TxStates::PUBLISHING);
+    storeSwap(bsx::RequestId(28, 0x8d), 0x8e, bsx::SwapStates::TIMEDOUT, true);
+    munit_assert_int(checked(published), ==, bsx::DepositStates::SWEEPING);
 
     const std::vector<unsigned char> refunded = requested(bsx::RequestId(28, 0x8a));
     storeOffer(bsx::RequestId(28, 0x8a), 0x8b, true);

@@ -12838,6 +12838,10 @@ int BSXModule::checkDepositRequest(DepositInfo &deposit, const std::vector<Depos
     if (lock_mined) {
         return setDepositState(deposit, DepositStates::SPENT);
     }
+    // Its lock tx never left this node, so nothing spent the deposit: it can be requested again
+    if (swap_ended && lock_tx.m_state < TxStates::PUBLISHING && deposit.m_spent_outpoints.empty()) {
+        return setDepositState(deposit, DepositStates::NO_OFFER);
+    }
     // Only lock tx b spends a requested view-key deposit's outputs: the daemons' check of it decides
     auto c_i = ci(deposit.m_coin_type);
     if (swap_ended && c_i && c_i->viewKeyChain() && !deposit.m_spent_outpoints.empty()) {
