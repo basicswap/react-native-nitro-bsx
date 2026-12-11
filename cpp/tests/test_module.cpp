@@ -2085,6 +2085,57 @@ MunitResult test_bridged_lock_times(const MunitParameter params[], void *data)
     return MUNIT_OK;
 }
 
+MunitResult test_bridged_offer_network(const MunitParameter params[], void *data)
+{
+    module.m_settings.m_debug = false;
+    for (int coin : {bsx::Coins::LTC, bsx::Coins::BTC}) {
+        if (!module.ci(coin)) {
+            munit_assert(0 == module.addCi(coin));
+        }
+    }
+    const int64_t now = module.getTime();
+    const bsx::RequestId request_id(28, 0x5c);
+    {
+        BSX_SCOPED_LOCK lock(module.m_mtx_db);
+        munit_assert(0 == module.openDB());
+        munit_assert(0 == saveTestRequest(request_id, bsx::SwapRequestStates::SENT, now + 3600));
+        munit_assert(0 == module.closeDB());
+    }
+
+    bsx::npb::BridgedOffer offer;
+    offer.swap_request_id = request_id;
+    const std::string address = "bcrt1qofferer";
+    offer.offerer_address.assign(address.begin(), address.end());
+    offer.coin_type_from = bsx::Coins::BTC;
+    offer.coin_type_to = bsx::Coins::LTC;
+    offer.amount_from = 2000000;
+    offer.amount_to = 200000000;
+    offer.lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_TIME;
+    offer.lock_time_1 = 12 * 60 * 60;
+    offer.lock_time_2 = 12 * 60 * 60;
+    offer.expire_at = now + 600;
+    std::map<std::string, int> net_by_id;
+    for (const auto &[message_net, id] :
+         std::vector<std::pair<int, unsigned char>>{{3, 0x70}, {0, 0x71}, {9, 0x72}}) {
+        offer.bsx_offer_id.assign(28, id);
+        offer.message_net = message_net;
+        munit_assert_int(0, ==, receiveOffer(offer, id));
+        net_by_id[bsx::hex_str(std::vector<unsigned char>(28, id))] = message_net;
+    }
+
+    nlohmann::json ri;
+    munit_assert(0 == module.getSwapRequestInfo(ri, request_id));
+    munit_assert_size(ri["offers"].size(), ==, 3);
+    for (const auto &entry : ri["offers"]) {
+        const int sent = net_by_id.at(entry["id"].get<std::string>());
+        munit_assert(entry.contains("network") == (sent == 3));
+        if (sent == 3) {
+            munit_assert(entry["network"].get<std::string>() == "nostr");
+        }
+    }
+    return MUNIT_OK;
+}
+
 MunitResult test_offer_fee_rate_floor(const MunitParameter params[], void *data)
 {
     module.m_settings.m_debug = false;
@@ -3131,6 +3182,8 @@ static MunitTest tests[] = {
     {(char *)"test_offer_fee_rate_floor", test_offer_fee_rate_floor, setup_test_lifecycle,
      teardown_test_module, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_bridged_lock_times", test_bridged_lock_times, setup_test_lifecycle,
+     teardown_test_module, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"test_bridged_offer_network", test_bridged_offer_network, setup_test_lifecycle,
      teardown_test_module, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_offer_arrival", test_offer_arrival, setup_test_lifecycle, teardown_test_module,
      MUNIT_TEST_OPTION_NONE, NULL},

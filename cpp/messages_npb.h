@@ -123,6 +123,7 @@ class BridgedOffer : public NonProtobuf {
     std::vector<unsigned char> nonce;
     std::vector<unsigned char> fee_outputs;     // packFeeOutputs
     std::vector<unsigned char> core_token_fees; // packCoreTokenFees, none of them in fee_outputs
+    int message_net{0}; // basicswap's MessageNetworks id the glue's bid goes over, 0 unsaid
 };
 const static std::vector<Field> BridgedOffer_map = {
     {Field(1, (void *NonProtobuf::*)&BridgedOffer::protocol_version, NPB_INT, 0)},
@@ -143,6 +144,7 @@ const static std::vector<Field> BridgedOffer_map = {
     {Field(16, (void *NonProtobuf::*)&BridgedOffer::nonce, NPB_BYTES, 0)},
     {Field(17, (void *NonProtobuf::*)&BridgedOffer::fee_outputs, NPB_BYTES, 0)},
     {Field(18, (void *NonProtobuf::*)&BridgedOffer::core_token_fees, NPB_BYTES, 0)},
+    {Field(19, (void *NonProtobuf::*)&BridgedOffer::message_net, NPB_INT, 0, true)},
 };
 
 // The node's choice of one bridged offer

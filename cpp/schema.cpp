@@ -16,7 +16,7 @@
 
 namespace bsx {
 namespace db {
-const static int CURRENT_DB_VERSION = 25;
+const static int CURRENT_DB_VERSION = 26;
 const static int CURRENT_DB_DATA_VERSION = 3;
 
 std::vector<Table> tables = {
@@ -64,6 +64,7 @@ std::vector<Table> tables = {
               Column("core_token_fees", CT_BYTES),
               Column("provider_key", CT_BYTES),
               Column("provider_label_changed", CT_INT),
+              Column("message_net", CT_INT),
           },
           {
               Index("offers_request", {"request_id"}),

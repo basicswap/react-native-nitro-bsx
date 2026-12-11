@@ -177,6 +177,7 @@ class OfferData {
     std::vector<unsigned char> m_bsx_offer_id;
     std::string m_offerer_address;
     int m_offerer_reliability{50};
+    int m_message_net{0};
     int m_coin_from{0};
     int m_coin_to{0};
     int64_t m_amount_from{0};

@@ -5119,6 +5119,20 @@ static int readPrivateOffer(OfferData &offer_data, npb::PrivateOffer &private_of
     return 0;
 }
 
+// basicswap's MessageNetworks ids
+static const char *messageNetName(int message_net)
+{
+    switch (message_net) {
+        case 1:
+            return "smsg";
+        case 2:
+            return "simplex";
+        case 3:
+            return "nostr";
+    }
+    return nullptr;
+}
+
 static int readBridgedOffer(OfferData &offer_data, const std::vector<unsigned char> &data)
 {
     npb::BridgedOffer bridged_offer;
@@ -5146,6 +5160,8 @@ static int readBridgedOffer(OfferData &offer_data, const std::vector<unsigned ch
     offer_data.m_offerer_address.assign(bridged_offer.offerer_address.begin(),
                                         bridged_offer.offerer_address.end());
     offer_data.m_offerer_reliability = bridged_offer.offerer_reliability;
+    offer_data.m_message_net =
+        messageNetName(bridged_offer.message_net) ? bridged_offer.message_net : 0;
     readOfferTerms(offer_data, bridged_offer);
     return 0;
 }
@@ -7068,6 +7084,9 @@ int BSXModule::getSwapRequestInfo(nlohmann::json &sri, const std::vector<unsigne
             offer_j["state"] = OfferStates::to_str(offer.m_state);
             if (offer.m_kind == OfferKinds::BRIDGED) {
                 offer_j["offerer_address"] = offer.m_offerer_address;
+                if (const char *network = messageNetName(offer.m_message_net)) {
+                    offer_j["network"] = network;
+                }
             }
             offer_j["offerer_reliability"] = offer.m_offerer_reliability;
             int64_t amount_send{0}, amount_receive{0};

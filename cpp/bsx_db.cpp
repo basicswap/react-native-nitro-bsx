@@ -3360,7 +3360,7 @@ static const char *offer_columns =
     " coin_to, amount_from, amount_to, lock_type, lock_time_1, lock_time_2, fee_rate_from,"
     " fee_rate_to, expire_at, received_at, chosen, state, accepted_at, day_key_count, pubkey_a,"
     " pubkey_b, kbs_dleag, kbv, accept_utxos, change_script, coin_to_dest, fee_outputs,"
-    " core_token_fees, provider_key, provider_label_changed";
+    " core_token_fees, provider_key, provider_label_changed, message_net";
 
 static void readOffer(sqlite3_stmt *stmt, OfferData &offer)
 {
@@ -3402,6 +3402,7 @@ static void readOffer(sqlite3_stmt *stmt, OfferData &offer)
     read_blob(29, offer.m_core_token_fees);
     read_blob(30, offer.m_provider_key);
     offer.m_provider_label_changed = sqlite3_column_int(stmt, 31) != 0;
+    offer.m_message_net = sqlite3_column_int(stmt, 32);
 }
 
 int BSXDB::saveDeposit(const DepositInfo &deposit)
@@ -3687,7 +3688,7 @@ int BSXDB::saveOffer(const OfferData &offer)
 
     std::string sql = std::string("INSERT INTO offers (") + offer_columns +
                       ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,"
-                      " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
+                      " ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
 
     int rc = sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, 0);
     if (rc != SQLITE_OK) {
@@ -3730,6 +3731,7 @@ int BSXDB::saveOffer(const OfferData &offer)
     bind_blob(30, offer.m_core_token_fees);
     bind_blob(31, offer.m_provider_key);
     sqlite3_bind_int(stmt, 32, offer.m_provider_label_changed ? 1 : 0);
+    sqlite3_bind_int(stmt, 33, offer.m_message_net);
 
     int rv = 0;
     rc = sqlite3_step(stmt);
