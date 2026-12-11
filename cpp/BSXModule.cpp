@@ -4485,8 +4485,8 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
                                 offer.m_change_script.empty();
     if (!deposit_change) {
         if (offer.m_change_script.size() == 20) {
-            if (0 != ci_from->getScriptForPubkeyHash(swap_info.m_change_script,
-                                                     offer.m_change_script)) {
+            if (0 !=
+                ci_from->getScriptForPubkeyHash(swap_info.m_change_script, offer.m_change_script)) {
                 closeDB();
                 return 5;
             }
@@ -9428,7 +9428,8 @@ static bool refundAddressOpen(const DepositInfo &deposit, bool request_active)
 }
 
 int BSXModule::depositJson(nlohmann::json &jd, const DepositInfo &deposit, int64_t unconfirmed,
-                           bool watched, bool request_active)
+                           const std::vector<DepositUtxo> &payments, bool watched,
+                           bool request_active)
 {
     auto c_i = ci(deposit.m_coin_type);
     std::string address;
@@ -9443,6 +9444,14 @@ int BSXModule::depositJson(nlohmann::json &jd, const DepositInfo &deposit, int64
     jd["amount_due"] = formatAmount(deposit.m_coin_type, deposit.m_amount_due);
     jd["received"] = formatAmount(deposit.m_coin_type, deposit.m_received);
     jd["unconfirmed"] = formatAmount(deposit.m_coin_type, unconfirmed);
+    nlohmann::json payments_j = nlohmann::json::array();
+    for (const auto &payment : payments) {
+        payments_j.push_back({{"txid", hex_str(payment.m_txid)},
+                              {"vout", payment.m_vout},
+                              {"amount", formatAmount(deposit.m_coin_type, payment.m_value)},
+                              {"height", payment.m_height}});
+    }
+    jd["payments"] = std::move(payments_j);
     const int64_t remaining =
         std::max<int64_t>(0, deposit.m_amount_due - deposit.m_received - unconfirmed);
     jd["remaining"] = formatAmount(deposit.m_coin_type, remaining);
@@ -9613,13 +9622,14 @@ int BSXModule::createDeposit(nlohmann::json &jr, const DepositOptions &options)
     }
     LOGI("Deposit %s created, %s due", hex_str(deposit.m_deposit_id).c_str(),
          formatAmount(deposit.m_coin_type, amount_due).c_str());
-    return depositJson(jr, deposit, 0, true, false);
+    return depositJson(jr, deposit, 0, {}, true, false);
 }
 
 int BSXModule::listDeposits(nlohmann::json &jr)
 {
     std::vector<DepositInfo> deposits;
     std::vector<int64_t> unconfirmed;
+    std::vector<std::vector<DepositUtxo>> payments;
     std::vector<bool> watched;
     std::vector<bool> request_active;
     std::vector<nlohmann::json> pending;
@@ -9642,6 +9652,7 @@ int BSXModule::listDeposits(nlohmann::json &jr)
         }
         for (const auto &deposit : deposits) {
             unconfirmed.push_back(depositUnconfirmed(deposit.m_deposit_id));
+            payments.push_back(depositPayments(deposit.m_deposit_id));
             watched.push_back(depositHasWatch(deposit.m_deposit_id));
             uint64_t confirms{0}, needed{0};
             pending.push_back(
@@ -9653,7 +9664,8 @@ int BSXModule::listDeposits(nlohmann::json &jr)
     nlohmann::json list = nlohmann::json::array();
     for (size_t i = 0; i < deposits.size(); ++i) {
         nlohmann::json jd;
-        if (0 == depositJson(jd, deposits[i], unconfirmed[i], watched[i], request_active[i])) {
+        if (0 == depositJson(jd, deposits[i], unconfirmed[i], payments[i], watched[i],
+                             request_active[i])) {
             jd.update(pending[i]);
             list.push_back(std::move(jd));
         }
@@ -9876,6 +9888,17 @@ int64_t BSXModule::depositUnconfirmed(const std::vector<unsigned char> &deposit_
         }
     }
     return 0;
+}
+
+std::vector<DepositUtxo>
+BSXModule::depositPayments(const std::vector<unsigned char> &deposit_id) const
+{
+    for (const auto &watch : m_deposit_watches) {
+        if (watch.m_deposit_id == deposit_id) {
+            return watch.m_utxos;
+        }
+    }
+    return {};
 }
 
 bool BSXModule::depositHasWatch(const std::vector<unsigned char> &deposit_id) const
@@ -13045,8 +13068,8 @@ int BSXModule::requestDepositAgain(nlohmann::json &jr, const std::vector<unsigne
     }
     LOGI("Deposit %s requested again for %s", hex_str(deposit_id).c_str(),
          formatAmount(deposit.m_coin_to, min_amount_to).c_str());
-    return depositJson(jr, deposit, depositUnconfirmed(deposit_id), depositHasWatch(deposit_id),
-                       false);
+    return depositJson(jr, deposit, depositUnconfirmed(deposit_id), depositPayments(deposit_id),
+                       depositHasWatch(deposit_id), false);
 }
 
 int BSXModule::payDepositFromWallet(nlohmann::json &jr,
@@ -13069,7 +13092,7 @@ int BSXModule::payDepositFromWallet(nlohmann::json &jr,
         int rv = loadOpenDeposit(*this, deposit, deposit_id, str_error);
         if (rv == 0) {
             rv = depositJson(jd, deposit, depositUnconfirmed(deposit_id),
-                             depositHasWatch(deposit_id), false);
+                             depositPayments(deposit_id), depositHasWatch(deposit_id), false);
         }
         if (rv == 0) {
             options.m_coin = deposit.m_coin_type;
@@ -13183,8 +13206,8 @@ int BSXModule::cancelDeposit(nlohmann::json &jr, const std::vector<unsigned char
     }
     deposit.m_cancelled = true;
     LOGI("Deposit %s cancelled", hex_str(deposit_id).c_str());
-    return depositJson(jr, deposit, depositUnconfirmed(deposit_id), depositHasWatch(deposit_id),
-                       false);
+    return depositJson(jr, deposit, depositUnconfirmed(deposit_id), depositPayments(deposit_id),
+                       depositHasWatch(deposit_id), false);
 }
 
 int BSXModule::setDepositRefundAddress(nlohmann::json &jr,
@@ -13229,8 +13252,8 @@ int BSXModule::setDepositRefundAddress(nlohmann::json &jr,
         return 1;
     }
     LOGI("Deposit %s refunds to %s", hex_str(deposit_id).c_str(), address.c_str());
-    return depositJson(jr, deposit, depositUnconfirmed(deposit_id), depositHasWatch(deposit_id),
-                       request_active);
+    return depositJson(jr, deposit, depositUnconfirmed(deposit_id), depositPayments(deposit_id),
+                       depositHasWatch(deposit_id), request_active);
 }
 
 int BSXModule::rescueDeposit(nlohmann::json &jr, const std::vector<unsigned char> &deposit_id)

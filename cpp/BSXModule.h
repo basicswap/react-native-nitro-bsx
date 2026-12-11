@@ -871,6 +871,8 @@ class BSXModule : public BSXContext, public BSXDB {
         REQUIRES(m_mtx_swap_state);
     int64_t depositUnconfirmed(const std::vector<unsigned char> &deposit_id) const
         REQUIRES(m_mtx_swap_state);
+    std::vector<DepositUtxo> depositPayments(const std::vector<unsigned char> &deposit_id) const
+        REQUIRES(m_mtx_swap_state);
     bool depositHasWatch(const std::vector<unsigned char> &deposit_id) const
         REQUIRES(m_mtx_swap_state);
     // The youngest output still short of spendable; false when none is waiting.
@@ -1360,7 +1362,7 @@ class BSXModule : public BSXContext, public BSXDB {
     int setDepositState(DepositInfo &deposit, int state) LOCKS_EXCLUDED(m_mtx_db);
     int broadcastSweep(const DepositInfo &deposit) REQUIRES(m_mtx_swap_state);
     int depositJson(nlohmann::json &jd, const DepositInfo &deposit, int64_t unconfirmed,
-                    bool watched, bool request_active);
+                    const std::vector<DepositUtxo> &payments, bool watched, bool request_active);
     int processDepositScanHistory(DepositScan &scan, int64_t watched_id,
                                   const nlohmann::json &history)
         REQUIRES(m_mtx_swap_state, m_mtx_db);

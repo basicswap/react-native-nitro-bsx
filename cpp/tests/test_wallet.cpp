@@ -3744,6 +3744,17 @@ MunitResult test_wallet_deposit_checked(const MunitParameter params[], void *dat
     reveal(deposit_id, small);
     munit_assert_int(state(), ==, bsx::DepositStates::SEEN);
     munit_assert_int64(loadDeposit(deposit_id).m_received, ==, due / 2);
+    const auto ci_ltc = module.ci(bsx::Coins::LTC);
+    const nlohmann::json seen_payments =
+        nlohmann::json::array({{{"txid", bsx::hex_str(half.m_txid)},
+                                {"vout", 0},
+                                {"amount", ci_ltc->formatAmount(due / 2)},
+                                {"height", half.m_height}},
+                               {{"txid", bsx::hex_str(small.m_txid)},
+                                {"vout", 0},
+                                {"amount", ci_ltc->formatAmount(1000)},
+                                {"height", 0}}});
+    munit_assert(listedDeposit(deposit_id)["payments"] == seen_payments);
 
     const nlohmann::json without_small = nlohmann::json::array(
         {listed(half), listed(phantom, 0, real.m_height, due), listed(elsewhere, 0, -2, due)});
