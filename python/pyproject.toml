@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "mbsx-engine"
-version = "0.1.0"
+version = "0.2.48"
 description = "The mbsx module's Monero scan for basicswap nodes"
 requires-python = ">=3.10"
 license = { text = "MIT" }
