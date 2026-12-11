@@ -15,8 +15,11 @@
 #include "coins/part/part.h"
 #include "coins/types.h"
 #include "crypto/merkle.h"
+#include "crypto/secure_bytes.h"
 #include "crypto/util.h"
 #include "schema.h"
+#include "util/base58.h"
+#include "util/bech32.h"
 #include "util/log.h"
 #include "util/random.h"
 #include "util/str.h"
@@ -1286,6 +1289,121 @@ MunitResult test_address_for_script(const MunitParameter params[], void *data)
     return MUNIT_OK;
 }
 
+MunitResult test_part_stealth_send(const MunitParameter params[], void *data)
+{
+    if (!module.ci(bsx::Coins::PART) && 0 != module.addCi(bsx::Coins::PART)) {
+        return MUNIT_SKIP;
+    }
+    auto part = std::dynamic_pointer_cast<bsx::part::Interface>(module.ci(bsx::Coins::PART));
+    munit_assert(part != nullptr);
+
+    bsx::secure_bytes scan_secret(32), spend_secret(32);
+    std::vector<unsigned char> scan_pubkey, spend_pubkey;
+    munit_assert(0 == bsx::get_strong_random_bytes(scan_secret.data(), 32));
+    munit_assert(0 == bsx::get_strong_random_bytes(spend_secret.data(), 32));
+    munit_assert(0 == module.getPubkey(scan_pubkey, scan_secret));
+    munit_assert(0 == module.getPubkey(spend_pubkey, spend_secret));
+
+    // Core's CStealthAddress::ToRaw layout
+    const auto raw = [&](unsigned char spend_keys, unsigned char prefix_bits,
+                         const std::vector<unsigned char> &bitfield) {
+        std::vector<unsigned char> r{0x00};
+        r.insert(r.end(), scan_pubkey.begin(), scan_pubkey.end());
+        r.push_back(spend_keys);
+        for (unsigned char i = 0; i < spend_keys; ++i) {
+            r.insert(r.end(), spend_pubkey.begin(), spend_pubkey.end());
+        }
+        r.push_back(0x00);
+        r.push_back(prefix_bits);
+        r.insert(r.end(), bitfield.begin(), bitfield.end());
+        return r;
+    };
+    const auto base58 = [](unsigned char version, std::vector<unsigned char> r) {
+        r.insert(r.begin(), version);
+        return EncodeBase58Check(r);
+    };
+    const auto bech32 = [](const std::vector<unsigned char> &r) {
+        std::vector<uint8_t> values;
+        bech32::ConvertBits<8, 5, true>([&](unsigned char c) { values.push_back(c); }, r.begin(),
+                                        r.end());
+        return bech32::Encode(bech32::Encoding::BECH32, "tps", values);
+    };
+
+    struct Case {
+        std::string address;
+        unsigned char prefix_bits;
+        uint32_t bitfield;
+    };
+    const std::vector<Case> sends = {
+        {base58(0x15, raw(1, 0, {})), 0, 0},
+        {bech32(raw(1, 10, {0xab, 0x03})), 10, 0x03ab},
+        {base58(0x15, raw(1, 32, {0x01, 0x02, 0x03, 0x04})), 32, 0x04030201},
+    };
+    for (const auto &c : sends) {
+        munit_assert(part->sendAddressRefusal(c.address).empty());
+        munit_assert(part->addressRefusal(c.address) == "invalid");
+
+        auto tx = part->getTransaction();
+        munit_assert(0 == part->addPaymentOutputs(*tx, c.address, 12345));
+        munit_assert_size(tx->m_vout.size(), ==, 2);
+        munit_assert_int64(tx->m_vout[0]->value(), ==, 12345);
+        auto *stealth = dynamic_cast<bsx::part::OutputData *>(tx->m_vout[1].get());
+        munit_assert(stealth != nullptr);
+        const auto &d = stealth->m_data;
+        munit_assert_size(d.size(), ==, c.prefix_bits > 0 ? 39 : 34);
+        munit_assert_int(d[0], ==, 1);
+
+        // The receiver's key, as Core's StealthSecretSpend: f + H(dP)
+        unsigned char shared[32], receive_secret[32];
+        munit_assert(0 == module.ecdh(shared, &d[1], scan_secret.data()));
+        munit_assert(0 == module.sumKeys(receive_secret, spend_secret.data(), shared));
+        std::vector<unsigned char> receive_pubkey, pkh, script;
+        munit_assert(0 == module.getPubkey(receive_pubkey,
+                                           std::span<const unsigned char>(receive_secret, 32)));
+        munit_assert(0 == part->getPubkeyHash(pkh, receive_pubkey));
+        munit_assert(0 == part->getScriptForPubkeyHash(script, pkh));
+        munit_assert(*tx->m_vout[0]->script() == script);
+
+        if (c.prefix_bits > 0) {
+            munit_assert_int(d[34], ==, 2);
+            const uint32_t prefix = (uint32_t)d[35] | (uint32_t)d[36] << 8 | (uint32_t)d[37] << 16 |
+                                    (uint32_t)d[38] << 24;
+            const uint32_t mask =
+                c.prefix_bits == 32 ? 0xFFFFFFFF : ((uint32_t{1} << c.prefix_bits) - 1);
+            munit_assert_uint32(prefix & mask, ==, c.bitfield & mask);
+        }
+    }
+
+    std::vector<unsigned char> bad_scan = raw(1, 0, {});
+    bad_scan[1] = 0x05;
+    std::vector<unsigned char> miscounted = raw(1, 0, {});
+    miscounted[34] = 2;
+    for (const auto &refused : {
+             base58(0x14, raw(1, 0, {})),
+             base58(0x15, raw(2, 0, {})),
+             base58(0x15, miscounted),
+             base58(0x15, raw(1, 33, {0, 0, 0, 0, 0})),
+             base58(0x15, raw(1, 8, {})),
+             base58(0x15, raw(1, 0, {0x00})),
+             base58(0x15, bad_scan),
+         }) {
+        munit_assert(part->sendAddressRefusal(refused) == "invalid");
+        auto tx = part->getTransaction();
+        munit_assert(0 != part->addPaymentOutputs(*tx, refused, 12345));
+    }
+
+    std::vector<unsigned char> pkh(20, 0x11), script;
+    std::string plain;
+    munit_assert(0 == part->getScriptForPubkeyHash(script, pkh));
+    munit_assert(0 == part->getAddressForScript(plain, script));
+    munit_assert(part->sendAddressRefusal(plain).empty());
+    auto tx = part->getTransaction();
+    munit_assert(0 == part->addPaymentOutputs(*tx, plain, 12345));
+    munit_assert_size(tx->m_vout.size(), ==, 1);
+    munit_assert(*tx->m_vout[0]->script() == script);
+    return MUNIT_OK;
+}
+
 // Verified by the glue's test_handlers.py, which checks the module's signatures too
 static const std::map<int, std::pair<const char *, const char *>> ownership_proof_coin_hex = {
     {bsx::Coins::PART,
@@ -1745,6 +1863,8 @@ static MunitTest tests[] = {
     {(char *)"test_ownership_proof_coins", test_ownership_proof_coins, setup_test_coins_interface,
      teardown_test_coins_interface, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_address_for_script", test_address_for_script, setup_test_coins_interface,
+     teardown_test_coins_interface, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"test_part_stealth_send", test_part_stealth_send, setup_test_coins_interface,
      teardown_test_coins_interface, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_dust_thresholds", test_dust_thresholds, setup_test_coins_interface,
      teardown_test_coins_interface, MUNIT_TEST_OPTION_NONE, NULL},

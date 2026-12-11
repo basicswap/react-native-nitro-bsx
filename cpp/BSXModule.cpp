@@ -10797,8 +10797,7 @@ int BSXModule::sendFromWallet(nlohmann::json &jr, const WalletSendOptions &optio
     if (!c_i) {
         return fail(strprintf("No account wallet for %s", Coins::to_str(options.m_coin)));
     }
-    std::vector<unsigned char> dest_script;
-    if (0 != c_i->getScriptForAddress(dest_script, options.m_address)) {
+    if (!c_i->sendAddressRefusal(options.m_address).empty()) {
         return fail("Invalid address");
     }
     const int64_t fee_rate = options.m_fee_rate > 0 ? options.m_fee_rate : c_i->m_est_fee_rate;
@@ -10844,12 +10843,12 @@ int BSXModule::sendFromWallet(nlohmann::json &jr, const WalletSendOptions &optio
             }
             tx->m_vin.push_back(std::move(txin));
         }
-        for (const auto *script : {&dest_script, &spendable[0].m_txout_script}) {
-            if (script != &dest_script && !with_change) {
-                continue;
-            }
+        if (0 != c_i->addPaymentOutputs(*tx, options.m_address, 0)) {
+            return 1;
+        }
+        if (with_change) {
             auto txout = tx->makeOutput();
-            *txout->script() = *script;
+            *txout->script() = spendable[0].m_txout_script;
             tx->m_vout.push_back(std::move(txout));
         }
         fee = CoinInterface::feeForVSize(
@@ -10911,7 +10910,9 @@ int BSXModule::sendFromWallet(nlohmann::json &jr, const WalletSendOptions &optio
         return fail("The amount sent would be below the dust threshold");
     }
     if (options.m_dry_run) {
-        jr = {{"fee", c_i->formatAmount(fee)}, {"change", c_i->formatAmount(change)}};
+        jr = {{"fee", c_i->formatAmount(fee)},
+              {"change", c_i->formatAmount(change)},
+              {"amount", c_i->formatAmount(send_value)}};
         return 0;
     }
 
@@ -10934,15 +10935,15 @@ int BSXModule::sendFromWallet(nlohmann::json &jr, const WalletSendOptions &optio
         tx->m_vin.push_back(std::move(txin));
         prevouts[(int)i] = std::move(input);
     }
-    auto dest = tx->makeOutput();
-    *dest->script() = dest_script;
-    dest->setValue(send_value);
-    tx->m_vout.push_back(std::move(dest));
+    if (0 != c_i->addPaymentOutputs(*tx, options.m_address, send_value)) {
+        return fail("Unable to build the transaction");
+    }
     if (change > 0) {
         int position{0};
-        if (0 != get_strong_random_int(position, 0, (int)tx->m_vout.size())) {
+        if (0 != get_strong_random_int(position, 0, 1)) {
             return fail("No strong random position");
         }
+        position *= (int)tx->m_vout.size();
         auto change_out = tx->makeOutput();
         *change_out->script() = change_script;
         change_out->setValue(change);
@@ -10996,7 +10997,9 @@ int BSXModule::sendFromWallet(nlohmann::json &jr, const WalletSendOptions &optio
     }
     LOGI("%s wallet: sending %s to %s in %s", c_i->coinTicker(),
          c_i->formatAmount(send_value).c_str(), options.m_address.c_str(), hex_str(txid).c_str());
-    jr = {{"txid", hex_str(txid)}, {"fee", c_i->formatAmount(fee)}};
+    jr = {{"txid", hex_str(txid)},
+          {"fee", c_i->formatAmount(fee)},
+          {"amount", c_i->formatAmount(send_value)}};
     return 0;
 }
 

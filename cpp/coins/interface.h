@@ -218,6 +218,14 @@ class CoinInterface {
                               const std::string &address) const = 0;
     // Empty for an address the coin can pay, else "witness_version", "integrated" or "invalid"
     virtual std::string addressRefusal(const std::string &address) const;
+    // A wallet send may pay addresses a swap can't
+    virtual std::string sendAddressRefusal(const std::string &address) const
+    {
+        return addressRefusal(address);
+    }
+    // Appends the outputs paying address; they must stay together and in this order
+    virtual int addPaymentOutputs(bsx::Transaction &tx, const std::string &address,
+                                  int64_t value) const;
     virtual int getScriptForAddress(std::vector<unsigned char> &script_dest,
                                     const std::string &address) const = 0;
     virtual int getAddressForScript(std::string &address,

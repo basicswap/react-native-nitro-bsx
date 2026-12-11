@@ -35,6 +35,8 @@ class ChainParams : public bsx::ChainParams {
     void initTestnet();
     void initRegtest();
 
+    std::vector<unsigned char> m_stealth_prefix;
+    std::string m_stealth_hrp;
     int m_stake_min_confirmations{225};
     uint256 m_pow_limit;
     int64_t m_target_spacing{120};

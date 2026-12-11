@@ -25,6 +25,11 @@ class BSXContext {
 
     int sumKeys(unsigned char *out, const unsigned char *a, const unsigned char *b) const;
     int sumPubkeys(unsigned char *out, const unsigned char *A, const unsigned char *B) const;
+    int tweakAddPubkey(unsigned char *out, const unsigned char *A,
+                       const unsigned char *tweak) const;
+    // out = SHA256 of the compressed point key * A, libsecp256k1's default ECDH hash
+    int ecdh(unsigned char *out, const unsigned char *A, const unsigned char *key) const;
+    bool isValidPubkey(const unsigned char *A) const;
 
     int signECDSA(std::vector<unsigned char> &out, const unsigned char *hash,
                   const unsigned char *key);

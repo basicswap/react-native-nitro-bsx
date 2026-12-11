@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <secp256k1.h>
+#include <secp256k1_ecdh.h>
 #include <secp256k1_ecdsaotves.h>
 #include <secp256k1_ed25519.h>
 
@@ -111,6 +112,35 @@ int BSXContext::sumPubkeys(unsigned char *out, const unsigned char *A, const uns
     size_t outlen = 33;
     secp256k1_ec_pubkey_serialize(m_ctx, out, &outlen, &R, SECP256K1_EC_COMPRESSED);
     return 0;
+}
+
+int BSXContext::tweakAddPubkey(unsigned char *out, const unsigned char *A,
+                               const unsigned char *tweak) const
+{
+    secp256k1_pubkey R;
+    if (!secp256k1_ec_pubkey_parse(m_ctx, &R, A, 33) ||
+        !secp256k1_ec_pubkey_tweak_add(m_ctx, &R, tweak)) {
+        return 1;
+    }
+    size_t outlen = 33;
+    secp256k1_ec_pubkey_serialize(m_ctx, out, &outlen, &R, SECP256K1_EC_COMPRESSED);
+    return 0;
+}
+
+int BSXContext::ecdh(unsigned char *out, const unsigned char *A, const unsigned char *key) const
+{
+    secp256k1_pubkey Q;
+    if (!secp256k1_ec_pubkey_parse(m_ctx, &Q, A, 33) ||
+        !secp256k1_ecdh(m_ctx, out, &Q, key, nullptr, nullptr)) {
+        return 1;
+    }
+    return 0;
+}
+
+bool BSXContext::isValidPubkey(const unsigned char *A) const
+{
+    secp256k1_pubkey P;
+    return secp256k1_ec_pubkey_parse(m_ctx, &P, A, 33) == 1;
 }
 
 int BSXContext::signECDSA(std::vector<unsigned char> &out, const unsigned char *hash,

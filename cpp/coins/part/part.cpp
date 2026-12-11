@@ -5,13 +5,18 @@
 #include "part.h"
 #include "chainparams.h"
 
+#include <BSXContext.h>
 #include <coins/btc_base/script.h>
 #include <compat/endian.h>
 #include <crypto/merkle.h>
+#include <crypto/secure_bytes.h>
 #include <crypto/util.h>
 #include <electrum.h>
+#include <util/base58.h>
+#include <util/bech32.h>
 #include <util/int.h>
 #include <util/log.h>
+#include <util/random.h>
 #include <util/str.h>
 #include <util/tinyformat.h>
 
@@ -52,6 +57,115 @@ int Interface::getScriptForPubkeyHash(std::vector<unsigned char> &script_dest,
         LOGE("getScriptForPubkeyHash invalid pubkey hash size");
         return 1;
     }
+    return 0;
+}
+
+namespace {
+// Particl Core's key/stealth.h
+constexpr unsigned char DO_STEALTH = 1;
+constexpr unsigned char DO_STEALTH_PREFIX = 2;
+constexpr size_t MIN_STEALTH_RAW_SIZE = 1 + 33 + 1 + 33 + 1 + 1;
+} // namespace
+
+int Interface::decodeStealthAddress(StealthAddress &sx, const std::string &address) const
+{
+    auto *part_params = dynamic_cast<const part::ChainParams *>(m_chain_params.get());
+    if (!part_params || part_params->m_stealth_prefix.empty()) {
+        return 1;
+    }
+    std::vector<unsigned char> raw;
+    if (DecodeBase58Check(address, raw, 256)) {
+        const auto &prefix = part_params->m_stealth_prefix;
+        if (raw.size() < prefix.size() || !std::equal(prefix.begin(), prefix.end(), raw.begin())) {
+            return 1;
+        }
+        raw.erase(raw.begin(), raw.begin() + prefix.size());
+    } else {
+        const auto dec = bech32::Decode(address);
+        if (dec.encoding == bech32::Encoding::INVALID || dec.hrp != part_params->m_stealth_hrp) {
+            return 1;
+        }
+        raw.clear();
+        if (!bech32::ConvertBits<5, 8, false>([&](unsigned char c) { raw.push_back(c); },
+                                              dec.data.begin(), dec.data.end())) {
+            return 1;
+        }
+    }
+    // As Core's IsValidStealthAddress: one spend key and at most 32 prefix bits
+    if (raw.size() < MIN_STEALTH_RAW_SIZE || raw[34] != 1) {
+        return 1;
+    }
+    const uint8_t prefix_bits = raw[69];
+    const size_t prefix_bytes = (prefix_bits + 7) / 8;
+    if (prefix_bits > 32 || raw.size() != MIN_STEALTH_RAW_SIZE + prefix_bytes) {
+        return 1;
+    }
+    std::copy(raw.begin() + 1, raw.begin() + 34, sx.m_scan_pubkey.begin());
+    std::copy(raw.begin() + 35, raw.begin() + 68, sx.m_spend_pubkey.begin());
+    sx.m_prefix_bits = prefix_bits;
+    sx.m_prefix_bitfield = 0;
+    for (size_t i = 0; i < prefix_bytes; ++i) {
+        sx.m_prefix_bitfield |= (uint32_t)raw[70 + i] << (8 * i);
+    }
+    if (!m_context->isValidPubkey(sx.m_scan_pubkey.data()) ||
+        !m_context->isValidPubkey(sx.m_spend_pubkey.data())) {
+        return 1;
+    }
+    return 0;
+}
+
+std::string Interface::sendAddressRefusal(const std::string &address) const
+{
+    StealthAddress sx;
+    return 0 == decodeStealthAddress(sx, address) ? "" : addressRefusal(address);
+}
+
+int Interface::addPaymentOutputs(bsx::Transaction &tx, const std::string &address,
+                                 int64_t value) const
+{
+    StealthAddress sx;
+    if (0 != decodeStealthAddress(sx, address)) {
+        return btc_base::Interface::addPaymentOutputs(tx, address, value);
+    }
+    // As Core's ExpandTempRecipients: pay R + H(eQ)G, and put P = eG in the data output after it
+    secure_bytes ephem(32), shared(32);
+    std::vector<unsigned char> ephem_pubkey, dest_pubkey(33), pkh, script;
+    bool made{false};
+    for (int k = 0; k < 24 && !made; ++k) {
+        if (0 != get_strong_random_bytes(ephem.data(), ephem.size())) {
+            return 1;
+        }
+        made = 0 == m_context->getPubkey(ephem_pubkey, ephem) &&
+               0 == m_context->ecdh(shared.data(), sx.m_scan_pubkey.data(), ephem.data()) &&
+               0 == m_context->tweakAddPubkey(dest_pubkey.data(), sx.m_spend_pubkey.data(),
+                                              shared.data());
+    }
+    if (!made || 0 != getPubkeyHash(pkh, dest_pubkey) || 0 != getScriptForPubkeyHash(script, pkh)) {
+        LOGE("Unable to derive the stealth payment key");
+        return 1;
+    }
+    auto payment = tx.makeOutput();
+    *payment->script() = script;
+    payment->setValue(value);
+    tx.m_vout.push_back(std::move(payment));
+
+    auto data = std::make_unique<OutputData>();
+    data->m_data.push_back(DO_STEALTH);
+    data->m_data.insert(data->m_data.end(), ephem_pubkey.begin(), ephem_pubkey.end());
+    if (sx.m_prefix_bits > 0) {
+        uint32_t prefix{0};
+        if (0 != get_strong_random_bytes((unsigned char *)&prefix, sizeof(prefix))) {
+            return 1;
+        }
+        const uint32_t mask =
+            sx.m_prefix_bits == 32 ? 0xFFFFFFFF : ((uint32_t{1} << sx.m_prefix_bits) - 1);
+        prefix = (prefix & ~mask) | (sx.m_prefix_bitfield & mask);
+        data->m_data.push_back(DO_STEALTH_PREFIX);
+        for (int i = 0; i < 4; ++i) {
+            data->m_data.push_back((unsigned char)(prefix >> (8 * i)));
+        }
+    }
+    tx.m_vout.push_back(std::move(data));
     return 0;
 }
 

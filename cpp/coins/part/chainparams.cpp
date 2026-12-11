@@ -34,6 +34,8 @@ void ChainParams::initMainnet()
     m_bech32Prefixes.resize(2);
     m_bech32Prefixes[Base58Type::PUBKEY_ADDRESS] = {'p', 'h'};
     m_bech32Prefixes[Base58Type::SCRIPT_ADDRESS] = {'p', 'r'};
+    m_stealth_prefix = {0x14};
+    m_stealth_hrp = "ps";
 
     // The best chain should have at least this much work.
     m_minimum_chainwork =
@@ -56,6 +58,8 @@ void ChainParams::initTestnet()
     m_bech32Prefixes.resize(2);
     m_bech32Prefixes[Base58Type::PUBKEY_ADDRESS] = {'t', 'p', 'h'};
     m_bech32Prefixes[Base58Type::SCRIPT_ADDRESS] = {'t', 'p', 'r'};
+    m_stealth_prefix = {0x15};
+    m_stealth_hrp = "tps";
 
     // The best chain should have at least this much work.
     m_minimum_chainwork =
@@ -83,6 +87,8 @@ void ChainParams::initRegtest()
     m_bech32Prefixes.resize(2);
     m_bech32Prefixes[Base58Type::PUBKEY_ADDRESS] = {'t', 'p', 'h'};
     m_bech32Prefixes[Base58Type::SCRIPT_ADDRESS] = {'t', 'p', 'r'};
+    m_stealth_prefix = {0x15};
+    m_stealth_hrp = "tps";
 }
 
 } // namespace part

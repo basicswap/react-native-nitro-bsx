@@ -209,6 +209,20 @@ std::string CoinInterface::addressRefusal(const std::string &address) const
     return 0 == decodeAddress(address_type, address_data, address) ? "" : "invalid";
 }
 
+int CoinInterface::addPaymentOutputs(bsx::Transaction &tx, const std::string &address,
+                                     int64_t value) const
+{
+    std::vector<unsigned char> script;
+    if (0 != getScriptForAddress(script, address)) {
+        return 1;
+    }
+    auto txout = tx.makeOutput();
+    *txout->script() = script;
+    txout->setValue(value);
+    tx.m_vout.push_back(std::move(txout));
+    return 0;
+}
+
 int CoinInterface::getTxid(std::vector<unsigned char> &txid, std::vector<unsigned char> &tx_data,
                            bool allow_witness)
 {

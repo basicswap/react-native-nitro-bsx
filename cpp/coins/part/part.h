@@ -12,6 +12,13 @@
 namespace bsx {
 namespace part {
 
+struct StealthAddress {
+    std::array<unsigned char, 33> m_scan_pubkey{};
+    std::array<unsigned char, 33> m_spend_pubkey{};
+    uint8_t m_prefix_bits{0};
+    uint32_t m_prefix_bitfield{0};
+};
+
 struct StakeRejection {
     int height{-1};
     uint256 block_hash;
@@ -61,6 +68,10 @@ class Interface : public btc_base::Interface {
     int getPubkeyHashFromScript(std::vector<unsigned char> &pkh,
                                 const std::vector<unsigned char> &script) const override;
     uint32_t accountPurpose() const override { return 44; }
+    std::string sendAddressRefusal(const std::string &address) const override;
+    int addPaymentOutputs(bsx::Transaction &tx, const std::string &address,
+                          int64_t value) const override;
+    int decodeStealthAddress(StealthAddress &sx, const std::string &address) const;
 
     int getSignatureHash(unsigned char *out, const std::vector<unsigned char> &prevout_script,
                          const bsx::Transaction *ptx, unsigned int input_n, int hash_type,

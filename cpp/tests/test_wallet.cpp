@@ -2964,6 +2964,7 @@ MunitResult test_wallet_account_send(const MunitParameter params[], void *data)
     munit_assert_int(nextChange(), ==, next_change);
     int64_t planned_fee{0};
     munit_assert(0 == ci->amountFromString(planned_fee, planned["fee"].get<std::string>()));
+    munit_assert(planned["amount"] == ci->formatAmount(30000));
 
     // Change below dust goes to the fee; a fee rate of the caller's own
     bsx::WalletSendOptions dusty = dry;
@@ -2985,6 +2986,7 @@ MunitResult test_wallet_account_send(const MunitParameter params[], void *data)
     // The largest output pays, its change on the change chain; the fee covers the signed size
     munit_assert(0 == module.sendFromWallet(jr, options));
     munit_assert(jr["fee"] == planned["fee"]);
+    munit_assert(jr["amount"] == ci->formatAmount(30000));
     std::vector<unsigned char> send_txid;
     munit_assert(0 == bsx::decode_hex(send_txid, jr["txid"].get<std::string>()));
     munit_assert_int(nextChange(), ==, next_change + 1);
@@ -3111,6 +3113,7 @@ MunitResult test_wallet_account_send(const MunitParameter params[], void *data)
     munit_assert(0 == module.sendFromWallet(jr, subtract));
     int64_t subtract_fee{0};
     munit_assert(0 == ci->amountFromString(subtract_fee, jr["fee"].get<std::string>()));
+    munit_assert(jr["amount"] == ci->formatAmount(20000 - subtract_fee));
     munit_assert((destValue(broadcastSent(server, *ci, jr["txid"].get<std::string>())) ==
                   std::make_pair(20000 - subtract_fee, size_t{1})));
     std::vector<unsigned char> subtract_txid;
@@ -3133,6 +3136,7 @@ MunitResult test_wallet_account_send(const MunitParameter params[], void *data)
     munit_assert(0 == module.sendFromWallet(jr, all));
     int64_t all_fee{0};
     munit_assert(0 == ci->amountFromString(all_fee, jr["fee"].get<std::string>()));
+    munit_assert(jr["amount"] == ci->formatAmount(30000 - all_fee));
     munit_assert((destValue(broadcastSent(server, *ci, jr["txid"].get<std::string>())) ==
                   std::make_pair(30000 - all_fee, size_t{2})));
     client->stop();
