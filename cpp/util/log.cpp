@@ -4,6 +4,7 @@
 
 #include "log.h"
 #include "mutex.h"
+#include "str.h"
 #include <atomic>
 #include <cstdarg>
 #include <ctime>
@@ -11,6 +12,7 @@
 namespace bsx {
 
 static std::atomic<int> g_log_level{LOG_DEBUG};
+static std::atomic<bool> g_log_utc{false};
 static BSX_MUTEX g_log_mutex;
 static FILE *g_log_stream GUARDED_BY(g_log_mutex) = stdout;
 static bool g_log_owned GUARDED_BY(g_log_mutex) = false;
@@ -20,6 +22,8 @@ static int64_t g_log_max_bytes GUARDED_BY(g_log_mutex) = 0;
 static int g_log_max_files GUARDED_BY(g_log_mutex) = 1;
 
 void SetLogLevel(int log_level) { g_log_level = log_level; }
+
+void SetLogUtcTimes(bool utc) { g_log_utc = utc; }
 
 static void closeOwnedStream() REQUIRES(g_log_mutex)
 {
@@ -58,13 +62,15 @@ int SetLogFile(const std::string &path, int64_t max_bytes, int max_files)
 
 static void writeLine(int log_level, const char *message) REQUIRES(g_log_mutex)
 {
+    const time_t now = time(NULL);
+    const std::string at = g_log_utc ? unix_to_iso(now) + "Z" : std::to_string((long long)now);
     const int written = fprintf(g_log_stream,
-                                log_level == LOG_DEBUG     ? "%lld - Debug: %s\n"
-                                : log_level == LOG_INFO    ? "%lld - Info: %s\n"
-                                : log_level == LOG_WARNING ? "%lld - Warning: %s\n"
-                                : log_level == LOG_ERROR   ? "%lld - Error: %s\n"
-                                                           : "%lld - Unknown: %s\n",
-                                (long long)time(NULL), message);
+                                log_level == LOG_DEBUG     ? "%s - Debug: %s\n"
+                                : log_level == LOG_INFO    ? "%s - Info: %s\n"
+                                : log_level == LOG_WARNING ? "%s - Warning: %s\n"
+                                : log_level == LOG_ERROR   ? "%s - Error: %s\n"
+                                                           : "%s - Unknown: %s\n",
+                                at.c_str(), message);
     fflush(g_log_stream);
     if (written > 0) {
         g_log_bytes += written;

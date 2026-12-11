@@ -29,6 +29,8 @@ void SetLogLevel(int log_level);
 void SetLogStream(FILE *stream);
 // Appends to path; past max_bytes (0: never) it becomes <name>_01<ext> and so on, max_files in all.
 int SetLogFile(const std::string &path, int64_t max_bytes, int max_files);
+// Lines start with the UTC time, as 2026-12-11T07:27:43Z, instead of unix seconds.
+void SetLogUtcTimes(bool utc);
 } // namespace bsx
 #define LOGD(...) bsx::Log(bsx::LOG_DEBUG, __VA_ARGS__)
 #define LOGI(...) bsx::Log(bsx::LOG_INFO, __VA_ARGS__)
