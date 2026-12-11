@@ -46,6 +46,9 @@ XE_API int xe_wallet_history(xe_engine *engine, const unsigned char *wallet, siz
 XE_API int xe_refresh_tip(xe_engine *engine, char **error);
 XE_API int xe_status(xe_engine *engine, char **json);
 XE_API int xe_rekey(xe_engine *engine, const char *password, size_t password_len, char **error);
+// Sets msg[0:8] as smsg::setPow on its default threads: 0 set, 1 bad input, 2 aborted, 3 none
+XE_API int xe_smsg_set_pow(unsigned char *msg, size_t msg_len, uint32_t compact_target,
+                           const int *abort);
 XE_API void xe_free(char *str);
 
 #ifdef __cplusplus

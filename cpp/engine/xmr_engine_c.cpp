@@ -4,6 +4,7 @@
 
 #include "engine/xmr_engine_c.h"
 #include "engine/xmr_engine.h"
+#include "smsg_pow.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -269,6 +270,15 @@ int xe_rekey(xe_engine *engine, const char *password, size_t password_len, char 
         return 0;
     } catch (const std::exception &e) {
         return fail(error, e.what());
+    }
+}
+
+int xe_smsg_set_pow(unsigned char *msg, size_t msg_len, uint32_t compact_target, const int *abort)
+{
+    try {
+        return bsx::smsg::setPow(msg, msg_len, compact_target, abort);
+    } catch (const std::exception &) {
+        return 1;
     }
 }
 

@@ -29,6 +29,7 @@ set(test_source_files
     test_nostr.cpp
     test_other.cpp
     test_smsg.cpp
+    test_smsg_pow.cpp
     test_litecoin.cpp
     test_primitives.cpp
     test_coins_interface.cpp

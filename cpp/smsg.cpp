@@ -4,13 +4,12 @@
 
 #include "smsg.h"
 #include "BSXContext.h"
-#include "arith_uint256.h"
 #include "crypto/aes.h"
 #include "crypto/common.h"
 #include "crypto/ripemd160.h"
 #include "crypto/util.h"
+#include "smsg_pow.h"
 #include "support/allocators/secure.h"
-#include "uint256.h"
 #include "util/log.h"
 #include "util/str.h"
 #include <compat/endian.h>
@@ -106,24 +105,6 @@ static void headerMac(unsigned char *out, const unsigned char *key_m, const unsi
     secp256k1_hmac_sha256_write_(&hmac, msg + SMSG_VERSION_OFS, SMSG_MAC_OFS - SMSG_VERSION_OFS);
     secp256k1_hmac_sha256_write_(&hmac, msg + SMSG_MAC_OFS + 32, msg_len - SMSG_MAC_OFS - 32);
     secp256k1_hmac_sha256_finalize_(&hmac, out);
-}
-
-int getPOWHash(unsigned char *out, const unsigned char *msg, size_t msg_len)
-{
-    if (msg_len <= 4) {
-        return 1;
-    }
-    unsigned char iv[32];
-    unsigned char *nonce = out + 4;
-    for (int i = 0; i < 32; i += 4) {
-        memcpy(iv + i, nonce, 4);
-    }
-    secp256k1_hmac_sha256 hmac;
-    secp256k1_hmac_sha256_initialize_(&hmac, iv, 32);
-    secp256k1_hmac_sha256_write_(&hmac, msg + 4, msg_len - 4);
-    secp256k1_hmac_sha256_finalize_(&hmac, out);
-
-    return 0;
 }
 
 int getTimestamp(int64_t &out, const unsigned char *msg, size_t msg_len)
@@ -313,23 +294,9 @@ int encrypt(std::vector<unsigned char> &out, std::span<const unsigned char> key_
     memput_uint32_le(&out[o + 32], ciphertext_size);
     headerMac(out.data() + o, m, out.data(), out.size());
 
-    uint256 hash;
-    arith_uint256 target;
-    target.SetCompact(options->difficulty_target);
-
-    for (;;) {
-        getPOWHash(hash.data(), out.data(), out.size());
-        memcpy(out.data(), hash.data(), 4);
-        if (UintToArith256(hash) <= target) {
-            break;
-        }
-        uint32_t nonce = ReadLE32(out.data() + 4);
-        nonce++;
-        if (nonce >= 0xFFFFFFFFU) {
-            LOGE("smsg_encrypt: Failed to find pow hash.");
-            return 3;
-        }
-        memput_uint32_le(out.data() + 4, nonce);
+    if (0 != setPow(out.data(), out.size(), options->difficulty_target)) {
+        LOGE("smsg_encrypt: Failed to find pow hash.");
+        return 3;
     }
 
     return 0;

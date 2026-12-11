@@ -72,6 +72,25 @@ jobs:
       - name: Run secp256k1's tests
         run: ctest --test-dir build/cpp-tests/contrib/secp256k1 -j "$(nproc)" --output-on-failure
 
+  test-cpp-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install libc++
+        run: sudo apt-get update && sudo apt-get install -y libc++-dev libc++abi-dev
+
+      - name: Build the core's tests
+        run: |
+          cmake -S cpp -B build/cpp-tests -DBUILD_STANDALONE=ON -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-Werror=thread-safety
+          cmake --build build/cpp-tests -j "$(nproc)" --target test_mbsx
+
+      # Every SMSG pow path the CPU has: ARM SHA and NEON
+      - name: Run the SMSG tests
+        run: build/cpp-tests/tests/test_mbsx network/smsg
+
   test-engine:
     runs-on: ubuntu-latest
     steps:

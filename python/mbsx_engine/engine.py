@@ -6,6 +6,7 @@ import ctypes
 import json
 import os
 import sys
+import threading
 
 LIB_NAME = (
     "libmbsx_xmr_engine.dylib" if sys.platform == "darwin" else "libmbsx_xmr_engine.so"
@@ -86,12 +87,47 @@ def loadLibrary(lib_path: str | None = None) -> ctypes.CDLL:
         "xe_status": [handle, out],
         "xe_rekey": [handle, ctypes.c_char_p, ctypes.c_size_t, out],
         "xe_free": [ctypes.c_void_p],
+        "xe_smsg_set_pow": [
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_int),
+        ],
     }
     for name, argtypes in signatures.items():
         fn = getattr(lib, name)
         fn.argtypes = argtypes
         fn.restype = None if name in ("xe_close", "xe_free") else ctypes.c_int
     return lib
+
+
+SMSG_POW_ERRORS = {1: "bad input", 2: "stopped", 3: "no nonce meets the target"}
+
+
+def smsgSetPow(lib: ctypes.CDLL, smsg: bytes, compact_target: int, abort=None) -> bytes:
+    """smsg with its PoW hash and lowest nonce set by the engine's threads; abort, a
+    threading.Event, stops it."""
+    buf = ctypes.create_string_buffer(smsg, len(smsg))
+    flag = ctypes.c_int(1 if abort is not None and abort.is_set() else 0)
+    result: dict = {}
+
+    def run() -> None:
+        result["rv"] = lib.xe_smsg_set_pow(
+            buf, len(smsg), compact_target, ctypes.byref(flag)
+        )
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    while True:
+        worker.join(0.1)
+        if not worker.is_alive():
+            break
+        if abort is not None and abort.is_set():
+            flag.value = 1
+    rv: int = result.get("rv", 1)
+    if rv != 0:
+        raise EngineError(f"xe_smsg_set_pow: {SMSG_POW_ERRORS.get(rv, rv)}")
+    return buf.raw
 
 
 class XmrEngine:

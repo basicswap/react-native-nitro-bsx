@@ -114,6 +114,7 @@ set(cpp_source_files
     crypto/ripemd160.cpp
     crypto/scrypt.cpp
     crypto/sealed_key.cpp
+    crypto/sha256.cpp
     crypto/sha512.cpp
     crypto/util.cpp
     electrum.cpp
@@ -136,6 +137,7 @@ set(cpp_source_files
     node_client.cpp
     schema.cpp
     smsg.cpp
+    smsg_pow.cpp
     support/cleanse.cpp
     support/lockedpool.cpp
     uint256.cpp

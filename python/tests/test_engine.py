@@ -2,14 +2,17 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
+import hmac
 import os
 import signal
 import sqlite3
+import threading
 import time
 
 import pytest
 
 from mbsx_engine import EngineError, EngineProcess, XmrEngine
+from mbsx_engine.engine import loadLibrary, smsgSetPow
 
 PLAIN_HEADER = b"SQLite format 3\x00"
 VIEW_KEY = bytes(range(1, 33))
@@ -258,3 +261,37 @@ def test_a_lock_sweep_needs_the_watch_and_its_spend_key(tmp_path):
     engine.dropSweep(b"bid one")
     engine.refreshTip()
     engine.close()
+
+
+def powMessage(size: int) -> bytes:
+    return bytes(8) + bytes((i * 131 + 7) & 0xFF for i in range(8, size))
+
+
+def powValue(msg: bytes) -> int:
+    # As Particl checks it: keyed by the message's own nonce, over msg[4:]
+    return int.from_bytes(hmac.new(msg[4:8] * 8, msg[4:], "sha256").digest(), "little")
+
+
+def test_smsg_pow_sets_the_lowest_nonce_meeting_the_target():
+    compact = 0x1F03FFFF
+    target = (compact & 0x7FFFFF) << (8 * ((compact >> 24) - 3))
+    msg = smsgSetPow(loadLibrary(), powMessage(2000), compact)
+    nonce = int.from_bytes(msg[4:8], "little")
+    assert powValue(msg) <= target
+    assert msg[:4] == powValue(msg).to_bytes(32, "little")[:4]
+    for n in range(nonce):
+        assert powValue(msg[:4] + n.to_bytes(4, "little") + msg[8:]) > target
+
+
+def test_smsg_pow_stops_on_abort():
+    stop = threading.Event()
+    threading.Timer(0.2, stop.set).start()
+    with pytest.raises(EngineError, match="stopped"):
+        smsgSetPow(loadLibrary(), powMessage(2000), 0x1B00FFFF, stop)
+    with pytest.raises(EngineError, match="stopped"):
+        smsgSetPow(loadLibrary(), powMessage(300), 0x2000FFFF, stop)
+
+
+def test_smsg_pow_refuses_a_zero_target():
+    with pytest.raises(EngineError, match="bad input"):
+        smsgSetPow(loadLibrary(), powMessage(300), 0)
