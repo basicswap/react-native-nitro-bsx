@@ -61,9 +61,9 @@ int Interface::getScriptForPubkeyHash(std::vector<unsigned char> &script_dest,
 }
 
 namespace {
-// Particl Core's key/stealth.h
-constexpr unsigned char DO_STEALTH = 1;
-constexpr unsigned char DO_STEALTH_PREFIX = 2;
+// Particl Core's DataOutputTypes, primitives/transaction.h
+constexpr unsigned char DO_STEALTH = 3;
+constexpr unsigned char DO_STEALTH_PREFIX = 4;
 constexpr size_t MIN_STEALTH_RAW_SIZE = 1 + 33 + 1 + 33 + 1 + 1;
 } // namespace
 

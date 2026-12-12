@@ -1351,7 +1351,8 @@ MunitResult test_part_stealth_send(const MunitParameter params[], void *data)
         munit_assert(stealth != nullptr);
         const auto &d = stealth->m_data;
         munit_assert_size(d.size(), ==, c.prefix_bits > 0 ? 39 : 34);
-        munit_assert_int(d[0], ==, 1);
+        // Core's DO_STEALTH and DO_STEALTH_PREFIX, primitives/transaction.h
+        munit_assert_int(d[0], ==, 3);
 
         // The receiver's key, as Core's StealthSecretSpend: f + H(dP)
         unsigned char shared[32], receive_secret[32];
@@ -1365,7 +1366,7 @@ MunitResult test_part_stealth_send(const MunitParameter params[], void *data)
         munit_assert(*tx->m_vout[0]->script() == script);
 
         if (c.prefix_bits > 0) {
-            munit_assert_int(d[34], ==, 2);
+            munit_assert_int(d[34], ==, 4);
             const uint32_t prefix = (uint32_t)d[35] | (uint32_t)d[36] << 8 | (uint32_t)d[37] << 16 |
                                     (uint32_t)d[38] << 24;
             const uint32_t mask =
