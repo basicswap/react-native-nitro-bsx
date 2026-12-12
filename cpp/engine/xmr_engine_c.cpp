@@ -237,6 +237,39 @@ int xe_drop_sweep(xe_engine *engine, const unsigned char *key, size_t key_len, c
     }
 }
 
+int xe_fund_locks(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                  const char *request_json, char **json, char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 != engine->m_engine->fundLocks(out, bytes(wallet, wallet_len),
+                                             nlohmann::json::parse(request_json), message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_lock_funding(xe_engine *engine, const unsigned char *key, size_t key_len, char **json,
+                    char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 != engine->m_engine->lockFunding(out, bytes(key, key_len), message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
 int xe_refresh_tip(xe_engine *engine, char **error)
 {
     try {

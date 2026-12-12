@@ -11,6 +11,7 @@
 #include "wallet/xmr/chain.h"
 
 #include <algorithm>
+#include <limits>
 #include <map>
 
 namespace bsx {
@@ -463,34 +464,11 @@ int AccountWallet::send(nlohmann::json &jr, ViewKeyChain &chain, const std::stri
         fee = (int64_t)estimate;
         return true;
     };
-    uint64_t fractional{0};
-    if (0 != chain.fractionalThreshold(fractional, priority)) {
-        return fail(strprintf("No %s fee estimate yet", m_ci.coinTicker()));
-    }
-    std::set<OutPoint> held;
-    for (const auto &[key, s] : m_sends) {
-        for (const auto &part : s.m_parts) {
-            if (part.m_stage < Part::Stages::SENT) {
-                held.insert(part.m_inputs.begin(), part.m_inputs.end());
-            }
-        }
-    }
     std::vector<const XmrWalletOutput *> spendable;
     int64_t available{0};
-    for (const auto &o : m_outputs) {
-        const OutPoint outpoint{o.m_txid, o.m_txout_n};
-        if (o.m_spend_txid.empty() && m_spendable.count(outpoint) && !held.count(outpoint)) {
-            available += o.m_amount;
-            // As wallet2, leaving out what costs more to spend than it's worth
-            if ((uint64_t)o.m_amount >= fractional) {
-                spendable.push_back(&o);
-            }
-        }
+    if (0 != unheldOutputs(spendable, available, chain, priority)) {
+        return fail(strprintf("No %s fee estimate yet", m_ci.coinTicker()));
     }
-    std::stable_sort(spendable.begin(), spendable.end(),
-                     [](const XmrWalletOutput *a, const XmrWalletOutput *b) {
-                         return a->m_amount > b->m_amount;
-                     });
 
     // As wallet2's create_transactions_2 and _from: a tx takes inputs until it pays what's left
     // or reaches the weight target, then the next tx goes on
@@ -596,12 +574,264 @@ int AccountWallet::send(nlohmann::json &jr, ViewKeyChain &chain, const std::stri
     return 0;
 }
 
+int AccountWallet::unheldOutputs(std::vector<const XmrWalletOutput *> &spendable,
+                                 int64_t &available, ViewKeyChain &chain, uint32_t priority) const
+{
+    uint64_t fractional{0};
+    if (0 != chain.fractionalThreshold(fractional, priority)) {
+        return 1;
+    }
+    std::set<OutPoint> held;
+    for (const auto &[key, s] : m_sends) {
+        for (const auto &part : s.m_parts) {
+            if (part.m_stage < Part::Stages::SENT ||
+                (s.m_keep && part.m_stage == Part::Stages::FAILED)) {
+                held.insert(part.m_inputs.begin(), part.m_inputs.end());
+            }
+        }
+    }
+    spendable.clear();
+    available = 0;
+    for (const auto &o : m_outputs) {
+        const OutPoint outpoint{o.m_txid, o.m_txout_n};
+        if (o.m_spend_txid.empty() && m_spendable.count(outpoint) && !held.count(outpoint)) {
+            available += o.m_amount;
+            // As wallet2, leaving out what costs more to spend than it's worth
+            if ((uint64_t)o.m_amount >= fractional) {
+                spendable.push_back(&o);
+            }
+        }
+    }
+    std::stable_sort(spendable.begin(), spendable.end(),
+                     [](const XmrWalletOutput *a, const XmrWalletOutput *b) {
+                         return a->m_amount > b->m_amount;
+                     });
+    return 0;
+}
+
+int AccountWallet::sendOneTx(nlohmann::json &jr, int64_t &key, ViewKeyChain &chain,
+                             const std::vector<std::pair<std::string, int64_t>> &payments,
+                             uint32_t priority, const std::vector<OutPoint> &required)
+{
+    const auto fail = [&](const std::string &error) {
+        jr = {{"error", error}};
+        return 1;
+    };
+    if (!m_watching) {
+        return fail(strprintf("The %s wallet isn't scanning yet", m_ci.coinTicker()));
+    }
+    if (payments.empty()) {
+        return fail("No payments");
+    }
+    if (priority > 4) {
+        return fail("The priority must be 1 to 4, or 0 for the wallet's choice");
+    }
+    std::vector<std::pair<std::vector<unsigned char>, uint64_t>> dests;
+    int64_t total{0};
+    for (const auto &[address, amount] : payments) {
+        std::vector<unsigned char> dest;
+        if (0 != m_ci.getScriptForAddress(dest, address)) {
+            return fail("Invalid address " + address);
+        }
+        if (amount <= 0 || amount > std::numeric_limits<int64_t>::max() / 2 - total) {
+            return fail("Each amount must be above zero");
+        }
+        total += amount;
+        dests.emplace_back(std::move(dest), (uint64_t)amount);
+    }
+    std::vector<const XmrWalletOutput *> spendable;
+    int64_t available{0};
+    if (0 != unheldOutputs(spendable, available, chain, priority)) {
+        return fail(strprintf("No %s fee estimate yet", m_ci.coinTicker()));
+    }
+    // With change. As send's plan: inputs go in until they cover it or the tx reaches the weight
+    // target, past which send would start another tx
+    const size_t n_outputs = dests.size() + 1;
+    std::vector<const XmrWalletOutput *> inputs;
+    int64_t sum{0}, fee{0};
+    bool covered{false};
+    const auto take = [&](const XmrWalletOutput *o) {
+        inputs.push_back(o);
+        sum += o->m_amount;
+        uint64_t estimate{0};
+        if (0 != chain.estimateFee(estimate, inputs.size(), n_outputs, priority)) {
+            return false;
+        }
+        fee = (int64_t)estimate;
+        covered = sum >= total + fee;
+        return true;
+    };
+    for (const auto &outpoint : required) {
+        const auto o = std::find_if(m_outputs.begin(), m_outputs.end(), [&](const auto &output) {
+            return output.m_txid == outpoint.first && output.m_txout_n == outpoint.second;
+        });
+        if (o == m_outputs.end() || !o->m_spend_txid.empty()) {
+            return fail("An input of the tx it replaces is spent or unknown: " +
+                        hex_str(outpoint.first) + ":" + std::to_string(outpoint.second));
+        }
+        if (!take(&*o)) {
+            return fail(strprintf("No %s fee estimate yet", m_ci.coinTicker()));
+        }
+    }
+    for (const auto *o : spendable) {
+        if (covered) {
+            break;
+        }
+        if (estimateTxWeight(inputs.size(), n_outputs, 0) >= m_tx_weight_target) {
+            return fail("The payments need more than one tx");
+        }
+        if (std::find(required.begin(), required.end(), OutPoint{o->m_txid, o->m_txout_n}) !=
+            required.end()) {
+            continue;
+        }
+        if (!take(o)) {
+            return fail(strprintf("No %s fee estimate yet", m_ci.coinTicker()));
+        }
+    }
+    if (!covered && !inputs.empty() &&
+        estimateTxWeight(inputs.size(), n_outputs, 0) >= m_tx_weight_target) {
+        return fail("The payments need more than one tx");
+    }
+    if (!covered) {
+        return fail(strprintf("Insufficient funds: %s %s spendable", m_ci.formatAmount(available),
+                              m_ci.coinTicker()));
+    }
+    Send send;
+    send.m_address = payments[0].first;
+    send.m_numbered = false;
+    send.m_hold = true;
+    send.m_keep = true;
+    Part part;
+    part.m_id = m_next_id();
+    part.m_spend.m_source = m_watch_id;
+    for (const auto *o : inputs) {
+        part.m_inputs.emplace_back(o->m_txid, o->m_txout_n);
+        part.m_spend.m_inputs.emplace_back(o->m_txid, (uint32_t)o->m_txout_n);
+    }
+    part.m_spend.m_dest = dests[0].first;
+    part.m_spend.m_amount = dests[0].second;
+    part.m_spend.m_outputs.assign(dests.begin() + 1, dests.end());
+    part.m_spend.m_priority = priority;
+    if (0 != chain.startSpend(part.m_id, part.m_spend)) {
+        chain.forget(part.m_id);
+        return fail("Unable to start the send");
+    }
+    key = part.m_id;
+    LOGI("%s wallet: building one tx paying %s to %d destinations", m_ci.coinTicker(),
+         m_ci.formatAmount(total).c_str(), (int)dests.size());
+    send.m_parts.push_back(std::move(part));
+    m_sends[key] = std::move(send);
+    jr = {{"fee", m_ci.formatAmount(fee)},
+          {"change", m_ci.formatAmount(sum - total - fee)},
+          {"amount", m_ci.formatAmount(total)}};
+    return 0;
+}
+
+int AccountWallet::resumeSend(int64_t &key, const std::string &address,
+                              const std::vector<unsigned char> &txid,
+                              const std::vector<unsigned char> &tx_data,
+                              const std::vector<OutPoint> &inputs, int64_t amount, int64_t fee)
+{
+    if (txid.size() != 32 || tx_data.empty() || inputs.empty()) {
+        return 1;
+    }
+    for (auto &[k, send] : m_sends) {
+        for (auto &part : send.m_parts) {
+            if (part.m_txid != txid) {
+                continue;
+            }
+            send.m_keep = true;
+            send.m_hold = false;
+            if (part.m_stage == Part::Stages::FAILED) {
+                part.m_stage = Part::Stages::BUILT;
+                part.m_tx_data = tx_data;
+                part.m_unseen_at = -1;
+                part.m_error.clear();
+            }
+            key = k;
+            return 0;
+        }
+    }
+    Send send;
+    send.m_address = address;
+    send.m_numbered = false;
+    send.m_keep = true;
+    Part part;
+    part.m_stage = Part::Stages::BUILT;
+    part.m_id = m_next_id();
+    part.m_txid = txid;
+    part.m_tx_data = tx_data;
+    part.m_inputs = inputs;
+    part.m_amount = (uint64_t)amount;
+    part.m_fee = (uint64_t)fee;
+    key = part.m_id;
+    send.m_parts.push_back(std::move(part));
+    m_sends[key] = std::move(send);
+    LOGI("%s wallet: sending %s again", m_ci.coinTicker(), hex_str(txid).c_str());
+    return 0;
+}
+
+int AccountWallet::sendState(nlohmann::json &out, int64_t key) const
+{
+    static const char *const STAGES[] = {"waiting", "building", "built", "sending",
+                                         "sent",    "mined",    "failed"};
+    const auto it = m_sends.find(key);
+    if (it == m_sends.end() || it->second.m_parts.size() != 1) {
+        return 1;
+    }
+    const Part &part = it->second.m_parts[0];
+    nlohmann::json inputs = nlohmann::json::array();
+    for (const auto &[txid, n] : part.m_inputs) {
+        inputs.push_back({hex_str(txid), n});
+    }
+    out = {{"state", STAGES[(int)part.m_stage]},
+           {"txid", hex_str(part.m_txid)},
+           {"tx", hex_str(part.m_tx_data)},
+           {"inputs", inputs},
+           {"amount", part.m_amount},
+           {"fee", part.m_fee},
+           {"error", part.m_error}};
+    return 0;
+}
+
+int AccountWallet::releaseSend(int64_t key)
+{
+    const auto it = m_sends.find(key);
+    if (it == m_sends.end()) {
+        return 1;
+    }
+    it->second.m_hold = false;
+    return 0;
+}
+
+void AccountWallet::dropSend(ViewKeyChain &chain, int64_t key)
+{
+    const auto it = m_sends.find(key);
+    if (it == m_sends.end()) {
+        return;
+    }
+    if (it->second.m_hold) {
+        for (const auto &part : it->second.m_parts) {
+            chain.forget(part.m_id);
+        }
+        m_sends.erase(it);
+        return;
+    }
+    it->second.m_keep = false;
+}
+
 void AccountWallet::trackPending(ViewKeyChain &chain)
 {
     std::map<std::vector<unsigned char>, std::vector<OutPoint>> pending;
     for (const auto &o : m_outputs) {
         if (o.m_spend_height == PENDING_HEIGHT && !o.m_spend_txid.empty()) {
             pending[o.m_spend_txid].emplace_back(o.m_txid, o.m_txout_n);
+        }
+    }
+    // A resumed send already follows its tx
+    for (const auto &[k, send] : m_sends) {
+        for (const auto &part : send.m_parts) {
+            pending.erase(part.m_txid);
         }
     }
     for (auto &[txid, inputs] : pending) {
@@ -647,10 +877,9 @@ void AccountWallet::failPart(ViewKeyChain &chain, Send &send, size_t index,
             continue;
         }
         part.m_stage = Part::Stages::FAILED;
+        part.m_error = i == index ? error : strprintf("Cancelled: part %d failed", (int)index + 1);
         chain.forget(part.m_id);
-        partEvent(send, i,
-                  {{"error",
-                    i == index ? error : strprintf("Cancelled: part %d failed", (int)index + 1)}});
+        partEvent(send, i, {{"error", part.m_error}});
     }
 }
 
@@ -708,7 +937,7 @@ int AccountWallet::stepSends(ViewKeyChain &chain, int64_t now)
         });
         for (size_t i = 0; i < parts.size(); ++i) {
             Part &part = parts[i];
-            if (part.m_stage == Part::Stages::BUILT && all_built &&
+            if (part.m_stage == Part::Stages::BUILT && all_built && !send.m_hold &&
                 (i == 0 || parts[i - 1].m_stage == Part::Stages::SENT ||
                  parts[i - 1].m_stage == Part::Stages::MINED)) {
                 chain.sendTx(part.m_id, part.m_txid, part.m_tx_data);
@@ -742,11 +971,12 @@ int AccountWallet::stepSends(ViewKeyChain &chain, int64_t now)
                     strprintf("The send %s left the daemons' pools unmined", hex_str(part.m_txid));
                 LOGW("%s wallet: %s", m_ci.coinTicker(), error.c_str());
                 part.m_stage = Part::Stages::FAILED;
+                part.m_error = error;
                 chain.forget(part.m_id);
                 partEvent(send, i, {{"error", error}});
             }
         }
-        if (std::all_of(parts.begin(), parts.end(), [](const Part &p) {
+        if (!send.m_keep && std::all_of(parts.begin(), parts.end(), [](const Part &p) {
                 return p.m_stage == Part::Stages::MINED || p.m_stage == Part::Stages::FAILED;
             })) {
             it = m_sends.erase(it);

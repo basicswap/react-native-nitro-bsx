@@ -19,6 +19,8 @@ CALLS = (
     "walletInfo",
     "walletAddress",
     "walletHistory",
+    "fundLocks",
+    "lockFunding",
     "refreshTip",
     "status",
     "rekey",
@@ -172,6 +174,18 @@ class EngineProcess:
 
     def walletHistory(self, wallet: bytes) -> list:
         return self._call("walletHistory", wallet)
+
+    def fundLocks(
+        self,
+        wallet: bytes,
+        locks: list[dict],
+        outputs: list[dict] | None = None,
+        priority: int = 0,
+    ) -> dict:
+        return self._call("fundLocks", wallet, locks, outputs, priority)
+
+    def lockFunding(self, key: bytes) -> dict:
+        return self._call("lockFunding", key)
 
     def refreshTip(self) -> None:
         self._call("refreshTip")

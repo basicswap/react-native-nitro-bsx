@@ -30,6 +30,7 @@ namespace xmr {
 // The module's own Monero wallet, and the engine's; each call takes the store's lock held
 class AccountWallet {
   public:
+    using OutPoint = std::pair<std::vector<unsigned char>, int>;
     static constexpr uint32_t DEFAULT_GAP_LIMIT{64};
     // A restart scans again from this far below the height last scanned, for a reorg
     static constexpr int64_t RESCAN_DEPTH{10};
@@ -66,11 +67,26 @@ class AccountWallet {
              bool subtract_fee, bool spend_all, uint32_t priority, bool dry_run)
         REQUIRES(m_store->m_mtx);
     std::vector<nlohmann::json> takeSendEvents() { return std::exchange(m_send_events, {}); }
+    // One tx paying each (address, amount), refused if it needs more than one. Once built it waits
+    // for releaseSend, so the caller can store it first, and it stays for sendState until dropSend.
+    // It spends every one of required, as a tx replacing another must, so only one is ever mined.
+    int sendOneTx(nlohmann::json &jr, int64_t &key, ViewKeyChain &chain,
+                  const std::vector<std::pair<std::string, int64_t>> &payments, uint32_t priority,
+                  const std::vector<OutPoint> &required = {}) REQUIRES(m_store->m_mtx);
+    // A tx from sendOneTx stored before a restart, or one that failed, sent again as built; its
+    // inputs stay held while it goes
+    int resumeSend(int64_t &key, const std::string &address, const std::vector<unsigned char> &txid,
+                   const std::vector<unsigned char> &tx_data, const std::vector<OutPoint> &inputs,
+                   int64_t amount, int64_t fee) REQUIRES(m_store->m_mtx);
+    // "state": waiting, building, built, sending, sent, mined or failed; amounts in atomic units
+    int sendState(nlohmann::json &out, int64_t key) const;
+    int releaseSend(int64_t key);
+    // A send never released is forgotten; one released goes on as any other send
+    void dropSend(ViewKeyChain &chain, int64_t key);
 
     uint64_t m_tx_weight_target{txWeightTarget()};
 
   private:
-    using OutPoint = std::pair<std::vector<unsigned char>, int>;
     // One tx of a send; a send's parts are all built before the first is sent, then sent in turn
     struct Part {
         enum class Stages { WAITING, BUILDING, BUILT, SENDING, SENT, MINED, FAILED };
@@ -83,6 +99,7 @@ class AccountWallet {
         uint64_t m_fee{0};
         // The height enough daemons were first found without it, or -1
         int64_t m_unseen_at{-1};
+        std::string m_error;
     };
     struct Send {
         std::string m_address;
@@ -92,9 +109,16 @@ class AccountWallet {
         uint64_t m_total{0};
         // Followed again after a restart, its part in a send no longer known
         bool m_numbered{true};
+        // Built but not sent until releaseSend
+        bool m_hold{false};
+        // Kept once mined or failed, until dropSend; failed, it still holds its inputs
+        bool m_keep{false};
     };
 
     int load() REQUIRES(m_store->m_mtx);
+    // Unspent outputs no send holds; those worth spending at priority, largest first, in spendable
+    int unheldOutputs(std::vector<const XmrWalletOutput *> &spendable, int64_t &available,
+                      ViewKeyChain &chain, uint32_t priority) const;
     int findStart(ViewKeyChain &chain, int64_t now) REQUIRES(m_store->m_mtx);
     int window(ViewKeyWallet &wallet);
     std::string savedBelow(int64_t height) const;

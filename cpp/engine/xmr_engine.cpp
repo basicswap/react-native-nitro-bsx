@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <chrono>
 #include <ctime>
+#include <set>
 
 namespace bsx {
 
@@ -32,7 +33,7 @@ const char *SCHEMA[] = {
     "CREATE TABLE IF NOT EXISTS watches (watch_key BLOB PRIMARY KEY, view_key BLOB NOT NULL,"
     " spend_pubkey BLOB NOT NULL, start_height INTEGER NOT NULL,"
     " resume_height INTEGER NOT NULL, outputs TEXT NOT NULL DEFAULT '',"
-    " last_used INTEGER NOT NULL DEFAULT 0)",
+    " last_used INTEGER NOT NULL DEFAULT 0, funding_txid BLOB)",
     "CREATE TABLE IF NOT EXISTS wallet_kv (wallet BLOB NOT NULL, name TEXT NOT NULL,"
     " value INTEGER NOT NULL, PRIMARY KEY (wallet, name))",
     "CREATE TABLE IF NOT EXISTS wallet_outputs (wallet BLOB NOT NULL, txid BLOB NOT NULL,"
@@ -44,6 +45,9 @@ const char *SCHEMA[] = {
     "CREATE TABLE IF NOT EXISTS wallet_sends (wallet BLOB NOT NULL, txid BLOB NOT NULL,"
     " address TEXT NOT NULL, amount INTEGER NOT NULL, fee INTEGER NOT NULL,"
     " sent_at INTEGER NOT NULL, PRIMARY KEY (wallet, txid))",
+    "CREATE TABLE IF NOT EXISTS lock_fundings (txid BLOB PRIMARY KEY, first_txid BLOB NOT NULL,"
+    " wallet BLOB NOT NULL, address TEXT NOT NULL, tx BLOB NOT NULL, inputs TEXT NOT NULL,"
+    " amount INTEGER NOT NULL, fee INTEGER NOT NULL)",
 };
 
 int exec(sqlite3 *db, const char *sql, std::string &error)
@@ -403,7 +407,12 @@ int XmrEngine::openDb(const std::string &db_path, const SecureString &password, 
             strprintf("The engine db is version %lld, newer than %d", (long long)found, DB_VERSION);
         return 1;
     }
-    // Version 2 added the wallet tables, which the schema above creates
+    // Version 2 added the wallet tables, which the schema above creates, and 3 lock_fundings and
+    // the watches' funding_txid
+    if (found > 0 && found < 3 &&
+        0 != exec(m_db, "ALTER TABLE watches ADD COLUMN funding_txid BLOB", error)) {
+        return 1;
+    }
     if (found != DB_VERSION &&
         0 != exec(m_db,
                   strprintf("INSERT OR REPLACE INTO kv (name, value) VALUES ('db_version', %d)",
@@ -458,6 +467,13 @@ int XmrEngine::addLockWatch(const std::vector<unsigned char> &key, const secure_
         return 1;
     }
     BSX_SCOPED_LOCK lk(m_mtx);
+    return addWatch(key, view_key, spend_pubkey, start_height, error);
+}
+
+int XmrEngine::addWatch(const std::vector<unsigned char> &key, const secure_bytes &view_key,
+                        const std::vector<unsigned char> &spend_pubkey, uint64_t start_height,
+                        std::string &error)
+{
     if (m_ids.count(key)) {
         return 0;
     }
@@ -503,6 +519,10 @@ int XmrEngine::dropWatch(const std::vector<unsigned char> &key, std::string &err
     if (it == m_ids.end()) {
         return 0;
     }
+    std::vector<unsigned char> funding_txid;
+    if (0 != storedFunding(funding_txid, key, error)) {
+        return 1;
+    }
     Statement remove(m_db, "DELETE FROM watches WHERE watch_key = ?");
     if (!remove) {
         error = sqlite3_errmsg(m_db);
@@ -517,7 +537,57 @@ int XmrEngine::dropWatch(const std::vector<unsigned char> &key, std::string &err
     m_locks.erase(it->second);
     m_last_used.erase(it->second);
     m_ids.erase(it);
+    unfund(key);
+    if (funding_txid.empty()) {
+        return 0;
+    }
+    std::vector<unsigned char> first_txid;
+    {
+        Statement get(m_db, "SELECT first_txid FROM lock_fundings WHERE txid = ?");
+        if (!get) {
+            error = sqlite3_errmsg(m_db);
+            return 1;
+        }
+        get.blob(1, funding_txid.data(), funding_txid.size());
+        if (SQLITE_ROW == sqlite3_step(get.m_stmt)) {
+            first_txid = get.columnBlob(0);
+        }
+    }
+    if (first_txid.empty()) {
+        return 0;
+    }
+    // Every attempt goes once no watch has any of them
+    Statement remove_funding(m_db, "DELETE FROM lock_fundings WHERE first_txid = ?1 AND NOT EXISTS"
+                                   " (SELECT 1 FROM watches w JOIN lock_fundings f"
+                                   " ON f.txid = w.funding_txid WHERE f.first_txid = ?1)");
+    if (!remove_funding) {
+        error = sqlite3_errmsg(m_db);
+        return 1;
+    }
+    remove_funding.blob(1, first_txid.data(), first_txid.size());
+    if (SQLITE_DONE != sqlite3_step(remove_funding.m_stmt)) {
+        error = sqlite3_errmsg(m_db);
+        return 1;
+    }
     return 0;
+}
+
+void XmrEngine::unfund(const std::vector<unsigned char> &key)
+{
+    for (auto it = m_fundings.begin(); it != m_fundings.end();) {
+        Funding &funding = it->second;
+        funding.m_keys.erase(std::remove(funding.m_keys.begin(), funding.m_keys.end(), key),
+                             funding.m_keys.end());
+        if (!funding.m_keys.empty()) {
+            ++it;
+            continue;
+        }
+        const auto wallet = m_wallets.find(funding.m_wallet);
+        if (wallet != m_wallets.end()) {
+            wallet->second.m_wallet->dropSend(*m_chain, it->first);
+        }
+        it = m_fundings.erase(it);
+    }
 }
 
 void XmrEngine::pruneIdle(int64_t t)
@@ -695,6 +765,9 @@ int XmrEngine::openWallet(nlohmann::json &out, const secure_bytes &view_key,
             watch_id, search_id, view_key, spend_key, 0, [this]() { return m_next_id++; });
         account->setRestoreHeight(restore_height);
         it = m_wallets.emplace(wallet, OpenWallet{std::move(account), view_key}).first;
+        if (0 != resumeWalletFundings(wallet)) {
+            LOGE("XmrEngine: wallet %s's lock fundings didn't resume", hex_str(wallet).c_str());
+        }
         wake();
     } else if (it->second.m_view_key != view_key) {
         error = "The wallet is open with another view key";
@@ -776,6 +849,493 @@ int XmrEngine::walletHistory(nlohmann::json &out, const std::vector<unsigned cha
     account->history(transactions);
     out = {{"transactions", transactions}};
     return 0;
+}
+
+int64_t XmrEngine::buildingFunding(const std::vector<unsigned char> &key) const
+{
+    for (const auto &[send, funding] : m_fundings) {
+        if (!funding.m_stored &&
+            std::find(funding.m_keys.begin(), funding.m_keys.end(), key) != funding.m_keys.end()) {
+            return send;
+        }
+    }
+    return 0;
+}
+
+int64_t XmrEngine::sentFunding(const std::vector<unsigned char> &txid) const
+{
+    for (const auto &[send, funding] : m_fundings) {
+        if (funding.m_stored && funding.m_txid == txid) {
+            return send;
+        }
+    }
+    return 0;
+}
+
+int XmrEngine::storedFunding(std::vector<unsigned char> &txid,
+                             const std::vector<unsigned char> &key, std::string &error)
+{
+    txid.clear();
+    Statement get(m_db, "SELECT funding_txid FROM watches WHERE watch_key = ?");
+    if (!get) {
+        error = sqlite3_errmsg(m_db);
+        return 1;
+    }
+    get.blob(1, key.data(), key.size());
+    if (SQLITE_ROW == sqlite3_step(get.m_stmt) &&
+        sqlite3_column_type(get.m_stmt, 0) != SQLITE_NULL) {
+        txid = get.columnBlob(0);
+    }
+    return 0;
+}
+
+int XmrEngine::loadFunding(StoredFunding &stored, const std::vector<unsigned char> &txid,
+                           std::string &error)
+{
+    Statement get(m_db, "SELECT wallet, address, tx, inputs, amount, fee, first_txid"
+                        " FROM lock_fundings WHERE txid = ?");
+    if (!get) {
+        error = sqlite3_errmsg(m_db);
+        return 1;
+    }
+    get.blob(1, txid.data(), txid.size());
+    if (SQLITE_ROW != sqlite3_step(get.m_stmt)) {
+        error = "The lock funding " + hex_str(txid) + " isn't stored";
+        return 1;
+    }
+    stored.m_wallet = get.columnBlob(0);
+    stored.m_address = (const char *)sqlite3_column_text(get.m_stmt, 1);
+    stored.m_tx = get.columnBlob(2);
+    stored.m_inputs.clear();
+    try {
+        for (const auto &input :
+             nlohmann::json::parse((const char *)sqlite3_column_text(get.m_stmt, 3))) {
+            std::vector<unsigned char> input_txid;
+            if (0 != decode_hex(input_txid, input.at(0).get<std::string>())) {
+                throw std::runtime_error("an input's txid isn't hex");
+            }
+            stored.m_inputs.emplace_back(std::move(input_txid), input.at(1).get<int>());
+        }
+    } catch (const std::exception &e) {
+        error = strprintf("The lock funding %s's inputs don't read: %s", hex_str(txid), e.what());
+        return 1;
+    }
+    stored.m_amount = sqlite3_column_int64(get.m_stmt, 4);
+    stored.m_fee = sqlite3_column_int64(get.m_stmt, 5);
+    stored.m_first_txid = get.columnBlob(6);
+    return 0;
+}
+
+int XmrEngine::resumeFunding(const std::vector<unsigned char> &txid, std::string &error)
+{
+    StoredFunding stored;
+    if (0 != loadFunding(stored, txid, error)) {
+        return 1;
+    }
+    xmr::AccountWallet *account = openedWallet(stored.m_wallet, error);
+    if (!account) {
+        return 1;
+    }
+    // Still going: nothing to send again
+    const int64_t going = sentFunding(txid);
+    nlohmann::json state;
+    if (going != 0 && 0 == account->sendState(state, going) && state["state"] != "failed") {
+        return 0;
+    }
+    Funding funding;
+    funding.m_wallet = stored.m_wallet;
+    funding.m_address = stored.m_address;
+    funding.m_txid = txid;
+    funding.m_first_txid = stored.m_first_txid;
+    funding.m_stored = true;
+    funding.m_resent = true;
+    Statement keys(m_db, "SELECT watch_key FROM watches WHERE funding_txid = ?");
+    if (!keys) {
+        error = sqlite3_errmsg(m_db);
+        return 1;
+    }
+    keys.blob(1, txid.data(), txid.size());
+    while (SQLITE_ROW == sqlite3_step(keys.m_stmt)) {
+        funding.m_keys.push_back(keys.columnBlob(0));
+    }
+    account->assertDbLockHeld();
+    int64_t send{0};
+    if (0 != account->resumeSend(send, stored.m_address, txid, stored.m_tx, stored.m_inputs,
+                                 stored.m_amount, stored.m_fee)) {
+        error = "The lock funding " + hex_str(txid) + " didn't resume";
+        return 1;
+    }
+    m_fundings[send] = std::move(funding);
+    wake();
+    return 0;
+}
+
+int XmrEngine::resumeWalletFundings(const std::vector<unsigned char> &wallet)
+{
+    Statement rows(m_db, "SELECT DISTINCT w.funding_txid FROM watches w JOIN lock_fundings f"
+                         " ON f.txid = w.funding_txid WHERE f.wallet = ?");
+    if (!rows) {
+        return 1;
+    }
+    rows.blob(1, wallet.data(), wallet.size());
+    int rv{0};
+    while (SQLITE_ROW == sqlite3_step(rows.m_stmt)) {
+        std::string error;
+        if (0 != resumeFunding(rows.columnBlob(0), error)) {
+            LOGE("XmrEngine: %s", error.c_str());
+            rv = 1;
+        }
+    }
+    return rv;
+}
+
+int XmrEngine::replaceFunding(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                              const std::vector<unsigned char> &txid,
+                              const std::vector<std::pair<std::string, int64_t>> &payments,
+                              const std::vector<std::vector<unsigned char>> &keys,
+                              uint32_t priority, std::string &error)
+{
+    StoredFunding old;
+    if (0 != loadFunding(old, txid, error)) {
+        return 1;
+    }
+    if (old.m_wallet != wallet) {
+        error = "The locks were funded from another wallet";
+        return 1;
+    }
+    std::vector<std::vector<unsigned char>> funded;
+    Statement rows(m_db, "SELECT watch_key FROM watches WHERE funding_txid = ?");
+    if (!rows) {
+        error = sqlite3_errmsg(m_db);
+        return 1;
+    }
+    rows.blob(1, txid.data(), txid.size());
+    while (SQLITE_ROW == sqlite3_step(rows.m_stmt)) {
+        funded.push_back(rows.columnBlob(0));
+    }
+    if (std::set(funded.begin(), funded.end()) != std::set(keys.begin(), keys.end())) {
+        error = "A replacement must fund the same locks";
+        return 1;
+    }
+    xmr::AccountWallet *account = openedWallet(wallet, error);
+    if (!account) {
+        return 1;
+    }
+    account->assertDbLockHeld();
+    nlohmann::json jr;
+    int64_t send{0};
+    if (0 != account->sendOneTx(jr, send, *m_chain, payments, priority, old.m_inputs)) {
+        error = jr.value("error", "The replacement didn't start");
+        return 1;
+    }
+    Funding funding;
+    funding.m_wallet = wallet;
+    funding.m_keys = keys;
+    funding.m_address = payments[0].first;
+    funding.m_first_txid = old.m_first_txid;
+    funding.m_replaces = txid;
+    m_fundings[send] = std::move(funding);
+    LOGI("XmrEngine: lock funding %s failed again, replacing it with a tx spending its inputs",
+         hex_str(txid).c_str());
+    out = jr;
+    out["replaces"] = hex_str(txid);
+    wake();
+    return 0;
+}
+
+int XmrEngine::fundLocks(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                         const nlohmann::json &request, std::string &error)
+{
+    struct Lock {
+        std::vector<unsigned char> m_key, m_spend_pubkey;
+        secure_bytes m_view_key;
+        uint64_t m_start_height{0};
+        int64_t m_amount{0};
+    };
+    std::vector<Lock> locks;
+    std::vector<std::pair<std::string, int64_t>> outputs;
+    uint32_t priority{0};
+    try {
+        for (const auto &entry : request.at("locks")) {
+            Lock lock;
+            std::vector<unsigned char> view_key;
+            if (0 != decode_hex(lock.m_key, entry.at("key").get<std::string>()) ||
+                0 != decode_hex(view_key, entry.at("view_key").get<std::string>()) ||
+                0 != decode_hex(lock.m_spend_pubkey, entry.at("spend_pubkey").get<std::string>())) {
+                error = "A lock's keys aren't hex";
+                return 1;
+            }
+            lock.m_view_key.assign(view_key.begin(), view_key.end());
+            lock.m_start_height = entry.at("start_height").get<uint64_t>();
+            lock.m_amount = entry.at("amount").get<int64_t>();
+            locks.push_back(std::move(lock));
+        }
+        for (const auto &entry : request.value("outputs", nlohmann::json::array())) {
+            outputs.emplace_back(entry.at("address").get<std::string>(),
+                                 entry.at("amount").get<int64_t>());
+        }
+        priority = request.value("priority", 0u);
+    } catch (const std::exception &e) {
+        error = std::string("The request doesn't read: ") + e.what();
+        return 1;
+    }
+    if (locks.empty()) {
+        error = "No locks";
+        return 1;
+    }
+    std::vector<std::pair<std::string, int64_t>> payments;
+    std::vector<std::vector<unsigned char>> keys;
+    for (const auto &lock : locks) {
+        std::vector<unsigned char> script;
+        std::string address;
+        if (lock.m_key.empty() || lock.m_view_key.size() != 32 ||
+            lock.m_spend_pubkey.size() != 32 || lock.m_amount <= 0 ||
+            0 != m_ci->viewKeyScript(script, lock.m_view_key, lock.m_spend_pubkey) ||
+            0 != m_ci->getAddressForScript(address, script)) {
+            error = "A lock needs a key, a 32 byte view key and spend pubkey, and an amount";
+            return 1;
+        }
+        payments.emplace_back(address, lock.m_amount);
+        keys.push_back(lock.m_key);
+    }
+    payments.insert(payments.end(), outputs.begin(), outputs.end());
+    BSX_SCOPED_LOCK lk(m_mtx);
+    xmr::AccountWallet *account = openedWallet(wallet, error);
+    if (!account) {
+        return 1;
+    }
+    std::set<int64_t> building;
+    std::set<std::vector<unsigned char>> stored;
+    size_t funded{0};
+    for (const auto &key : keys) {
+        std::vector<unsigned char> txid;
+        if (0 != storedFunding(txid, key, error)) {
+            return 1;
+        }
+        const int64_t send = buildingFunding(key);
+        if (send != 0) {
+            building.insert(send);
+        }
+        if (!txid.empty()) {
+            stored.insert(txid);
+        }
+        funded += send != 0 || !txid.empty() ? 1 : 0;
+    }
+    if (funded > 0) {
+        if (funded != locks.size() || building.size() > 1 || stored.size() > 1) {
+            error = "Some of the locks are funded already, by another tx";
+            return 1;
+        }
+        if (!building.empty()) {
+            // Every lock in the one being built, and with a stored tx only as its replacement
+            const Funding &being_built = m_fundings[*building.begin()];
+            const bool all_in = std::all_of(keys.begin(), keys.end(), [&](const auto &key) {
+                return std::find(being_built.m_keys.begin(), being_built.m_keys.end(), key) !=
+                       being_built.m_keys.end();
+            });
+            if (!all_in || (!stored.empty() && being_built.m_replaces != *stored.begin())) {
+                error = "Some of the locks are funded already, by another tx";
+                return 1;
+            }
+            out = {{"txid", ""}};
+            return 0;
+        }
+        const std::vector<unsigned char> txid = *stored.begin();
+        const int64_t sent = sentFunding(txid);
+        nlohmann::json state;
+        if (sent != 0 && m_fundings[sent].m_resent && 0 == account->sendState(state, sent) &&
+            state["state"] == "failed") {
+            return replaceFunding(out, wallet, txid, payments, keys, priority, error);
+        }
+        if (0 != resumeFunding(txid, error)) {
+            return 1;
+        }
+        out = {{"txid", hex_str(txid)}};
+        return 0;
+    }
+    account->assertDbLockHeld();
+    nlohmann::json jr;
+    int64_t send{0};
+    if (0 != account->sendOneTx(jr, send, *m_chain, payments, priority)) {
+        error = jr.value("error", "The funding didn't start");
+        return 1;
+    }
+    Funding funding;
+    funding.m_wallet = wallet;
+    funding.m_address = payments[0].first;
+    funding.m_keys = keys;
+    for (const auto &lock : locks) {
+        if (0 != addWatch(lock.m_key, lock.m_view_key, lock.m_spend_pubkey, lock.m_start_height,
+                          error)) {
+            account->dropSend(*m_chain, send);
+            return 1;
+        }
+    }
+    m_fundings[send] = std::move(funding);
+    out = jr;
+    wake();
+    return 0;
+}
+
+int XmrEngine::lockFunding(nlohmann::json &out, const std::vector<unsigned char> &key,
+                           std::string &error)
+{
+    BSX_SCOPED_LOCK lk(m_mtx);
+    const int64_t *id = usedWatch(key, error);
+    if (!id) {
+        return 1;
+    }
+    std::vector<unsigned char> txid;
+    if (0 != storedFunding(txid, key, error)) {
+        return 1;
+    }
+    if (!txid.empty()) {
+        // Whichever attempt the watch found funds the lock
+        Statement attempts(m_db, "SELECT txid FROM lock_fundings WHERE first_txid ="
+                                 " (SELECT first_txid FROM lock_fundings WHERE txid = ?)");
+        if (!attempts) {
+            error = sqlite3_errmsg(m_db);
+            return 1;
+        }
+        attempts.blob(1, txid.data(), txid.size());
+        std::set<std::vector<unsigned char>> txids;
+        while (SQLITE_ROW == sqlite3_step(attempts.m_stmt)) {
+            txids.insert(attempts.columnBlob(0));
+        }
+        for (const auto &o : m_chain->outputs(*id)) {
+            if (txids.count(o.m_txid)) {
+                out = {{"state", "mined"}, {"txid", hex_str(o.m_txid)}, {"height", o.m_height}};
+                return 0;
+            }
+        }
+    }
+    int64_t send = buildingFunding(key);
+    if (send == 0 && !txid.empty()) {
+        send = sentFunding(txid);
+    }
+    if (send == 0) {
+        out = {{"state", txid.empty() ? "none" : "stored"}, {"txid", hex_str(txid)}};
+        return 0;
+    }
+    const auto wallet = m_wallets.find(m_fundings[send].m_wallet);
+    nlohmann::json state;
+    if (wallet == m_wallets.end() || 0 != wallet->second.m_wallet->sendState(state, send)) {
+        error = "The funding's send is unknown";
+        return 1;
+    }
+    out = {{"state", state["state"]},
+           {"txid", state["txid"]},
+           {"amount", state["amount"]},
+           {"fee", state["fee"]},
+           {"error", state["error"]}};
+    return 0;
+}
+
+int XmrEngine::storeFunding(Funding &funding, const nlohmann::json &state, std::string &error)
+{
+    std::vector<unsigned char> txid, tx;
+    if (0 != decode_hex(txid, state.at("txid").get<std::string>()) ||
+        0 != decode_hex(tx, state.at("tx").get<std::string>()) || txid.size() != 32 || tx.empty()) {
+        error = "The built funding has no tx";
+        return 1;
+    }
+    const std::vector<unsigned char> first_txid =
+        funding.m_first_txid.empty() ? txid : funding.m_first_txid;
+    if (0 != exec(m_db, "BEGIN", error)) {
+        return 1;
+    }
+    const auto rollback = [&]() {
+        error = sqlite3_errmsg(m_db);
+        std::string ignored;
+        exec(m_db, "ROLLBACK", ignored);
+        return 1;
+    };
+    Statement insert(m_db, "INSERT INTO lock_fundings (txid, first_txid, wallet, address, tx,"
+                           " inputs, amount, fee) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    if (!insert) {
+        return rollback();
+    }
+    const std::string inputs = state.at("inputs").dump();
+    insert.blob(1, txid.data(), txid.size());
+    insert.blob(2, first_txid.data(), first_txid.size());
+    insert.blob(3, funding.m_wallet.data(), funding.m_wallet.size());
+    sqlite3_bind_text(insert.m_stmt, 4, funding.m_address.c_str(), -1, SQLITE_TRANSIENT);
+    insert.blob(5, tx.data(), tx.size());
+    sqlite3_bind_text(insert.m_stmt, 6, inputs.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(insert.m_stmt, 7, state.at("amount").get<int64_t>());
+    sqlite3_bind_int64(insert.m_stmt, 8, state.at("fee").get<int64_t>());
+    if (SQLITE_DONE != sqlite3_step(insert.m_stmt)) {
+        return rollback();
+    }
+    Statement mark(m_db, "UPDATE watches SET funding_txid = ? WHERE watch_key = ?");
+    if (!mark) {
+        return rollback();
+    }
+    for (const auto &key : funding.m_keys) {
+        sqlite3_reset(mark.m_stmt);
+        mark.blob(1, txid.data(), txid.size());
+        mark.blob(2, key.data(), key.size());
+        if (SQLITE_DONE != sqlite3_step(mark.m_stmt) || sqlite3_changes(m_db) != 1) {
+            return rollback();
+        }
+    }
+    if (0 != exec(m_db, "COMMIT", error)) {
+        return rollback();
+    }
+    funding.m_txid = std::move(txid);
+    funding.m_first_txid = first_txid;
+    funding.m_stored = true;
+    return 0;
+}
+
+void XmrEngine::stepFundings()
+{
+    std::vector<std::vector<unsigned char>> replaced;
+    for (auto it = m_fundings.begin(); it != m_fundings.end();) {
+        const int64_t send = it->first;
+        Funding &funding = it->second;
+        const auto wallet = m_wallets.find(funding.m_wallet);
+        nlohmann::json state;
+        if (funding.m_stored || wallet == m_wallets.end() ||
+            0 != wallet->second.m_wallet->sendState(state, send)) {
+            ++it;
+            continue;
+        }
+        xmr::AccountWallet &account = *wallet->second.m_wallet;
+        if (state["state"] == "failed") {
+            LOGW("XmrEngine: a lock funding didn't build: %s",
+                 state["error"].get<std::string>().c_str());
+            account.dropSend(*m_chain, send);
+            it = m_fundings.erase(it);
+            continue;
+        }
+        if (state["state"] == "built") {
+            std::string error;
+            if (0 != storeFunding(funding, state, error)) {
+                LOGE("XmrEngine: storing a lock funding failed: %s", error.c_str());
+            } else {
+                LOGI("XmrEngine: stored lock funding %s for %d locks, sending it",
+                     hex_str(funding.m_txid).c_str(), (int)funding.m_keys.size());
+                account.releaseSend(send);
+                if (!funding.m_replaces.empty()) {
+                    replaced.push_back(funding.m_replaces);
+                }
+            }
+        }
+        ++it;
+    }
+    // Its replacement holds its inputs now
+    for (const auto &txid : replaced) {
+        const int64_t send = sentFunding(txid);
+        if (send == 0) {
+            continue;
+        }
+        const auto wallet = m_wallets.find(m_fundings[send].m_wallet);
+        if (wallet != m_wallets.end()) {
+            wallet->second.m_wallet->dropSend(*m_chain, send);
+        }
+        m_fundings.erase(send);
+    }
 }
 
 void XmrEngine::refreshTip()
@@ -868,6 +1428,7 @@ void XmrEngine::run()
                     LOGE("XmrEngine: wallet %s didn't update", hex_str(wallet).c_str());
                 }
             }
+            stepFundings();
             if (m_idle_seconds > 0) {
                 pruneIdle(t);
             }

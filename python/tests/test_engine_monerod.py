@@ -5,6 +5,7 @@
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import time
 import urllib.request
@@ -35,10 +36,16 @@ def spendPubkey(address: str) -> bytes:
     return b58decode(address)[1:33]
 
 
-def freePort() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+def freePorts(n: int) -> list[int]:
+    # Held open together: a port closed at once can come back from the next bind
+    socks = [socket.socket() for _ in range(n)]
+    try:
+        for s in socks:
+            s.bind(("127.0.0.1", 0))
+        return [s.getsockname()[1] for s in socks]
+    finally:
+        for s in socks:
+            s.close()
 
 
 def rpc(port: int, method: str, params: dict | None = None):
@@ -83,7 +90,7 @@ def waitFor(check, timeout: float = 60.0):
 
 @pytest.fixture
 def chain(tmp_path):
-    daemon_port, wallet_port = freePort(), freePort()
+    daemon_port, wallet_port, p2p_port = freePorts(3)
     procs = [
         subprocess.Popen(
             [
@@ -96,7 +103,7 @@ def chain(tmp_path):
                 f"--data-dir={tmp_path / 'monerod'}",
                 "--rpc-bind-ip=127.0.0.1",
                 f"--rpc-bind-port={daemon_port}",
-                f"--p2p-bind-port={freePort()}",
+                f"--p2p-bind-port={p2p_port}",
             ],
             stdout=subprocess.DEVNULL,
         )
@@ -377,4 +384,191 @@ def test_the_engine_sweeps_a_lock_and_finds_its_spend(tmp_path, chain):
     assert found["spends"] == []
     engine.setLockSpendKey(b"bid", spend_key)
     assert waitFor(spenders, 180) == [sweep["txid"]]
+    engine.close()
+
+
+def newWallet(wallet_port: int, name: str) -> tuple[str, bytes, bytes]:
+    """Its address, and its view and spend keys big endian."""
+    rpc(wallet_port, "create_wallet", {"filename": name, "language": "English"})
+    keys = [
+        bytes.fromhex(rpc(wallet_port, "query_key", {"key_type": kind})["key"])[::-1]
+        for kind in ("view_key", "spend_key")
+    ]
+    return rpc(wallet_port, "get_address")["address"], keys[0], keys[1]
+
+
+def fundedEngineWallet(tmp_path, chain, amounts) -> dict:
+    """An engine wallet with one unlocked 3 XMR output, and a lock per amount."""
+    daemon_port, wallet_port = chain
+    main_address, view_key, spend_key = newWallet(wallet_port, "main")
+    locks: list = []
+    for i, amount in enumerate(amounts):
+        address, lock_view_key, _ = newWallet(wallet_port, f"lock{i}")
+        locks.append(
+            {
+                "key": f"bid {i}".encode(),
+                "view_key": lock_view_key,
+                "spend_pubkey": spendPubkey(address),
+                "amount": amount,
+            }
+        )
+    fee_address = newWallet(wallet_port, "fee")[0]
+    funder = newWallet(wallet_port, "funder")[0]
+    rpc(
+        daemon_port,
+        "generateblocks",
+        {"amount_of_blocks": 100, "wallet_address": funder},
+    )
+    rpc(wallet_port, "refresh")
+    start: int = rpc(daemon_port, "get_info")["height"]
+    rpc(
+        wallet_port,
+        "transfer",
+        {"destinations": [{"amount": 3 * 10**12, "address": main_address}]},
+    )
+    rpc(
+        daemon_port,
+        "generateblocks",
+        {"amount_of_blocks": 11, "wallet_address": funder},
+    )
+    tip: int = rpc(daemon_port, "get_info")["height"]
+    for lock in locks:
+        lock["start_height"] = tip
+    config = {
+        "network": "regtest",
+        "db_path": str(tmp_path / "xmr_engine.db"),
+        "daemons": [f"http://127.0.0.1:{daemon_port}"],
+    }
+    engine = XmrEngine(config)
+    wallet = bytes.fromhex(engine.openWallet(view_key, spend_key, start)["wallet"])
+
+    def unlocked():
+        engine.refreshTip()
+        info = engine.walletInfo(wallet)
+        return info["synced"] and info["unlocked_balance"] == 3 * 10**12
+
+    waitFor(unlocked)
+    return {
+        "engine": engine,
+        "wallet": wallet,
+        "locks": locks,
+        "config": config,
+        "keys": (view_key, spend_key, start),
+        "fee_address": fee_address,
+        "funder": funder,
+        "tip": tip,
+    }
+
+
+def settledFunding(engine, key: bytes, states=("sent", "mined", "failed")):
+    f = engine.lockFunding(key)
+    return f if f["state"] in states else None
+
+
+def test_the_engine_funds_locks_in_one_tx_and_keeps_it_across_restarts(tmp_path, chain):
+    daemon_port, wallet_port = chain
+    setup = fundedEngineWallet(tmp_path, chain, (10**12, 5 * 10**11))
+    engine, wallet, locks = setup["engine"], setup["wallet"], setup["locks"]
+    config, fee_address, funder = setup["config"], setup["fee_address"], setup["funder"]
+    view_key, spend_key, start = setup["keys"]
+    tip: int = setup["tip"]
+    fee_output = {"address": fee_address, "amount": 10**10}
+    engine.fundLocks(wallet, locks, [fee_output])
+
+    sent = waitFor(lambda: settledFunding(engine, b"bid 0"))
+    assert sent["state"] == "sent", sent["error"]
+    assert engine.lockFunding(b"bid 1")["txid"] == sent["txid"]
+    assert engine.fundLocks(wallet, locks, [fee_output]) == {"txid": sent["txid"]}
+    with pytest.raises(EngineError, match="funded already"):
+        engine.fundLocks(wallet, locks[:1] + [{**locks[1], "key": b"bid other"}])
+    in_pool = post(daemon_port, "/get_transactions", {"txs_hashes": [sent["txid"]]})
+    assert in_pool["txs"][0]["in_pool"] is True
+
+    rpc(
+        daemon_port,
+        "generateblocks",
+        {"amount_of_blocks": 1, "wallet_address": funder},
+    )
+    for lock in locks:
+        found = waitFor(lambda: engine.watchOutputs(lock["key"])["outputs"])
+        assert [(o["txid"], o["amount"], o["unlock_time"]) for o in found] == [
+            (sent["txid"], lock["amount"], 0)
+        ]
+    assert waitFor(lambda: settledFunding(engine, b"bid 0"))["state"] == "mined"
+    rpc(wallet_port, "open_wallet", {"filename": "fee"})
+    rpc(wallet_port, "refresh")
+    assert rpc(wallet_port, "get_balance")["balance"] == fee_output["amount"]
+    assert [t["txid"] for t in engine.walletHistory(wallet)].count(sent["txid"]) == 1
+    engine.close()
+
+    engine = XmrEngine(config)
+    engine.openWallet(view_key, spend_key, start)
+    assert engine.lockFunding(b"bid 1")["txid"] == sent["txid"]
+    assert waitFor(lambda: settledFunding(engine, b"bid 1"))["state"] == "mined"
+    assert engine.fundLocks(wallet, locks, [fee_output]) == {"txid": sent["txid"]}
+    engine.removeWatch(b"bid 0")
+    db = sqlite3.connect(config["db_path"])
+    assert db.execute("SELECT count(*) FROM lock_fundings").fetchall() == [(1,)]
+    engine.removeWatch(b"bid 1")
+    assert db.execute("SELECT count(*) FROM lock_fundings").fetchall() == [(0,)]
+    db.close()
+    engine.close()
+    engine = XmrEngine(config)
+    engine.openWallet(view_key, spend_key, start)
+    engine.addLockWatch(b"bid 0", locks[0]["view_key"], locks[0]["spend_pubkey"], tip)
+    assert engine.lockFunding(b"bid 0") == {"state": "none", "txid": ""}
+    engine.close()
+
+
+def test_a_failed_lock_funding_is_sent_again_then_replaced_spending_its_inputs(
+    tmp_path, chain
+):
+    daemon_port, wallet_port = chain
+    setup = fundedEngineWallet(tmp_path, chain, (10**12, 10**12))
+    engine, wallet = setup["engine"], setup["wallet"]
+    lock, other_lock = setup["locks"]
+    engine.fundLocks(wallet, [lock])
+    first = waitFor(lambda: settledFunding(engine, b"bid 0"))
+    assert first["state"] == "sent", first["error"]
+
+    rpc(daemon_port, "flush_txpool", {"txids": [first["txid"]]})
+    waitFor(lambda: settledFunding(engine, b"bid 0", ("failed",)))
+    # Its inputs stay held for it, the wallet's only output
+    with pytest.raises(EngineError, match="Insufficient funds"):
+        engine.fundLocks(wallet, [other_lock])
+    assert engine.fundLocks(wallet, [lock]) == {"txid": first["txid"]}
+    again = waitFor(lambda: settledFunding(engine, b"bid 0"))
+    assert (again["state"], again["txid"]) == ("sent", first["txid"])
+
+    rpc(daemon_port, "flush_txpool", {"txids": [first["txid"]]})
+    waitFor(lambda: settledFunding(engine, b"bid 0", ("failed",)))
+    assert engine.fundLocks(wallet, [lock])["replaces"] == first["txid"]
+    second = waitFor(
+        lambda: (f := settledFunding(engine, b"bid 0"))
+        and f["txid"] != first["txid"]
+        and f
+    )
+    assert second["state"] == "sent", second["error"]
+
+    db = sqlite3.connect(setup["config"]["db_path"])
+    rows = db.execute(
+        "SELECT txid, first_txid, tx FROM lock_fundings ORDER BY rowid"
+    ).fetchall()
+    db.close()
+    assert [(r[0].hex(), r[1].hex()) for r in rows] == [
+        (first["txid"], first["txid"]),
+        (second["txid"], first["txid"]),
+    ]
+    refused = post(
+        daemon_port, "/send_raw_transaction", {"tx_as_hex": rows[0][2].hex()}
+    )
+    assert refused["double_spend"] is True, refused
+
+    rpc(
+        daemon_port,
+        "generateblocks",
+        {"amount_of_blocks": 1, "wallet_address": setup["funder"]},
+    )
+    mined = waitFor(lambda: settledFunding(engine, b"bid 0", ("mined",)))
+    assert mined["txid"] == second["txid"]
     engine.close()

@@ -196,13 +196,62 @@ def test_a_version_1_db_gains_the_wallet_tables(tmp_path):
 
     db = sqlite3.connect(tmp_path / "xmr_engine.db")
     assert db.execute("SELECT value FROM kv WHERE name = 'db_version'").fetchall() == [
-        (2,)
+        (3,)
     ]
     assert db.execute(
         "SELECT name, value FROM wallet_kv WHERE wallet = ? AND name = 'issued'",
         (wallet,),
     ).fetchall() == [("issued", 1)]
     db.close()
+
+
+def test_a_version_2_db_gains_the_lock_fundings(tmp_path):
+    engine = XmrEngine(config(tmp_path))
+    engine.addLockWatch(b"bid one", VIEW_KEY, SPEND_PUBKEY, 100)
+    engine.close()
+    db = sqlite3.connect(tmp_path / "xmr_engine.db")
+    db.execute("DROP TABLE lock_fundings")
+    db.execute("ALTER TABLE watches DROP COLUMN funding_txid")
+    db.execute("UPDATE kv SET value = 2 WHERE name = 'db_version'")
+    db.commit()
+    db.close()
+
+    engine = XmrEngine(config(tmp_path))
+    assert engine.lockFunding(b"bid one") == {"state": "none", "txid": ""}
+    engine.close()
+    db = sqlite3.connect(tmp_path / "xmr_engine.db")
+    assert db.execute("SELECT value FROM kv WHERE name = 'db_version'").fetchall() == [
+        (3,)
+    ]
+    assert db.execute("SELECT funding_txid FROM watches").fetchall() == [(None,)]
+    assert db.execute("SELECT count(*) FROM lock_fundings").fetchall() == [(0,)]
+    db.close()
+
+
+def test_funding_locks_needs_an_open_scanning_wallet_and_whole_locks(tmp_path):
+    engine = XmrEngine(config(tmp_path))
+    lock = {
+        "key": b"bid one",
+        "view_key": VIEW_KEY,
+        "spend_pubkey": SPEND_PUBKEY,
+        "start_height": 1,
+        "amount": 10**12,
+    }
+    with pytest.raises(EngineError, match="No wallet .* is open"):
+        engine.fundLocks(bytes(20), [lock])
+    wallet = bytes.fromhex(engine.openWallet(VIEW_KEY, SPEND_KEY, 1)["wallet"])
+    with pytest.raises(EngineError, match="No locks"):
+        engine.fundLocks(wallet, [])
+    with pytest.raises(EngineError, match="32 byte view key"):
+        engine.fundLocks(wallet, [{**lock, "view_key": VIEW_KEY[:31]}])
+    with pytest.raises(EngineError, match="an amount"):
+        engine.fundLocks(wallet, [{**lock, "amount": 0}])
+    # Without a daemon: before its first update, or after it
+    with pytest.raises(EngineError, match="isn't scanning yet|No XMR fee estimate yet"):
+        engine.fundLocks(wallet, [lock])
+    with pytest.raises(EngineError, match="Unknown watch"):
+        engine.lockFunding(b"bid one")
+    engine.close()
 
 
 def test_the_engine_process_restarts_after_a_crash(tmp_path):

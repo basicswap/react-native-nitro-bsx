@@ -32,7 +32,7 @@ class Interface;
 
 class XmrEngine {
   public:
-    static constexpr int DB_VERSION = 2;
+    static constexpr int DB_VERSION = 3;
     static constexpr int64_t SAVE_SECONDS = 10;
 
     // config keys as read in open(); no password: plain db
@@ -65,6 +65,14 @@ class XmrEngine {
                       bool new_address, std::string &error);
     int walletHistory(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                       std::string &error);
+    // One tx from wallet paying each of request's "locks" its amount and each of its "outputs",
+    // adding each lock's watch. The built tx is stored on its locks before it goes. Funding them
+    // again sends that tx again; once that has failed too, a tx spending all its inputs, and
+    // more if the fee needs them, replaces it.
+    int fundLocks(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                  const nlohmann::json &request, std::string &error);
+    // "state" none, or the funding tx's: building, built, sending, sent, mined or failed
+    int lockFunding(nlohmann::json &out, const std::vector<unsigned char> &key, std::string &error);
     void refreshTip();
     void status(nlohmann::json &out);
     // An empty password decrypts the db
@@ -74,6 +82,47 @@ class XmrEngine {
     XmrEngine() = default;
     int openDb(const std::string &db_path, const SecureString &password, std::string &error);
     int restoreWatches(std::string &error);
+    int addWatch(const std::vector<unsigned char> &key, const secure_bytes &view_key,
+                 const std::vector<unsigned char> &spend_pubkey, uint64_t start_height,
+                 std::string &error);
+    // One attempt at funding some locks; a replacement spends all its predecessor's inputs, so
+    // only one attempt of a first_txid is ever mined
+    struct Funding {
+        std::vector<unsigned char> m_wallet;
+        std::vector<std::vector<unsigned char>> m_keys;
+        std::string m_address;
+        std::vector<unsigned char> m_txid;
+        std::vector<unsigned char> m_first_txid;
+        // The attempt this one replaces, dropped once this one is stored
+        std::vector<unsigned char> m_replaces;
+        bool m_stored{false};
+        // Sent again from its stored tx, so a further failure gets it replaced
+        bool m_resent{false};
+    };
+    struct StoredFunding {
+        std::vector<unsigned char> m_wallet, m_tx, m_first_txid;
+        std::string m_address;
+        std::vector<std::pair<std::vector<unsigned char>, int>> m_inputs;
+        int64_t m_amount{0}, m_fee{0};
+    };
+    // The send key of the funding being built for key, not yet stored, or 0
+    int64_t buildingFunding(const std::vector<unsigned char> &key) const;
+    // The send key of stored attempt txid, or 0
+    int64_t sentFunding(const std::vector<unsigned char> &txid) const;
+    int storedFunding(std::vector<unsigned char> &txid, const std::vector<unsigned char> &key,
+                      std::string &error);
+    int loadFunding(StoredFunding &stored, const std::vector<unsigned char> &txid,
+                    std::string &error);
+    int resumeFunding(const std::vector<unsigned char> &txid, std::string &error);
+    int replaceFunding(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                       const std::vector<unsigned char> &txid,
+                       const std::vector<std::pair<std::string, int64_t>> &payments,
+                       const std::vector<std::vector<unsigned char>> &keys, uint32_t priority,
+                       std::string &error);
+    int resumeWalletFundings(const std::vector<unsigned char> &wallet);
+    int storeFunding(Funding &funding, const nlohmann::json &state, std::string &error);
+    void stepFundings();
+    void unfund(const std::vector<unsigned char> &key);
     int dropWatch(const std::vector<unsigned char> &key, std::string &error);
     const int64_t *usedWatch(const std::vector<unsigned char> &key, std::string &error);
     void pruneIdle(int64_t now);
@@ -96,6 +145,8 @@ class XmrEngine {
         secure_bytes m_view_key;
     };
     std::map<std::vector<unsigned char>, OpenWallet> m_wallets;
+    // By the wallet's send key
+    std::map<int64_t, Funding> m_fundings;
     int64_t m_idle_seconds{0};
     int64_t m_next_id{1};
     int64_t m_save_at{0};

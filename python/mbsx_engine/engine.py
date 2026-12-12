@@ -83,6 +83,15 @@ def loadLibrary(lib_path: str | None = None) -> ctypes.CDLL:
             out,
         ],
         "xe_wallet_history": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
+        "xe_fund_locks": [
+            handle,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_char_p,
+            out,
+            out,
+        ],
+        "xe_lock_funding": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
         "xe_refresh_tip": [handle, out],
         "xe_status": [handle, out],
         "xe_rekey": [handle, ctypes.c_char_p, ctypes.c_size_t, out],
@@ -265,6 +274,50 @@ class XmrEngine:
                 "xe_wallet_history", self._handle, wallet, len(wallet), result=True
             )
         )["transactions"]
+
+    def fundLocks(
+        self,
+        wallet: bytes,
+        locks: list[dict],
+        outputs: list[dict] | None = None,
+        priority: int = 0,
+    ) -> dict:
+        """One tx from wallet paying each lock {key, view_key (big endian),
+        spend_pubkey, start_height, amount} and each output {address, amount}, in
+        atomic units.  Locks funded before get their stored tx sent again; once that
+        fails too, a tx spending all its inputs replaces it.  Returns a new funding's
+        planned fee, change and amount, else {txid} (empty while it's built) and
+        replaces; lockFunding follows its progress."""
+        request = {
+            "locks": [
+                {
+                    "key": lock["key"].hex(),
+                    "view_key": lock["view_key"].hex(),
+                    "spend_pubkey": lock["spend_pubkey"].hex(),
+                    "start_height": lock["start_height"],
+                    "amount": lock["amount"],
+                }
+                for lock in locks
+            ],
+            "outputs": outputs or [],
+            "priority": priority,
+        }
+        return json.loads(
+            self._call(
+                "xe_fund_locks",
+                self._handle,
+                wallet,
+                len(wallet),
+                json.dumps(request).encode(),
+                result=True,
+            )
+        )
+
+    def lockFunding(self, key: bytes) -> dict:
+        """state: none, stored, building, built, sending, sent, mined or failed."""
+        return json.loads(
+            self._call("xe_lock_funding", self._handle, key, len(key), result=True)
+        )
 
     def refreshTip(self) -> None:
         self._call("xe_refresh_tip", self._handle)
