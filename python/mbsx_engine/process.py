@@ -21,6 +21,7 @@ CALLS = (
     "walletHistory",
     "fundLocks",
     "lockFunding",
+    "walletOwnsAddress",
     "walletSend",
     "walletSendStatus",
     "walletDropSend",
@@ -189,6 +190,9 @@ class EngineProcess:
 
     def lockFunding(self, key: bytes) -> dict:
         return self._call("lockFunding", key)
+
+    def walletOwnsAddress(self, wallet: bytes, address: str) -> bool:
+        return self._call("walletOwnsAddress", wallet, address)
 
     def walletSend(
         self,

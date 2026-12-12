@@ -65,6 +65,9 @@ class XmrEngine {
                       bool new_address, std::string &error);
     int walletHistory(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                       std::string &error);
+    // "mine": one of the wallet's subaddresses within its lookahead, the primary address included
+    int walletOwnsAddress(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                          const std::string &address, std::string &error);
     // One tx from wallet paying each of request's "locks" its amount and each of its "outputs",
     // adding each lock's watch. The built tx is stored on its locks before it goes. Funding them
     // again sends that tx again; once that has failed too, a tx spending all its inputs, and

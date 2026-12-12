@@ -205,13 +205,14 @@ def test_a_version_1_db_gains_the_wallet_tables(tmp_path):
     db.close()
 
 
-def test_a_version_2_db_gains_the_lock_fundings(tmp_path):
+def test_a_version_2_db_gains_the_lock_fundings_and_block_times(tmp_path):
     engine = XmrEngine(config(tmp_path))
     engine.addLockWatch(b"bid one", VIEW_KEY, SPEND_PUBKEY, 100)
     engine.close()
     db = sqlite3.connect(tmp_path / "xmr_engine.db")
     db.execute("DROP TABLE lock_fundings")
     db.execute("ALTER TABLE watches DROP COLUMN funding_txid")
+    db.execute("ALTER TABLE wallet_outputs DROP COLUMN block_time")
     db.execute("UPDATE kv SET value = 2 WHERE name = 'db_version'")
     db.commit()
     db.close()
@@ -225,6 +226,9 @@ def test_a_version_2_db_gains_the_lock_fundings(tmp_path):
     ]
     assert db.execute("SELECT funding_txid FROM watches").fetchall() == [(None,)]
     assert db.execute("SELECT count(*) FROM lock_fundings").fetchall() == [(0,)]
+    assert "block_time" in [
+        row[1] for row in db.execute("PRAGMA table_info(wallet_outputs)")
+    ]
     db.close()
 
 
@@ -251,6 +255,22 @@ def test_funding_locks_needs_an_open_scanning_wallet_and_whole_locks(tmp_path):
         engine.fundLocks(wallet, [lock])
     with pytest.raises(EngineError, match="Unknown watch"):
         engine.lockFunding(b"bid one")
+    engine.close()
+
+
+def test_a_wallet_owns_its_primary_address_and_subaddresses_only(tmp_path):
+    engine = XmrEngine(config(tmp_path))
+    opened = engine.openWallet(VIEW_KEY, SPEND_KEY, 1)
+    wallet = bytes.fromhex(opened["wallet"])
+    other = engine.openWallet(VIEW_KEY, OTHER_SPEND_KEY, 1)
+    subaddress = engine.walletAddress(wallet, new_address=True)
+    end = time.time() + 15
+    while not engine.walletOwnsAddress(wallet, opened["address"]):
+        assert time.time() < end
+        time.sleep(0.2)
+    assert engine.walletOwnsAddress(wallet, subaddress)
+    assert not engine.walletOwnsAddress(wallet, other["address"])
+    assert not engine.walletOwnsAddress(wallet, "not an address")
     engine.close()
 
 

@@ -544,6 +544,7 @@ std::string Chain::savedOutputs(int64_t id, uint64_t below_height) const
         }
         rows.push_back({{"txid", hex_str(o.m_txid.data(), 32)},
                         {"height", o.m_height},
+                        {"block_time", o.m_block_time},
                         {"unlock_time", o.m_unlock_time},
                         {"key", hex_str(o.m_key.data(), 32)},
                         {"global_index", o.m_global_index},
@@ -592,10 +593,13 @@ int Chain::restoreOutputs(int64_t id, const std::string &saved, uint64_t from_he
             !e.value("index", nlohmann::json()).is_number_unsigned() ||
             !e.value("spend_pubkey_index", nlohmann::json()).is_number_unsigned() ||
             !e.value("amount", nlohmann::json()).is_number_unsigned() ||
-            !e.value("unlock_time", nlohmann::json()).is_number_unsigned()) {
+            !e.value("unlock_time", nlohmann::json()).is_number_unsigned() ||
+            !e.value("block_time", nlohmann::json(0)).is_number_unsigned()) {
             return 1;
         }
         o.m_height = e["height"];
+        // Saved before block times were kept: 0
+        o.m_block_time = e.value("block_time", (uint64_t)0);
         o.m_unlock_time = e["unlock_time"];
         o.m_global_index = e["global_index"];
         o.m_output.index = e["index"];

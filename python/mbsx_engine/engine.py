@@ -92,6 +92,14 @@ def loadLibrary(lib_path: str | None = None) -> ctypes.CDLL:
             out,
         ],
         "xe_lock_funding": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
+        "xe_wallet_owns_address": [
+            handle,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_char_p,
+            out,
+            out,
+        ],
         "xe_wallet_send": [
             handle,
             ctypes.c_char_p,
@@ -335,6 +343,18 @@ class XmrEngine:
                 result=True,
             )
         )
+
+    def walletOwnsAddress(self, wallet: bytes, address: str) -> bool:
+        return json.loads(
+            self._call(
+                "xe_wallet_owns_address",
+                self._handle,
+                wallet,
+                len(wallet),
+                address.encode(),
+                result=True,
+            )
+        )["mine"]
 
     def walletSend(
         self,

@@ -2707,11 +2707,12 @@ int BSXDB::saveXmrWalletOutput(const XmrWalletOutput &output)
     return stepWalletOutputs(
         "INSERT INTO xmr_wallet_outputs (coin_type, txid, txout_n, block_height, amount, subaddress_index,"
         " output_key, commitment, global_index, mask, derivation, tx_pubkey, unlock_time,"
-        " key_image, spend_txid, spend_height)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        " key_image, spend_txid, spend_height, block_time)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         " ON CONFLICT (coin_type, txid, txout_n) DO UPDATE SET"
         " block_height = excluded.block_height, key_image = excluded.key_image,"
-        " spend_txid = excluded.spend_txid, spend_height = excluded.spend_height;",
+        " spend_txid = excluded.spend_txid, spend_height = excluded.spend_height,"
+        " block_time = excluded.block_time;",
         [&](sqlite3_stmt *stmt) {
             sqlite3_bind_int(stmt, 1, output.m_coin_type);
             bindBytes(stmt, 2, output.m_txid);
@@ -2729,6 +2730,7 @@ int BSXDB::saveXmrWalletOutput(const XmrWalletOutput &output)
             bindBytesOrNull(stmt, 14, output.m_key_image);
             bindBytesOrNull(stmt, 15, output.m_spend_txid);
             sqlite3_bind_int64(stmt, 16, output.m_spend_height);
+            sqlite3_bind_int64(stmt, 17, output.m_block_time);
         });
 }
 
@@ -2738,7 +2740,8 @@ int BSXDB::loadXmrWalletOutputs(std::vector<XmrWalletOutput> &outputs, int coin_
     const char *sql =
         "SELECT txid, txout_n, block_height, amount, subaddress_index, output_key, commitment,"
         " global_index, mask, derivation, tx_pubkey, unlock_time, key_image, spend_txid,"
-        " spend_height FROM xmr_wallet_outputs WHERE coin_type = ? ORDER BY block_height, id;";
+        " spend_height, block_time FROM xmr_wallet_outputs WHERE coin_type = ?"
+        " ORDER BY block_height, id;";
     sqlite3_stmt *stmt;
     int rc = sqlite3_prepare_v2(m_db, sql, -1, &stmt, 0);
     if (rc != SQLITE_OK) {
@@ -2764,6 +2767,7 @@ int BSXDB::loadXmrWalletOutputs(std::vector<XmrWalletOutput> &outputs, int coin_
         setDataVector(stmt, 12, output.m_key_image);
         setDataVector(stmt, 13, output.m_spend_txid);
         output.m_spend_height = sqlite3_column_int64(stmt, 14);
+        output.m_block_time = sqlite3_column_int64(stmt, 15);
     }
     sqlite3_finalize(stmt);
     if (rc != SQLITE_DONE) {

@@ -110,6 +110,8 @@ class XmrWalletOutput {
     std::vector<unsigned char> m_output_key, m_commitment, m_mask, m_derivation, m_tx_pubkey;
     int64_t m_global_index{0};
     int64_t m_unlock_time{0};
+    // Its block's timestamp; 0 if it was stored before block times were kept
+    int64_t m_block_time{0};
     std::vector<unsigned char> m_key_image;
     // Empty while unspent
     std::vector<unsigned char> m_spend_txid;

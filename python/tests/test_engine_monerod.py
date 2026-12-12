@@ -250,14 +250,29 @@ def test_the_engine_wallet_agrees_with_wallet2(tmp_path, chain):
     assert balance["balance"] == 1234000000000
     assert info["balance"] == balance["balance"]
     assert info["unlocked_balance"] == balance["unlocked_balance"]
-    assert engine.walletHistory(wallet) == [
-        {"txid": sent["tx_hash"], "amount": "1.234000000000", "height": start}
+    block_time: int = rpc(daemon_port, "get_block_header_by_height", {"height": start})[
+        "block_header"
+    ]["timestamp"]
+    history = [
+        {
+            "txid": sent["tx_hash"],
+            "amount": "1.234000000000",
+            "height": start,
+            "time": block_time,
+        }
     ]
+    assert engine.walletHistory(wallet) == history
     engine.close()
 
+    # As a db from before block times were kept: the wallet scans again for them
+    db = sqlite3.connect(config["db_path"])
+    db.execute("UPDATE wallet_outputs SET block_time = 0")
+    db.commit()
+    db.close()
     engine = XmrEngine(config)
     engine.openWallet(view_key_le[::-1], spend_key_le[::-1], start)
     assert waitFor(scanned)["balance"] == balance["balance"]
+    assert waitFor(lambda: engine.walletHistory(wallet) == history)
     engine.close()
 
 

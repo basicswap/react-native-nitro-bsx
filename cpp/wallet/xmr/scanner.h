@@ -39,6 +39,8 @@ struct ScannedOutput {
     int64_t m_watch_id{0};
     std::array<unsigned char, 32> m_txid{};
     uint64_t m_height{0};
+    // Its block's header timestamp
+    uint64_t m_block_time{0};
     uint64_t m_unlock_time{0};
     std::array<unsigned char, 32> m_key{};
     std::array<unsigned char, 32> m_commitment{};
@@ -175,6 +177,7 @@ class Scanner {
     };
     struct CurrentBlock {
         uint64_t m_height{0};
+        uint64_t m_time{0};
         std::array<unsigned char, 32> m_id{};
         std::array<unsigned char, 32> m_prev_id{};
         std::vector<std::array<unsigned char, 32>> m_txids;

@@ -3926,6 +3926,19 @@ static int64_t xmrStartHeight(bsx::BSXModule &m)
     return it == m.m_xmr_wallets.end() || !it->second ? -1 : it->second->startHeight();
 }
 
+static std::vector<bsx::XmrWalletOutput>
+xmrWalletOutputs(bsx::BSXModule &m) NO_THREAD_SAFETY_ANALYSIS;
+
+static std::vector<bsx::XmrWalletOutput> xmrWalletOutputs(bsx::BSXModule &m)
+{
+    BSX_SCOPED_LOCK lock(m.m_mtx_db);
+    munit_assert_int(0, ==, m.openDB());
+    std::vector<bsx::XmrWalletOutput> outputs;
+    munit_assert_int(0, ==, m.loadXmrWalletOutputs(outputs, bsx::Coins::XMR));
+    munit_assert_int(0, ==, m.closeDB());
+    return outputs;
+}
+
 static void setTxWeightTarget(bsx::BSXModule &m, uint64_t target) NO_THREAD_SAFETY_ANALYSIS;
 
 static void setTxWeightTarget(bsx::BSXModule &m, uint64_t target)
@@ -4116,6 +4129,10 @@ MunitResult test_xmr_module_wallet(const MunitParameter params[], void *data)
         return balanceOf(m, "confirmed") == paid_amount &&
                balanceOf(m, "unconfirmed_incoming") == 0;
     }));
+    const auto paid_outputs = xmrWalletOutputs(m);
+    munit_assert_size(paid_outputs.size(), ==, 1);
+    munit_assert_int64(paid_outputs[0].m_block_time, ==,
+                       (int64_t)testBlock(miner, paid_height, {}).timestamp);
 
     // A spend of it with change to the primary address
     bsx::secure_bytes spend_key, view_key, b1;

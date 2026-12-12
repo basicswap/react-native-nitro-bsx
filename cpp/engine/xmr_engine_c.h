@@ -51,6 +51,8 @@ XE_API int xe_fund_locks(xe_engine *engine, const unsigned char *wallet, size_t 
                          const char *request_json, char **json, char **error);
 // request_json: {"address", "amount", "subtract_fee", "sweep_all", "priority", "dry_run"}; *json
 // holds "send", for xe_wallet_send_status's "parts" until xe_wallet_drop_send, or a dry run's plan
+XE_API int xe_wallet_owns_address(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                                  const char *address, char **json, char **error);
 XE_API int xe_wallet_send(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
                           const char *request_json, char **json, char **error);
 XE_API int xe_wallet_send_status(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,

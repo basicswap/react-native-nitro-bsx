@@ -16,7 +16,7 @@
 
 namespace bsx {
 namespace db {
-const static int CURRENT_DB_VERSION = 26;
+const static int CURRENT_DB_VERSION = 27;
 const static int CURRENT_DB_DATA_VERSION = 3;
 
 std::vector<Table> tables = {
@@ -384,6 +384,7 @@ std::vector<Table> tables = {
               Column("key_image", CT_BYTES),
               Column("spend_txid", CT_BYTES),
               Column("spend_height", CT_INT64),
+              Column("block_time", CT_INT64),
           },
           {
               Index("xwo_coin_txid_n", {"coin_type", "txid", "txout_n"}, /* unique */ true),

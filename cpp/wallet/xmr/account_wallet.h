@@ -55,7 +55,10 @@ class AccountWallet {
     // The first subaddress given out that nothing has paid, or with new_address the next one
     int receiveAddress(std::string &address, bool new_address) REQUIRES(m_store->m_mtx);
     int primaryAddress(std::string &address) const { return addressOf(address, 0); }
-    // One entry per tx, newest first: what it paid the wallet less what it spent
+    // One of the subaddresses it scans for, the primary address included
+    bool ownsAddress(const std::string &address) const;
+    // One entry per tx, newest first: what it paid the wallet less what it spent; "time" is its
+    // block's, or for a send without change its sent_at
     void history(nlohmann::json &transactions) const;
     // An unfinished send to address, stored or not yet
     bool sendingTo(const std::string &address) const;

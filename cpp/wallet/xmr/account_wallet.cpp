@@ -40,6 +40,13 @@ int AccountWallet::load()
     for (auto &send : sends) {
         m_sent[send.m_txid] = std::move(send);
     }
+    // Outputs stored before block times were kept are scanned again from the start for them
+    if (std::any_of(m_outputs.begin(), m_outputs.end(),
+                    [](const XmrWalletOutput &o) { return o.m_block_time == 0; })) {
+        LOGI("%s wallet: scanning again from its start for its outputs' block times",
+             m_ci.coinTicker());
+        m_resume_height = m_start_height;
+    }
     m_loaded = true;
     return 0;
 }
@@ -117,6 +124,7 @@ std::string AccountWallet::savedBelow(int64_t height) const
         }
         saved.push_back({{"txid", hex_str(o.m_txid)},
                          {"height", o.m_height},
+                         {"block_time", o.m_block_time},
                          {"unlock_time", o.m_unlock_time},
                          {"key", hex_str(o.m_output_key)},
                          {"global_index", o.m_global_index},
@@ -220,6 +228,7 @@ int AccountWallet::reconcile(ViewKeyChain &chain)
         o.m_subaddress_index = e.value("spend_pubkey_index", 0);
         o.m_global_index = e.value("global_index", (int64_t)0);
         o.m_unlock_time = e.value("unlock_time", (int64_t)0);
+        o.m_block_time = e.value("block_time", (int64_t)0);
         const OutPoint outpoint{o.m_txid, o.m_txout_n};
         present.insert(outpoint);
         const auto f = found.find(outpoint);
@@ -242,6 +251,7 @@ int AccountWallet::reconcile(ViewKeyChain &chain)
             o.m_spend_height = was->second.m_spend_height;
         }
         if (was == stored.end() || was->second.m_height != o.m_height ||
+            was->second.m_block_time != o.m_block_time ||
             was->second.m_key_image != o.m_key_image ||
             was->second.m_spend_txid != o.m_spend_txid ||
             was->second.m_spend_height != o.m_spend_height) {
@@ -356,6 +366,21 @@ int AccountWallet::addressOf(std::string &address, uint32_t minor) const
     return m_ci.getAddressForScript(address, dest);
 }
 
+bool AccountWallet::ownsAddress(const std::string &address) const
+{
+    std::vector<unsigned char> dest;
+    if (m_pubkeys.empty() || 0 != m_ci.getScriptForAddress(dest, address) || dest.size() < 33) {
+        return false;
+    }
+    const std::vector<unsigned char> spend_pubkey(dest.begin() + 1, dest.begin() + 33);
+    const auto it = std::find(m_pubkeys.begin(), m_pubkeys.end(), spend_pubkey);
+    std::vector<unsigned char> ours;
+    return it != m_pubkeys.end() &&
+           0 == m_ci.subaddressDest(ours, m_view_key, m_pubkeys[0], 0,
+                                    (uint32_t)(it - m_pubkeys.begin())) &&
+           ours == dest;
+}
+
 int AccountWallet::receiveAddress(std::string &address, bool new_address)
 {
     if (!m_loaded && 0 != load()) {
@@ -394,12 +419,14 @@ void AccountWallet::history(nlohmann::json &transactions) const
     struct Entry {
         int64_t m_amount{0};
         int64_t m_height{0};
+        int64_t m_time{0};
     };
     std::map<std::vector<unsigned char>, Entry> by_txid;
     for (const auto &o : m_outputs) {
         Entry &received = by_txid[o.m_txid];
         received.m_amount += o.m_amount;
         received.m_height = o.m_height;
+        received.m_time = std::max(received.m_time, o.m_block_time);
         if (!o.m_spend_txid.empty()) {
             Entry &spent = by_txid[o.m_spend_txid];
             spent.m_amount -= o.m_amount;
@@ -426,11 +453,15 @@ void AccountWallet::history(nlohmann::json &transactions) const
                             {"amount", m_ci.formatAmount(entry.m_amount)},
                             {"height", entry.m_height}};
         const auto sent = m_sent.find(txid);
+        // A spend's own block time is known only through its change
+        int64_t time = entry.m_time;
         if (sent != m_sent.end()) {
             j["address"] = sent->second.m_address;
             j["fee"] = m_ci.formatAmount(sent->second.m_fee);
             j["sent_at"] = sent->second.m_sent_at;
+            time = time > 0 ? time : sent->second.m_sent_at;
         }
+        j["time"] = time;
         transactions.push_back(std::move(j));
     }
 }

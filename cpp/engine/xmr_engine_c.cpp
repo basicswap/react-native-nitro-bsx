@@ -254,6 +254,23 @@ int xe_fund_locks(xe_engine *engine, const unsigned char *wallet, size_t wallet_
     }
 }
 
+int xe_wallet_owns_address(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                           const char *address, char **json, char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 !=
+            engine->m_engine->walletOwnsAddress(out, bytes(wallet, wallet_len), address, message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
 int xe_wallet_send(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
                    const char *request_json, char **json, char **error)
 {

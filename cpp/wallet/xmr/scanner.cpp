@@ -446,6 +446,7 @@ void Scanner::onBlocks(const DaemonResponse &response, uint64_t start, bool prun
 
         CurrentBlock current;
         current.m_height = height;
+        current.m_time = block.timestamp;
         current.m_block_version = block.major_version;
         current.m_id = toArray(block_id);
         memcpy(current.m_prev_id.data(), block.prev_id.data(), 32);
@@ -531,6 +532,7 @@ bool Scanner::scanTx(CurrentBlock &block, const Tx &tx, const std::array<unsigne
             scanned.m_watch_id = watch_id;
             scanned.m_txid = txid;
             scanned.m_height = block.m_height;
+            scanned.m_block_time = block.m_time;
             scanned.m_unlock_time = tx.unlock_time;
             scanned.m_key = tx.outputs[o.index].key;
             scanned.m_commitment = o.commitment;

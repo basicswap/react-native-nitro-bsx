@@ -1,4 +1,4 @@
-// Module db version 25 as fb640a8 creates it
+// Module db version 26 as 53bd49d (0.2.48) creates it
 #pragma once
 
 static const char *DB_PREVIOUS_SCHEMA =
@@ -18,7 +18,7 @@ CREATE TABLE main_extkey (id INTEGER PRIMARY KEY ,encrypted_extkey BLOB ,encrypt
 CREATE TABLE node_scan_blocks (id INTEGER PRIMARY KEY ,coin_type INTEGER ,block_height INTEGER ,block_hash BLOB);
 CREATE TABLE node_scan_outputs (id INTEGER PRIMARY KEY ,coin_type INTEGER ,txid BLOB ,txout_n INTEGER ,script BLOB ,value INTEGER ,block_height INTEGER ,spent_by BLOB ,spent_height INTEGER);
 CREATE TABLE node_scan_watches (id INTEGER PRIMARY KEY ,coin_type INTEGER ,script BLOB ,since INTEGER ,from_height INTEGER);
-CREATE TABLE offers (offer_id BLOB UNIQUE ,request_id BLOB ,kind INTEGER ,bsx_offer_id BLOB ,offerer_address TEXT ,offerer_reliability INTEGER ,coin_from INTEGER ,coin_to INTEGER ,amount_from INTEGER ,amount_to INTEGER ,lock_type INTEGER ,lock_time_1 INTEGER ,lock_time_2 INTEGER ,fee_rate_from INTEGER ,fee_rate_to INTEGER ,expire_at INTEGER ,received_at INTEGER ,chosen INTEGER ,state INTEGER ,accepted_at INTEGER ,day_key_count INTEGER ,pubkey_a BLOB ,pubkey_b BLOB ,kbs_dleag BLOB ,kbv BLOB ,accept_utxos BLOB ,change_script BLOB ,coin_to_dest BLOB ,fee_outputs BLOB ,core_token_fees BLOB ,provider_key BLOB ,provider_label_changed INTEGER);
+CREATE TABLE offers (offer_id BLOB UNIQUE ,request_id BLOB ,kind INTEGER ,bsx_offer_id BLOB ,offerer_address TEXT ,offerer_reliability INTEGER ,coin_from INTEGER ,coin_to INTEGER ,amount_from INTEGER ,amount_to INTEGER ,lock_type INTEGER ,lock_time_1 INTEGER ,lock_time_2 INTEGER ,fee_rate_from INTEGER ,fee_rate_to INTEGER ,expire_at INTEGER ,received_at INTEGER ,chosen INTEGER ,state INTEGER ,accepted_at INTEGER ,day_key_count INTEGER ,pubkey_a BLOB ,pubkey_b BLOB ,kbs_dleag BLOB ,kbv BLOB ,accept_utxos BLOB ,change_script BLOB ,coin_to_dest BLOB ,fee_outputs BLOB ,core_token_fees BLOB ,provider_key BLOB ,provider_label_changed INTEGER ,message_net INTEGER);
 CREATE TABLE outputlinks (id INTEGER PRIMARY KEY ,output_id INTEGER ,link_type INTEGER ,linked_type INTEGER ,linked_id INTEGER);
 CREATE TABLE outputs (id INTEGER PRIMARY KEY ,coin_type INTEGER ,txid BLOB ,n INTEGER ,value INTEGER ,script BLOB);
 CREATE TABLE pinned_certs (id INTEGER PRIMARY KEY ,host TEXT ,port INTEGER ,fingerprint BLOB ,first_seen INTEGER ,can_change INTEGER);
@@ -62,4 +62,4 @@ CREATE UNIQUE INDEX wo_coin_txid_n ON wallet_outputs (coin_type, txid, txout_n);
 CREATE UNIQUE INDEX ws_coin_txid ON wallet_sends (coin_type, txid);
 CREATE UNIQUE INDEX xwo_coin_txid_n ON xmr_wallet_outputs (coin_type, txid, txout_n);
 )sql";
-static const int DB_PREVIOUS_SCHEMA_VERSION = 25;
+static const int DB_PREVIOUS_SCHEMA_VERSION = 26;

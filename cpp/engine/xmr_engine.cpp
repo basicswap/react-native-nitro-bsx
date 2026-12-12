@@ -41,7 +41,7 @@ const char *SCHEMA[] = {
     " subaddress_index INTEGER NOT NULL, output_key BLOB, commitment BLOB,"
     " global_index INTEGER NOT NULL, mask BLOB, derivation BLOB, tx_pubkey BLOB,"
     " unlock_time INTEGER NOT NULL, key_image BLOB, spend_txid BLOB, spend_height INTEGER NOT NULL,"
-    " PRIMARY KEY (wallet, txid, txout_n))",
+    " block_time INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (wallet, txid, txout_n))",
     "CREATE TABLE IF NOT EXISTS wallet_sends (wallet BLOB NOT NULL, txid BLOB NOT NULL,"
     " address TEXT NOT NULL, amount INTEGER NOT NULL, fee INTEGER NOT NULL,"
     " sent_at INTEGER NOT NULL, PRIMARY KEY (wallet, txid))",
@@ -117,8 +117,8 @@ class EngineWalletStore : public xmr::WalletStore {
         outputs.clear();
         Statement rows(m_db, "SELECT txid, txout_n, block_height, amount, subaddress_index,"
                              " output_key, commitment, global_index, mask, derivation, tx_pubkey,"
-                             " unlock_time, key_image, spend_txid, spend_height FROM wallet_outputs"
-                             " WHERE wallet = ? ORDER BY block_height, rowid");
+                             " unlock_time, key_image, spend_txid, spend_height, block_time"
+                             " FROM wallet_outputs WHERE wallet = ? ORDER BY block_height, rowid");
         if (!rows) {
             return 1;
         }
@@ -142,6 +142,7 @@ class EngineWalletStore : public xmr::WalletStore {
             o.m_key_image = rows.columnBlob(12);
             o.m_spend_txid = rows.columnBlob(13);
             o.m_spend_height = sqlite3_column_int64(rows.m_stmt, 14);
+            o.m_block_time = sqlite3_column_int64(rows.m_stmt, 15);
             outputs.push_back(std::move(o));
         }
         return rc == SQLITE_DONE ? 0 : 1;
@@ -151,11 +152,12 @@ class EngineWalletStore : public xmr::WalletStore {
         Statement save(m_db,
                        "INSERT INTO wallet_outputs (wallet, txid, txout_n, block_height, amount,"
                        " subaddress_index, output_key, commitment, global_index, mask, derivation,"
-                       " tx_pubkey, unlock_time, key_image, spend_txid, spend_height)"
-                       " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                       " tx_pubkey, unlock_time, key_image, spend_txid, spend_height, block_time)"
+                       " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                        " ON CONFLICT (wallet, txid, txout_n) DO UPDATE SET"
                        " block_height = excluded.block_height, key_image = excluded.key_image,"
-                       " spend_txid = excluded.spend_txid, spend_height = excluded.spend_height");
+                       " spend_txid = excluded.spend_txid, spend_height = excluded.spend_height,"
+                       " block_time = excluded.block_time");
         if (!save) {
             return 1;
         }
@@ -175,6 +177,7 @@ class EngineWalletStore : public xmr::WalletStore {
         save.blob(14, o.m_key_image.data(), o.m_key_image.size());
         save.blob(15, o.m_spend_txid.data(), o.m_spend_txid.size());
         sqlite3_bind_int64(save.m_stmt, 16, o.m_spend_height);
+        sqlite3_bind_int64(save.m_stmt, 17, o.m_block_time);
         return done(save);
     }
     int deleteOutput(const std::vector<unsigned char> &txid, int txout_n) override
@@ -411,6 +414,13 @@ int XmrEngine::openDb(const std::string &db_path, const SecureString &password, 
     // the watches' funding_txid
     if (found > 0 && found < 3 &&
         0 != exec(m_db, "ALTER TABLE watches ADD COLUMN funding_txid BLOB", error)) {
+        return 1;
+    }
+    // Version 2's wallet_outputs, without the block_time 3 added
+    if (found == 2 && 0 != exec(m_db,
+                                "ALTER TABLE wallet_outputs ADD COLUMN block_time INTEGER NOT NULL"
+                                " DEFAULT 0",
+                                error)) {
         return 1;
     }
     if (found != DB_VERSION &&
@@ -848,6 +858,18 @@ int XmrEngine::walletHistory(nlohmann::json &out, const std::vector<unsigned cha
     nlohmann::json transactions = nlohmann::json::array();
     account->history(transactions);
     out = {{"transactions", transactions}};
+    return 0;
+}
+
+int XmrEngine::walletOwnsAddress(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                                 const std::string &address, std::string &error)
+{
+    BSX_SCOPED_LOCK lk(m_mtx);
+    xmr::AccountWallet *account = openedWallet(wallet, error);
+    if (!account) {
+        return 1;
+    }
+    out = {{"mine", account->ownsAddress(address)}};
     return 0;
 }
 
