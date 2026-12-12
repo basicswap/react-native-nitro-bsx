@@ -254,6 +254,54 @@ int xe_fund_locks(xe_engine *engine, const unsigned char *wallet, size_t wallet_
     }
 }
 
+int xe_wallet_send(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                   const char *request_json, char **json, char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 != engine->m_engine->walletSend(out, bytes(wallet, wallet_len),
+                                              nlohmann::json::parse(request_json), message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_wallet_send_status(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                          int64_t send, char **json, char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 !=
+            engine->m_engine->walletSendStatus(out, bytes(wallet, wallet_len), send, message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_wallet_drop_send(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                        int64_t send, char **error)
+{
+    try {
+        std::string message;
+        if (0 != engine->m_engine->walletDropSend(bytes(wallet, wallet_len), send, message)) {
+            return fail(error, message);
+        }
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
 int xe_lock_funding(xe_engine *engine, const unsigned char *key, size_t key_len, char **json,
                     char **error)
 {

@@ -71,6 +71,14 @@ class XmrEngine {
     // more if the fee needs them, replaces it.
     int fundLocks(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                   const nlohmann::json &request, std::string &error);
+    // request: "address", "amount" (atomic units), "subtract_fee", "sweep_all", "priority",
+    // "dry_run". A send may take several txs; out's "send" names it for walletSendStatus, and it
+    // stays until walletDropSend. A dry run gives the plan: "fee", "amount", "parts", "weight".
+    int walletSend(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                   const nlohmann::json &request, std::string &error);
+    int walletSendStatus(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                         int64_t send, std::string &error);
+    int walletDropSend(const std::vector<unsigned char> &wallet, int64_t send, std::string &error);
     // "state" none, or the funding tx's: building, built, sending, sent, mined or failed
     int lockFunding(nlohmann::json &out, const std::vector<unsigned char> &key, std::string &error);
     void refreshTip();

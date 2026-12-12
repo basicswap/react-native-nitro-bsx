@@ -63,9 +63,10 @@ class AccountWallet {
     int64_t startHeight() const { return m_start_height; }
     bool takeBalanceChanged() { return std::exchange(m_balance_changed, false); }
     // Builds and sends over the updates that follow; each outcome comes from takeSendEvents
+    // key, if given, takes the send's key; with keep it stays for sendParts until dropSend
     int send(nlohmann::json &jr, ViewKeyChain &chain, const std::string &address, int64_t amount,
-             bool subtract_fee, bool spend_all, uint32_t priority, bool dry_run)
-        REQUIRES(m_store->m_mtx);
+             bool subtract_fee, bool spend_all, uint32_t priority, bool dry_run,
+             int64_t *key = nullptr, bool keep = false) REQUIRES(m_store->m_mtx);
     std::vector<nlohmann::json> takeSendEvents() { return std::exchange(m_send_events, {}); }
     // One tx paying each (address, amount), refused if it needs more than one. Once built it waits
     // for releaseSend, so the caller can store it first, and it stays for sendState until dropSend.
@@ -80,6 +81,8 @@ class AccountWallet {
                    int64_t amount, int64_t fee) REQUIRES(m_store->m_mtx);
     // "state": waiting, building, built, sending, sent, mined or failed; amounts in atomic units
     int sendState(nlohmann::json &out, int64_t key) const;
+    // "parts", each part's state as sendState's, without its tx and inputs
+    int sendParts(nlohmann::json &out, int64_t key) const;
     int releaseSend(int64_t key);
     // A send never released is forgotten; one released goes on as any other send
     void dropSend(ViewKeyChain &chain, int64_t key);

@@ -49,6 +49,14 @@ XE_API int xe_wallet_history(xe_engine *engine, const unsigned char *wallet, siz
 // while it's built) and, if a replacement started, "replaces". xe_lock_funding follows its progress.
 XE_API int xe_fund_locks(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
                          const char *request_json, char **json, char **error);
+// request_json: {"address", "amount", "subtract_fee", "sweep_all", "priority", "dry_run"}; *json
+// holds "send", for xe_wallet_send_status's "parts" until xe_wallet_drop_send, or a dry run's plan
+XE_API int xe_wallet_send(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                          const char *request_json, char **json, char **error);
+XE_API int xe_wallet_send_status(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                                 int64_t send, char **json, char **error);
+XE_API int xe_wallet_drop_send(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                               int64_t send, char **error);
 XE_API int xe_lock_funding(xe_engine *engine, const unsigned char *key, size_t key_len, char **json,
                            char **error);
 XE_API int xe_refresh_tip(xe_engine *engine, char **error);

@@ -572,3 +572,34 @@ def test_a_failed_lock_funding_is_sent_again_then_replaced_spending_its_inputs(
     mined = waitFor(lambda: settledFunding(engine, b"bid 0", ("mined",)))
     assert mined["txid"] == second["txid"]
     engine.close()
+
+
+def test_the_engine_wallet_sends_to_an_address(tmp_path, chain):
+    daemon_port, wallet_port = chain
+    setup = fundedEngineWallet(tmp_path, chain, ())
+    engine, wallet = setup["engine"], setup["wallet"]
+    dest = newWallet(wallet_port, "dest")[0]
+    plan = engine.walletSend(wallet, dest, 10**12, dry_run=True)
+    assert (plan["amount"], plan["parts"]) == ("1.000000000000", 1)
+    assert plan["weight"] > 0 and plan["fee"] != "0.000000000000"
+
+    send: int = engine.walletSend(wallet, dest, 10**12)["send"]
+
+    def settled():
+        parts = engine.walletSendStatus(wallet, send)["parts"]
+        done = all(p["state"] in ("sent", "mined", "failed") for p in parts)
+        return parts if done else None
+
+    (part,) = waitFor(settled)
+    assert part["state"] == "sent", part["error"]
+    assert part["amount"] == 10**12
+    engine.walletDropSend(wallet, send)
+    rpc(
+        daemon_port,
+        "generateblocks",
+        {"amount_of_blocks": 1, "wallet_address": setup["funder"]},
+    )
+    rpc(wallet_port, "refresh")
+    assert rpc(wallet_port, "get_balance")["balance"] == 10**12
+    assert [t["txid"] for t in engine.walletHistory(wallet)].count(part["txid"]) == 1
+    engine.close()

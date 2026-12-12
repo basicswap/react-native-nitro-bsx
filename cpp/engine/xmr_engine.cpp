@@ -851,6 +851,73 @@ int XmrEngine::walletHistory(nlohmann::json &out, const std::vector<unsigned cha
     return 0;
 }
 
+int XmrEngine::walletSend(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                          const nlohmann::json &request, std::string &error)
+{
+    std::string address;
+    int64_t amount{0};
+    bool subtract_fee{false}, sweep_all{false}, dry_run{false};
+    uint32_t priority{0};
+    try {
+        address = request.at("address").get<std::string>();
+        amount = request.value("amount", (int64_t)0);
+        subtract_fee = request.value("subtract_fee", false);
+        sweep_all = request.value("sweep_all", false);
+        dry_run = request.value("dry_run", false);
+        priority = request.value("priority", 0u);
+    } catch (const std::exception &e) {
+        error = std::string("The request doesn't read: ") + e.what();
+        return 1;
+    }
+    BSX_SCOPED_LOCK lk(m_mtx);
+    xmr::AccountWallet *account = openedWallet(wallet, error);
+    if (!account) {
+        return 1;
+    }
+    account->assertDbLockHeld();
+    nlohmann::json jr;
+    int64_t send{0};
+    if (0 != account->send(jr, *m_chain, address, amount, subtract_fee, sweep_all, priority,
+                           dry_run, &send, true)) {
+        error = jr.value("error", "The send didn't start");
+        return 1;
+    }
+    if (dry_run) {
+        out = jr;
+        return 0;
+    }
+    out = {{"send", send}, {"parts", jr["parts"]}};
+    wake();
+    return 0;
+}
+
+int XmrEngine::walletSendStatus(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                                int64_t send, std::string &error)
+{
+    BSX_SCOPED_LOCK lk(m_mtx);
+    xmr::AccountWallet *account = openedWallet(wallet, error);
+    if (!account) {
+        return 1;
+    }
+    if (0 != account->sendParts(out, send)) {
+        error = "Unknown send";
+        return 1;
+    }
+    return 0;
+}
+
+int XmrEngine::walletDropSend(const std::vector<unsigned char> &wallet, int64_t send,
+                              std::string &error)
+{
+    BSX_SCOPED_LOCK lk(m_mtx);
+    xmr::AccountWallet *account = openedWallet(wallet, error);
+    if (!account) {
+        return 1;
+    }
+    account->dropSend(*m_chain, send);
+    return 0;
+}
+
 int64_t XmrEngine::buildingFunding(const std::vector<unsigned char> &key) const
 {
     for (const auto &[send, funding] : m_fundings) {
@@ -1427,6 +1494,8 @@ void XmrEngine::run()
                 if (0 != open.m_wallet->update(*m_chain, t)) {
                     LOGE("XmrEngine: wallet %s didn't update", hex_str(wallet).c_str());
                 }
+                // Its callers read a send's state instead
+                open.m_wallet->takeSendEvents();
             }
             stepFundings();
             if (m_idle_seconds > 0) {

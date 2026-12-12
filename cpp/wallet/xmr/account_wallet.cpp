@@ -437,7 +437,7 @@ void AccountWallet::history(nlohmann::json &transactions) const
 
 int AccountWallet::send(nlohmann::json &jr, ViewKeyChain &chain, const std::string &address,
                         int64_t amount, bool subtract_fee, bool spend_all, uint32_t priority,
-                        bool dry_run)
+                        bool dry_run, int64_t *key_out, bool keep)
 {
     const auto fail = [&](const std::string &error) {
         jr = {{"error", error}};
@@ -525,21 +525,25 @@ int AccountWallet::send(nlohmann::json &jr, ViewKeyChain &chain, const std::stri
                               m_ci.coinTicker()));
     }
     int64_t fee{0}, pays{0}, change{0};
+    uint64_t weight{0};
     for (const auto &p : planned) {
         fee += p.m_fee;
         pays += p.m_pays;
         change += p.m_change;
+        weight += estimateTxWeight(p.m_inputs.size(), 2, 0);
     }
     if (dry_run) {
         jr = {{"fee", m_ci.formatAmount(fee)},
               {"change", m_ci.formatAmount(change)},
               {"amount", m_ci.formatAmount(pays)},
-              {"parts", planned.size()}};
+              {"parts", planned.size()},
+              {"weight", weight}};
         return 0;
     }
 
     Send send;
     send.m_address = address;
+    send.m_keep = keep;
     if (!spend_all && !subtract_fee && planned.size() > 1) {
         send.m_total = (uint64_t)amount;
     }
@@ -570,6 +574,9 @@ int AccountWallet::send(nlohmann::json &jr, ViewKeyChain &chain, const std::stri
          m_ci.formatAmount(pays).c_str(), address.c_str(), (int)planned.size());
     const int64_t key = send.m_parts[0].m_id;
     m_sends[key] = std::move(send);
+    if (key_out) {
+        *key_out = key;
+    }
     jr = {{"pending", true}, {"parts", planned.size()}};
     return 0;
 }
@@ -771,10 +778,11 @@ int AccountWallet::resumeSend(int64_t &key, const std::string &address,
     return 0;
 }
 
+static const char *const SEND_STAGES[] = {"waiting", "building", "built", "sending",
+                                          "sent",    "mined",    "failed"};
+
 int AccountWallet::sendState(nlohmann::json &out, int64_t key) const
 {
-    static const char *const STAGES[] = {"waiting", "building", "built", "sending",
-                                         "sent",    "mined",    "failed"};
     const auto it = m_sends.find(key);
     if (it == m_sends.end() || it->second.m_parts.size() != 1) {
         return 1;
@@ -784,13 +792,31 @@ int AccountWallet::sendState(nlohmann::json &out, int64_t key) const
     for (const auto &[txid, n] : part.m_inputs) {
         inputs.push_back({hex_str(txid), n});
     }
-    out = {{"state", STAGES[(int)part.m_stage]},
+    out = {{"state", SEND_STAGES[(int)part.m_stage]},
            {"txid", hex_str(part.m_txid)},
            {"tx", hex_str(part.m_tx_data)},
            {"inputs", inputs},
            {"amount", part.m_amount},
            {"fee", part.m_fee},
            {"error", part.m_error}};
+    return 0;
+}
+
+int AccountWallet::sendParts(nlohmann::json &out, int64_t key) const
+{
+    const auto it = m_sends.find(key);
+    if (it == m_sends.end()) {
+        return 1;
+    }
+    nlohmann::json parts = nlohmann::json::array();
+    for (const auto &part : it->second.m_parts) {
+        parts.push_back({{"state", SEND_STAGES[(int)part.m_stage]},
+                         {"txid", hex_str(part.m_txid)},
+                         {"amount", part.m_amount},
+                         {"fee", part.m_fee},
+                         {"error", part.m_error}});
+    }
+    out = {{"parts", parts}};
     return 0;
 }
 

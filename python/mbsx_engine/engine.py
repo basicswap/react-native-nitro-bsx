@@ -92,6 +92,29 @@ def loadLibrary(lib_path: str | None = None) -> ctypes.CDLL:
             out,
         ],
         "xe_lock_funding": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
+        "xe_wallet_send": [
+            handle,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_char_p,
+            out,
+            out,
+        ],
+        "xe_wallet_send_status": [
+            handle,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_int64,
+            out,
+            out,
+        ],
+        "xe_wallet_drop_send": [
+            handle,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_int64,
+            out,
+        ],
         "xe_refresh_tip": [handle, out],
         "xe_status": [handle, out],
         "xe_rekey": [handle, ctypes.c_char_p, ctypes.c_size_t, out],
@@ -312,6 +335,53 @@ class XmrEngine:
                 result=True,
             )
         )
+
+    def walletSend(
+        self,
+        wallet: bytes,
+        address: str,
+        amount: int = 0,
+        subtract_fee: bool = False,
+        sweep_all: bool = False,
+        priority: int = 0,
+        dry_run: bool = False,
+    ) -> dict:
+        """Starts a send, in atomic units, which may take several txs: {send, parts},
+        or a dry run's plan {fee, change, amount, parts, weight}."""
+        request = {
+            "address": address,
+            "amount": amount,
+            "subtract_fee": subtract_fee,
+            "sweep_all": sweep_all,
+            "priority": priority,
+            "dry_run": dry_run,
+        }
+        return json.loads(
+            self._call(
+                "xe_wallet_send",
+                self._handle,
+                wallet,
+                len(wallet),
+                json.dumps(request).encode(),
+                result=True,
+            )
+        )
+
+    def walletSendStatus(self, wallet: bytes, send: int) -> dict:
+        """{parts: [{state, txid, amount, fee, error}]}, kept until walletDropSend."""
+        return json.loads(
+            self._call(
+                "xe_wallet_send_status",
+                self._handle,
+                wallet,
+                len(wallet),
+                send,
+                result=True,
+            )
+        )
+
+    def walletDropSend(self, wallet: bytes, send: int) -> None:
+        self._call("xe_wallet_drop_send", self._handle, wallet, len(wallet), send)
 
     def lockFunding(self, key: bytes) -> dict:
         """state: none, stored, building, built, sending, sent, mined or failed."""

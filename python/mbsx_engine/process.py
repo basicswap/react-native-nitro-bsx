@@ -21,6 +21,9 @@ CALLS = (
     "walletHistory",
     "fundLocks",
     "lockFunding",
+    "walletSend",
+    "walletSendStatus",
+    "walletDropSend",
     "refreshTip",
     "status",
     "rekey",
@@ -186,6 +189,33 @@ class EngineProcess:
 
     def lockFunding(self, key: bytes) -> dict:
         return self._call("lockFunding", key)
+
+    def walletSend(
+        self,
+        wallet: bytes,
+        address: str,
+        amount: int = 0,
+        subtract_fee: bool = False,
+        sweep_all: bool = False,
+        priority: int = 0,
+        dry_run: bool = False,
+    ) -> dict:
+        return self._call(
+            "walletSend",
+            wallet,
+            address,
+            amount,
+            subtract_fee,
+            sweep_all,
+            priority,
+            dry_run,
+        )
+
+    def walletSendStatus(self, wallet: bytes, send: int) -> dict:
+        return self._call("walletSendStatus", wallet, send)
+
+    def walletDropSend(self, wallet: bytes, send: int) -> None:
+        self._call("walletDropSend", wallet, send)
 
     def refreshTip(self) -> None:
         self._call("refreshTip")

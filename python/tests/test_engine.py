@@ -254,6 +254,21 @@ def test_funding_locks_needs_an_open_scanning_wallet_and_whole_locks(tmp_path):
     engine.close()
 
 
+def test_a_wallet_send_needs_an_open_scanning_wallet(tmp_path):
+    engine = XmrEngine(config(tmp_path))
+    with pytest.raises(EngineError, match="No wallet .* is open"):
+        engine.walletSend(bytes(20), "4address", 10**12)
+    opened = engine.openWallet(VIEW_KEY, SPEND_KEY, 1)
+    wallet = bytes.fromhex(opened["wallet"])
+    # Without a daemon: before its first update, or after it
+    with pytest.raises(EngineError, match="isn't scanning yet|No XMR fee estimate yet"):
+        engine.walletSend(wallet, opened["address"], 10**12)
+    with pytest.raises(EngineError, match="Unknown send"):
+        engine.walletSendStatus(wallet, 1)
+    engine.walletDropSend(wallet, 1)
+    engine.close()
+
+
 def test_the_engine_process_restarts_after_a_crash(tmp_path):
     engine = EngineProcess(config(tmp_path), "pw")
     try:
