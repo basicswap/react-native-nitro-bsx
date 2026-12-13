@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <set>
 
 namespace bsx {
 namespace xmr {
@@ -164,6 +165,216 @@ int reserveProof(std::string &proof, const secure_bytes &spend_key, const secure
 {
     return reserveProof(proof, spend_key, view_key, outputs,
                         std::vector<secure_bytes>(outputs.size(), spend_key), message);
+}
+
+namespace {
+
+bool readVarint(uint64_t &v, const std::string &data, size_t &at)
+{
+    v = 0;
+    for (int shift = 0; shift < 64 && at < data.size(); shift += 7) {
+        const unsigned char c = (unsigned char)data[at++];
+        v |= (uint64_t)(c & 0x7f) << shift;
+        if (!(c & 0x80)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+template <size_t N>
+bool readBytes(std::array<unsigned char, N> &v, const std::string &data, size_t &at)
+{
+    if (data.size() - at < N) {
+        return false;
+    }
+    memcpy(v.data(), data.data() + at, N);
+    at += N;
+    return true;
+}
+
+} // namespace
+
+int parseReserveProof(ReserveProof &proof, std::string &error, const std::string &text)
+{
+    proof = ReserveProof();
+    const auto fail = [&](const std::string &reason) {
+        error = reason;
+        return 1;
+    };
+    static const std::string header = "ReserveProofV2";
+    if (text.rfind(header, 0) != 0) {
+        return fail(text.rfind("ReserveProofV1", 0) == 0 ? "Only V2 reserve proofs are read"
+                                                         : "Signature header check error");
+    }
+    std::string data;
+    if (!tools::base58::decode(text.substr(header.size()), data)) {
+        return fail("Signature decoding error");
+    }
+    const std::string unreadable = "Failed to parse reserve proof signature data";
+    // Version, txid, index, shared secret, key image and their signatures
+    constexpr size_t MIN_ENTRY_BYTES = 1 + 32 + 1 + 32 + 32 + 64 + 64;
+    size_t at = 0;
+    uint64_t count{0};
+    if (!readVarint(count, data, at) || count > (data.size() - at) / MIN_ENTRY_BYTES) {
+        return fail(unreadable);
+    }
+    proof.entries.resize(count);
+    for (auto &entry : proof.entries) {
+        uint64_t version{0};
+        if (!readVarint(version, data, at) || version != 0 || !readBytes(entry.txid, data, at) ||
+            !readVarint(entry.index, data, at) || !readBytes(entry.shared_secret, data, at) ||
+            !readBytes(entry.key_image, data, at) ||
+            !readBytes(entry.shared_secret_sig, data, at) ||
+            !readBytes(entry.key_image_sig, data, at)) {
+            return fail(unreadable);
+        }
+    }
+    if (!readVarint(count, data, at) || count > (data.size() - at) / (1 + 32 + 64)) {
+        return fail(unreadable);
+    }
+    proof.signers.resize(count);
+    for (auto &[key, signature] : proof.signers) {
+        uint64_t pair{0};
+        if (!readVarint(pair, data, at) || pair != 2 || !readBytes(key, data, at) ||
+            !readBytes(signature, data, at)) {
+            return fail(unreadable);
+        }
+    }
+    if (at != data.size()) {
+        return fail(unreadable);
+    }
+    std::set<std::array<unsigned char, 32>> keys, key_images;
+    std::set<std::pair<std::array<unsigned char, 32>, uint64_t>> outputs;
+    for (const auto &[key, signature] : proof.signers) {
+        if (!keys.insert(key).second) {
+            return fail(unreadable);
+        }
+    }
+    for (const auto &entry : proof.entries) {
+        if (!key_images.insert(entry.key_image).second) {
+            return fail("Duplicate key image in reserve proof");
+        }
+        if (!outputs.emplace(entry.txid, entry.index).second) {
+            return fail("Duplicate output in reserve proof");
+        }
+        rct::key image;
+        memcpy(image.bytes, entry.key_image.data(), 32);
+        if (rct::equalKeys(image, rct::identity()) || !rct::isInMainSubgroup(image)) {
+            return fail("Invalid key image in reserve proof");
+        }
+    }
+    return 0;
+}
+
+int checkReserveProof(ReserveProofResult &result, std::string &error, const Interface &ci,
+                      const ReserveProof &proof, std::span<const unsigned char> spend_pubkey,
+                      std::span<const unsigned char> view_pubkey, const std::string &message,
+                      const std::vector<Tx> &txs, const std::vector<bool> &spent)
+{
+    result = ReserveProofResult();
+    const auto fail = [&](const std::string &reason) {
+        error = reason;
+        return 1;
+    };
+    if (spend_pubkey.size() != 32 || view_pubkey.size() != 32 ||
+        txs.size() != proof.entries.size() || spent.size() != proof.entries.size()) {
+        return fail("The proof's answers don't match its outputs");
+    }
+    crypto::public_key B, A;
+    memcpy(B.data, spend_pubkey.data(), 32);
+    memcpy(A.data, view_pubkey.data(), 32);
+    const auto signer = [&](const crypto::public_key &key) {
+        return std::any_of(proof.signers.begin(), proof.signers.end(), [&](const auto &s) {
+            return 0 == memcmp(s.first.data(), key.data, 32);
+        });
+    };
+    if (!signer(B)) {
+        return fail("The given address isn't found in the proof");
+    }
+
+    std::string prefix_data = message;
+    appendPod(prefix_data, B);
+    appendPod(prefix_data, A);
+    for (const auto &entry : proof.entries) {
+        prefix_data.append((const char *)entry.key_image.data(), 32);
+    }
+    crypto::hash prefix_hash;
+    crypto::cn_fast_hash(prefix_data.data(), prefix_data.size(), prefix_hash);
+
+    for (size_t i = 0; i < proof.entries.size(); ++i) {
+        const ReserveProofEntry &entry = proof.entries[i];
+        const Tx &tx = txs[i];
+        if (entry.index >= tx.outputs.size()) {
+            return fail("index_in_tx is out of bound");
+        }
+        crypto::public_key output_key, shared_secret;
+        memcpy(output_key.data, tx.outputs[entry.index].key.data(), 32);
+        memcpy(shared_secret.data, entry.shared_secret.data(), 32);
+        crypto::signature shared_secret_sig, key_image_sig;
+        memcpy(&shared_secret_sig, entry.shared_secret_sig.data(), 64);
+        memcpy(&key_image_sig, entry.key_image_sig.data(), 64);
+        crypto::key_image key_image;
+        memcpy(&key_image, entry.key_image.data(), 32);
+
+        std::vector<std::array<unsigned char, 32>> pubkeys, additional;
+        ci.txPubkeys(pubkeys, additional, tx);
+        if (pubkeys.empty()) {
+            return fail("The tx public key isn't found");
+        }
+        const auto proves = [&](const std::array<unsigned char, 32> &R) {
+            crypto::public_key tx_pubkey;
+            memcpy(tx_pubkey.data, R.data(), 32);
+            return crypto::check_tx_proof(prefix_hash, A, crypto::pubkey_clear_torsion(tx_pubkey),
+                                          std::nullopt, shared_secret, shared_secret_sig, 2);
+        };
+        bool ok = std::any_of(pubkeys.begin(), pubkeys.end(), proves);
+        if (!ok && entry.index < additional.size()) {
+            ok = proves(additional[entry.index]);
+        }
+        if (!ok) {
+            return 0;
+        }
+        const crypto::public_key *pubs[] = {&output_key};
+        if (!crypto::check_ring_signature(prefix_hash, key_image, pubs, 1, &key_image_sig)) {
+            return 0;
+        }
+
+        crypto::key_derivation derivation;
+        if (!crypto::generate_key_derivation(shared_secret, rct::rct2sk(rct::I), derivation)) {
+            return fail("Failed to generate key derivation");
+        }
+        crypto::public_key paid_to;
+        if (!crypto::derive_subaddress_public_key(output_key, derivation, entry.index, paid_to)) {
+            return fail("Failed to derive subaddress public key");
+        }
+        if (!signer(paid_to)) {
+            return fail("The address doesn't seem to have received the fund");
+        }
+        uint64_t amount = tx.outputs[entry.index].amount;
+        if (amount == 0) {
+            std::array<unsigned char, 32> d, mask;
+            memcpy(d.data(), &derivation, 32);
+            if (0 != ci.decodeAmount(amount, mask, tx, entry.index, d)) {
+                return fail("The amount doesn't open its commitment");
+            }
+        }
+        result.total += amount;
+        if (spent[i]) {
+            result.spent += amount;
+        }
+    }
+    for (const auto &[key, signature] : proof.signers) {
+        crypto::public_key K;
+        crypto::signature sig;
+        memcpy(K.data, key.data(), 32);
+        memcpy(&sig, signature.data(), 64);
+        if (!crypto::check_signature(prefix_hash, K, sig)) {
+            return 0;
+        }
+    }
+    result.good = true;
+    return 0;
 }
 
 int keyImages(std::vector<std::vector<unsigned char>> &images, const secure_bytes &spend_key,

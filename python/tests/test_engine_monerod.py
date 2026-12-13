@@ -651,6 +651,16 @@ def test_the_engine_wallet_sends_to_an_address(tmp_path, chain):
     engine.close()
 
 
+def engineChecked(engine, address: str, message: str, proof: str) -> dict:
+    check: int = engine.checkReserveProof(address, message, proof)
+
+    def finished():
+        rv = engine.reserveProofCheck(check)
+        return rv if rv["state"] != "checking" else None
+
+    return waitFor(finished)
+
+
 def test_the_engine_wallet_proves_its_reserve_to_wallet2(tmp_path, chain):
     daemon_port, wallet_port = chain
     setup = fundedEngineWallet(tmp_path, chain, ())
@@ -675,12 +685,19 @@ def test_the_engine_wallet_proves_its_reserve_to_wallet2(tmp_path, chain):
 
     waitFor(unlocked)
 
-    def checked(proof: dict, message: str) -> dict:
-        return rpc(
+    def checked(proof: dict, message: str, address: str = main_address) -> dict:
+        rv = rpc(
             wallet_port,
             "check_reserve_proof",
-            {"address": main_address, "message": message, "signature": proof["proof"]},
+            {"address": address, "message": message, "signature": proof["proof"]},
         )
+        assert engineChecked(engine, address, message, proof["proof"]) == {
+            "state": "done",
+            "good": rv["good"],
+            "total": rv["total"],
+            "spent": rv["spent"],
+        }
+        return rv
 
     # main_first: the main address's 3, then the subaddress's 2 for the rest
     both = engine.walletReserveProof(wallet, 4 * 10**12, "both")
@@ -711,4 +728,29 @@ def test_the_engine_wallet_proves_its_reserve_to_wallet2(tmp_path, chain):
 
     with pytest.raises(EngineError, match="Insufficient funds to prove"):
         engine.walletReserveProof(wallet, 6 * 10**12, "too much")
+
+    # wallet2's own proof, of the funder's mined outputs
+    funder_proof = rpc(
+        wallet_port,
+        "get_reserve_proof",
+        {"all": False, "account_index": 0, "amount": 10**12, "message": "funder"},
+    )["signature"]
+    rv = checked({"proof": funder_proof}, "funder", setup["funder"])
+    assert rv["good"] and rv["total"] >= 10**12
+    assert engineChecked(engine, setup["funder"], "both", both["proof"]) == {
+        "state": "failed",
+        "error": "The given address isn't found in the proof",
+    }
+
+    # Spent once a send takes both outputs, in the pool as in a block
+    send: int = engine.walletSend(wallet, setup["fee_address"], 4 * 10**12)["send"]
+
+    def settled():
+        parts = engine.walletSendStatus(wallet, send)["parts"]
+        done = all(p["state"] in ("sent", "mined", "failed") for p in parts)
+        return parts if done else None
+
+    assert [p["state"] for p in waitFor(settled)] == ["sent"]
+    rv = checked(both, "both")
+    assert (rv["good"], rv["spent"]) == (True, 5 * 10**12)
     engine.close()

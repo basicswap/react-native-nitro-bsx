@@ -27,6 +27,8 @@ CALLS = (
     "walletLockEstimate",
     "walletReserveProof",
     "walletOutputs",
+    "checkReserveProof",
+    "reserveProofCheck",
     "walletDropSend",
     "refreshTip",
     "status",
@@ -237,6 +239,12 @@ class EngineProcess:
         return self._call(
             "walletReserveProof", wallet, amount, message, list(exclude), pick
         )
+
+    def checkReserveProof(self, address: str, message: str, proof: str) -> int:
+        return self._call("checkReserveProof", address, message, proof)
+
+    def reserveProofCheck(self, check: int) -> dict:
+        return self._call("reserveProofCheck", check)
 
     def walletSendStatus(self, wallet: bytes, send: int) -> dict:
         return self._call("walletSendStatus", wallet, send)

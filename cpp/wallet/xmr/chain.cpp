@@ -931,6 +931,159 @@ ViewKeySpentCheck Chain::spentCheck(int64_t id) const
     return it == m_spent_checks.end() ? ViewKeySpentCheck() : it->second.m_result;
 }
 
+void Chain::startProofCheck(int64_t id, const ReserveProof &proof,
+                            const std::array<unsigned char, 32> &spend_pubkey,
+                            const std::array<unsigned char, 32> &view_pubkey,
+                            const std::string &message)
+{
+    dropProofCheck(id);
+    ProofCheck &check = m_proof_checks[id];
+    check.m_status.m_state = ProofCheckStates::CHECKING;
+    check.m_proof = proof;
+    check.m_spend_pubkey = spend_pubkey;
+    check.m_view_pubkey = view_pubkey;
+    check.m_message = message;
+    if (proof.entries.size() > DaemonClient::MAX_TRANSACTIONS) {
+        failProofCheck(check, strprintf("A proof of more than %zu outputs is more than a "
+                                        "restricted daemon returns",
+                                        DaemonClient::MAX_TRANSACTIONS));
+    } else if (proof.entries.empty()) {
+        finishProofCheck(check);
+    }
+}
+
+Chain::ProofCheckStatus Chain::proofCheck(int64_t id) const
+{
+    const auto it = m_proof_checks.find(id);
+    if (it == m_proof_checks.end()) {
+        ProofCheckStatus unknown;
+        unknown.m_error = "Unknown reserve proof check";
+        return unknown;
+    }
+    return it->second.m_status;
+}
+
+void Chain::dropProofCheck(int64_t id)
+{
+    std::erase_if(m_jobs, [&](const auto &j) {
+        return (j.second.first == Jobs::PROOF_TXS || j.second.first == Jobs::PROOF_SPENT) &&
+               j.second.second == id;
+    });
+    m_proof_checks.erase(id);
+}
+
+void Chain::failProofCheck(ProofCheck &check, const std::string &error)
+{
+    check.m_status.m_state = ProofCheckStates::FAILED;
+    check.m_status.m_error = error;
+    check.m_txs.clear();
+    check.m_spent.clear();
+    LOGW("Chain: reserve proof check failed: %s", error.c_str());
+}
+
+void Chain::onProofTxs(ProofCheck &check, const DaemonResponse &response)
+{
+    const auto txs =
+        response.m_result.is_object() ? response.m_result.find("txs") : response.m_result.end();
+    if (!response.m_error.empty() || txs == response.m_result.end() || !txs->is_array() ||
+        txs->size() != check.m_proof.entries.size()) {
+        m_daemon = (m_daemon + 1) % m_daemons.size();
+        failProofCheck(check,
+                       strprintf("daemon %d: %s", response.m_client_id,
+                                 response.m_error.empty() ? "Failed to get transaction from daemon"
+                                                          : response.m_error.c_str()));
+        return;
+    }
+    std::vector<Tx> parsed(check.m_proof.entries.size());
+    for (size_t i = 0; i < parsed.size(); ++i) {
+        const auto &entry = (*txs)[i];
+        if (!entry.is_object()) {
+            failProofCheck(check, "Failed to parse transaction from daemon");
+            return;
+        }
+        const auto in_pool = entry.find("in_pool");
+        if (in_pool != entry.end() && in_pool->is_boolean() && in_pool->get<bool>()) {
+            failProofCheck(check, "Tx is unconfirmed");
+            return;
+        }
+        std::vector<unsigned char> data, prunable_hash, txid;
+        if (!entry.contains("pruned_as_hex") || !entry["pruned_as_hex"].is_string() ||
+            !entry.contains("prunable_hash") || !entry["prunable_hash"].is_string() ||
+            0 != decode_hex(data, entry["pruned_as_hex"].get<std::string>()) ||
+            0 != decode_hex(prunable_hash, entry["prunable_hash"].get<std::string>()) ||
+            0 != m_ci.parsePrunedTx(parsed[i], data, prunable_hash, &txid)) {
+            failProofCheck(check, "Failed to parse transaction from daemon");
+            return;
+        }
+        if (txid.size() != 32 ||
+            0 != memcmp(txid.data(), check.m_proof.entries[i].txid.data(), 32)) {
+            failProofCheck(check, "Failed to get the right transaction from daemon");
+            return;
+        }
+    }
+    check.m_txs[response.m_client_id] = std::move(parsed);
+    finishProofCheck(check);
+}
+
+void Chain::onProofSpent(ProofCheck &check, const DaemonResponse &response)
+{
+    const auto statuses = response.m_result.is_object() ? response.m_result.find("spent_status")
+                                                        : response.m_result.end();
+    bool usable = response.m_error.empty() && statuses != response.m_result.end() &&
+                  statuses->is_array() && statuses->size() == check.m_proof.entries.size();
+    std::vector<uint64_t> answer;
+    for (size_t i = 0; usable && i < check.m_proof.entries.size(); ++i) {
+        usable = (*statuses)[i].is_number_unsigned();
+        if (usable) {
+            answer.push_back((*statuses)[i].get<uint64_t>());
+        }
+    }
+    if (!usable) {
+        m_daemon = (m_daemon + 1) % m_daemons.size();
+        failProofCheck(check, strprintf("daemon %d: %s", response.m_client_id,
+                                        response.m_error.empty()
+                                            ? "Failed to get key image spent status from daemon"
+                                            : response.m_error.c_str()));
+        return;
+    }
+    check.m_spent[response.m_client_id] = std::move(answer);
+    finishProofCheck(check);
+}
+
+void Chain::finishProofCheck(ProofCheck &check)
+{
+    const size_t needed = m_scanner.agreementsNeeded();
+    const size_t n = check.m_proof.entries.size();
+    if (n > 0 && (check.m_txs.size() < needed || check.m_spent.size() < needed)) {
+        return;
+    }
+    std::vector<Tx> txs(n);
+    if (n > 0) {
+        txs = check.m_txs.begin()->second;
+        if (std::any_of(check.m_txs.begin(), check.m_txs.end(),
+                        [&](const auto &answer) { return answer.second != txs; })) {
+            failProofCheck(check, "The daemons disagree on the proof's txs");
+            return;
+        }
+    }
+    // Spent where any daemon asked has it spent, in a block or in its pool, as wallet2 counts it
+    std::vector<bool> spent(n, false);
+    for (size_t i = 0; i < n; ++i) {
+        spent[i] = std::any_of(check.m_spent.begin(), check.m_spent.end(),
+                               [&](const auto &answer) { return answer.second[i] != 0; });
+    }
+    std::string error;
+    if (0 != checkReserveProof(check.m_status.m_result, error, m_ci, check.m_proof,
+                               check.m_spend_pubkey, check.m_view_pubkey, check.m_message, txs,
+                               spent)) {
+        failProofCheck(check, error);
+        return;
+    }
+    check.m_status.m_state = ProofCheckStates::DONE;
+    check.m_txs.clear();
+    check.m_spent.clear();
+}
+
 void Chain::loadCache(const std::vector<unsigned char> &data)
 {
     m_rct_offsets.clear();
@@ -1067,6 +1220,27 @@ void Chain::updateJobs(int64_t now)
             }
         }
     }
+    for (auto &[id, check] : m_proof_checks) {
+        if (check.m_status.m_state != ProofCheckStates::CHECKING) {
+            continue;
+        }
+        std::vector<std::vector<unsigned char>> txids, key_images;
+        for (const auto &entry : check.m_proof.entries) {
+            txids.emplace_back(entry.txid.begin(), entry.txid.end());
+            key_images.emplace_back(entry.key_image.begin(), entry.key_image.end());
+        }
+        for (size_t i = 0; i < m_daemons.size(); ++i) {
+            const size_t d = (m_daemon + i) % m_daemons.size();
+            if (check.m_asked_txs.size() < needed && !check.m_asked_txs.count(d) &&
+                job(Jobs::PROOF_TXS, id, d, m_daemons[d]->getTransactions(id, txids, true))) {
+                check.m_asked_txs.insert(d);
+            }
+            if (check.m_asked_spent.size() < needed && !check.m_asked_spent.count(d) &&
+                job(Jobs::PROOF_SPENT, id, d, m_daemons[d]->isKeyImageSpent(id, key_images))) {
+                check.m_asked_spent.insert(d);
+            }
+        }
+    }
 }
 
 bool Chain::handleJob(const DaemonResponse &response, int64_t now)
@@ -1094,6 +1268,15 @@ bool Chain::handleJob(const DaemonResponse &response, int64_t now)
         if (search != m_searches.end() &&
             search->second.m_search.m_result.m_state == ViewKeySearchStates::SEARCHING) {
             onSearchBlock(id, search->second, response);
+        }
+        return true;
+    }
+    if (kind == Jobs::PROOF_TXS || kind == Jobs::PROOF_SPENT) {
+        const auto check = m_proof_checks.find(id);
+        if (check != m_proof_checks.end() &&
+            check->second.m_status.m_state == ProofCheckStates::CHECKING) {
+            kind == Jobs::PROOF_TXS ? onProofTxs(check->second, response)
+                                    : onProofSpent(check->second, response);
         }
         return true;
     }

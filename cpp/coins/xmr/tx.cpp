@@ -506,6 +506,50 @@ int Interface::serializeBlock(std::vector<unsigned char> &out, const Block &bloc
     return 0;
 }
 
+void Interface::txPubkeys(std::vector<std::array<unsigned char, 32>> &pubkeys,
+                          std::vector<std::array<unsigned char, 32>> &additional,
+                          const Tx &tx) const
+{
+    std::vector<crypto::public_key> main_keys, additional_keys;
+    parseExtra(tx.extra, main_keys, additional_keys);
+    pubkeys.clear();
+    additional.clear();
+    for (const auto &R : main_keys) {
+        pubkeys.emplace_back();
+        memcpy(pubkeys.back().data(), R.data, 32);
+    }
+    for (const auto &R : additional_keys) {
+        additional.emplace_back();
+        memcpy(additional.back().data(), R.data, 32);
+    }
+}
+
+int Interface::decodeAmount(uint64_t &amount, std::array<unsigned char, 32> &mask, const Tx &tx,
+                            size_t index, const std::array<unsigned char, 32> &derivation) const
+{
+    if (index >= tx.ecdh_amounts.size() || index >= tx.commitments.size()) {
+        return 1;
+    }
+    crypto::key_derivation d;
+    memcpy(&d, derivation.data(), 32);
+    crypto::ec_scalar amount_key;
+    crypto::derivation_to_scalar(d, index, amount_key);
+    rct::key shared_secret;
+    memcpy(shared_secret.bytes, &amount_key, 32);
+    rct::ecdhTuple ecdh;
+    memset(&ecdh, 0, sizeof(ecdh));
+    memcpy(ecdh.amount.bytes, tx.ecdh_amounts[index].data(), 8);
+    rct::ecdhDecode(ecdh, shared_secret, true);
+    rct::key commitment;
+    memcpy(commitment.bytes, tx.commitments[index].data(), 32);
+    if (!rct::equalKeys(rct::commit(rct::h2d(ecdh.amount), ecdh.mask), commitment)) {
+        return 1;
+    }
+    amount = rct::h2d(ecdh.amount);
+    memcpy(mask.data(), ecdh.mask.bytes, 32);
+    return 0;
+}
+
 int Interface::findOwnedOutputs(std::vector<OwnedOutput> &owned, const Tx &tx,
                                 std::span<const unsigned char> view_key,
                                 const std::vector<std::vector<unsigned char>> &spend_pubkeys,
@@ -597,22 +641,10 @@ int Interface::findOwnedOutputs(std::vector<OwnedOutput> &owned, const Tx &tx,
                     LOGE("findOwnedOutputs: output %zu of a RingCT tx has a clear amount", i);
                     break;
                 }
-                crypto::ec_scalar amount_key;
-                crypto::derivation_to_scalar(derivation, i, amount_key);
-                rct::key shared_secret;
-                memcpy(shared_secret.bytes, &amount_key, 32);
-                rct::ecdhTuple ecdh;
-                memset(&ecdh, 0, sizeof(ecdh));
-                memcpy(ecdh.amount.bytes, tx.ecdh_amounts[i].data(), 8);
-                rct::ecdhDecode(ecdh, shared_secret, true);
-                found.amount = rct::h2d(ecdh.amount);
-                rct::key commitment;
-                memcpy(commitment.bytes, tx.commitments[i].data(), 32);
-                if (!rct::equalKeys(rct::commit(found.amount, ecdh.mask), commitment)) {
+                if (0 != decodeAmount(found.amount, found.mask, tx, i, found.derivation)) {
                     LOGE("findOwnedOutputs: output %zu's amount doesn't open its commitment", i);
                     break;
                 }
-                memcpy(found.mask.data(), ecdh.mask.bytes, 32);
                 found.commitment = tx.commitments[i];
             }
             owned.push_back(found);

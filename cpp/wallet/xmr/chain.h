@@ -81,6 +81,21 @@ class Chain : public ViewKeyChain {
     void loadCache(const std::vector<unsigned char> &data) override;
     bool takeCache(std::vector<unsigned char> &data) override;
 
+    enum class ProofCheckStates { CHECKING, DONE, FAILED };
+    struct ProofCheckStatus {
+        ProofCheckStates m_state{ProofCheckStates::FAILED};
+        ReserveProofResult m_result;
+        std::string m_error;
+    };
+    // wallet2's check_reserve_proof against the address's public keys, the txs and key images
+    // read from as many daemons as must agree; a tx still in the pool fails it, as in wallet2
+    void startProofCheck(int64_t id, const ReserveProof &proof,
+                         const std::array<unsigned char, 32> &spend_pubkey,
+                         const std::array<unsigned char, 32> &view_pubkey,
+                         const std::string &message);
+    ProofCheckStatus proofCheck(int64_t id) const;
+    void dropProofCheck(int64_t id);
+
     Scanner &scanner() { return m_scanner; }
     // The tip and the daemons' info are read on the next update, not at their intervals
     void refreshTip();
@@ -104,7 +119,17 @@ class Chain : public ViewKeyChain {
     bool askInfo();
     bool askFee();
 
-    enum class Jobs { DISTRIBUTION, OUTS, KEY_IMAGES, SEND, TX, SEARCH, SPENT };
+    enum class Jobs {
+        DISTRIBUTION,
+        OUTS,
+        KEY_IMAGES,
+        SEND,
+        TX,
+        SEARCH,
+        SPENT,
+        PROOF_TXS,
+        PROOF_SPENT
+    };
     struct Sweep {
         enum class Stages { DISTRIBUTION, OUTS, KEY_IMAGES };
         Stages m_stage{Stages::DISTRIBUTION};
@@ -151,6 +176,19 @@ class Chain : public ViewKeyChain {
         std::set<size_t> m_asked;
         std::map<int, std::vector<uint64_t>> m_answers; // by daemon id
     };
+    struct ProofCheck {
+        ProofCheckStatus m_status;
+        ReserveProof m_proof;
+        std::array<unsigned char, 32> m_spend_pubkey{}, m_view_pubkey{};
+        std::string m_message;
+        std::set<size_t> m_asked_txs, m_asked_spent;
+        std::map<int, std::vector<Tx>> m_txs;         // by daemon id
+        std::map<int, std::vector<uint64_t>> m_spent; // by daemon id
+    };
+    void onProofTxs(ProofCheck &check, const DaemonResponse &response);
+    void onProofSpent(ProofCheck &check, const DaemonResponse &response);
+    void failProofCheck(ProofCheck &check, const std::string &error);
+    void finishProofCheck(ProofCheck &check);
     bool job(Jobs kind, int64_t id, size_t daemon, size_t request_id);
     bool handleJob(const DaemonResponse &response, int64_t now);
     void updateJobs(int64_t now);
@@ -197,6 +235,7 @@ class Chain : public ViewKeyChain {
     std::map<int64_t, Sent> m_sent;
     std::map<int64_t, Search> m_searches;
     std::map<int64_t, SpentCheck> m_spent_checks;
+    std::map<int64_t, ProofCheck> m_proof_checks;
     std::map<std::pair<int, size_t>, std::pair<Jobs, int64_t>> m_jobs;
 
     // Cumulative RingCT output counts from m_rct_start; the first m_cached of them are kept.

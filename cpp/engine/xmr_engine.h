@@ -91,6 +91,12 @@ class XmrEngine {
     // outputs only: "proof", "total", "outputs"
     int walletReserveProof(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                            const nlohmann::json &request, std::string &error);
+    // request: "address", "message", "proof". wallet2's check_reserve_proof through the daemons:
+    // "check", the id reserveProofCheck reads it by
+    int checkReserveProof(nlohmann::json &out, const nlohmann::json &request, std::string &error);
+    // "state": checking, done or failed; done adds "good", "total" and "spent", failed "error". A
+    // finished check is dropped once read
+    int reserveProofCheck(nlohmann::json &out, int64_t check, std::string &error);
     int walletSendStatus(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                          int64_t send, std::string &error);
     int walletDropSend(const std::vector<unsigned char> &wallet, int64_t send, std::string &error);

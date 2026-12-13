@@ -292,6 +292,10 @@ def test_a_wallet_send_needs_an_open_scanning_wallet(tmp_path):
     with pytest.raises(EngineError, match="Insufficient funds to prove"):
         engine.walletReserveProof(wallet, 10**12, "m")
     assert engine.walletOutputs(wallet) == []
+    with pytest.raises(EngineError, match="Only V2 reserve proofs are read"):
+        engine.checkReserveProof("address", "m", "ReserveProofV1abc")
+    with pytest.raises(EngineError, match="Unknown reserve proof check"):
+        engine.reserveProofCheck(12345)
     engine.walletDropSend(wallet, 1)
     engine.close()
 

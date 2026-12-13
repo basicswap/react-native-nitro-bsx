@@ -8,6 +8,7 @@
 #include "coins/xmr/xmr.h"
 #include "util/str.h"
 #include "wallet/xmr/chain.h"
+#include "wallet/xmr/reserve_proof.h"
 
 #include "fake_http_server.h"
 #include "xmr_fake_chain.h"
@@ -862,6 +863,135 @@ MunitResult test_xmr_chain_spent_needs_k_in_chain(const MunitParameter params[],
     return MUNIT_OK;
 }
 
+MunitResult test_xmr_chain_reserve_proof(const MunitParameter params[], void *data)
+{
+    constexpr uint64_t XMR = 1000000000000ULL;
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet miner = testWallet(ci), w = testWallet(ci), other = testWallet(ci);
+    auto fake = std::make_shared<FakeChain>(ci, miner, BASE_HEIGHT, PREFIX_OUTPUTS);
+    fake->addBlock();
+    const bsx::xmr::Tx to_main = sendTx({toDest(w.std_dest, 3 * XMR)}, false);
+    const bsx::xmr::Tx to_sub = sendTx({toDest(w.sub_dest, 2 * XMR)}, false);
+    fake->addBlock({to_main, to_sub});
+    auto other_fake = std::make_shared<FakeChain>(*fake);
+    FakeDaemon first(fake), second(other_fake);
+    bsx::xmr::Chain chain(ci, {first.m_client, second.m_client});
+    ChainPump pump(chain);
+
+    std::vector<bsx::xmr::ScannedOutput> outputs;
+    for (const bsx::xmr::Tx *tx : {&to_main, &to_sub}) {
+        outputs.push_back(ownedOutput(ci, w, *tx));
+        outputs.back().m_txid = txidOf(ci, *tx);
+    }
+    bsx::secure_bytes sub_b;
+    munit_assert_int(0, ==, ci.subaddressSpendKey(sub_b, w.a, w.b, 0, 1));
+    std::string both, main_only;
+    munit_assert_int(0, ==, bsx::xmr::reserveProof(both, w.b, w.a, outputs, {w.b, sub_b}, "m"));
+    munit_assert_int(0, ==, bsx::xmr::reserveProof(main_only, w.b, w.a, {outputs[0]}, "m"));
+
+    using States = bsx::xmr::Chain::ProofCheckStates;
+    const auto parsed = [](const std::string &text) {
+        bsx::xmr::ReserveProof proof;
+        std::string error;
+        munit_assert_int(0, ==, bsx::xmr::parseReserveProof(proof, error, text));
+        return proof;
+    };
+    const auto checkParsed = [&](const bsx::xmr::ReserveProof &proof, const TestWallet &address,
+                                 const std::string &message) {
+        std::array<unsigned char, 32> B, A;
+        std::copy(address.std_dest.begin() + 1, address.std_dest.begin() + 33, B.begin());
+        std::copy(address.std_dest.begin() + 33, address.std_dest.begin() + 65, A.begin());
+        chain.startProofCheck(1, proof, B, A, message);
+        munit_assert_true(
+            pump.until([&] { return chain.proofCheck(1).m_state != States::CHECKING; }));
+        return chain.proofCheck(1);
+    };
+    const auto check = [&](const std::string &text, const TestWallet &address,
+                           const std::string &message) {
+        return checkParsed(parsed(text), address, message);
+    };
+
+    auto status = check(both, w, "m");
+    munit_assert_true(status.m_state == States::DONE);
+    munit_assert_true(status.m_result.good);
+    munit_assert_uint64(status.m_result.total, ==, 5 * XMR);
+    munit_assert_uint64(status.m_result.spent, ==, 0);
+    status = check(main_only, w, "m");
+    munit_assert_true(status.m_state == States::DONE && status.m_result.good);
+    munit_assert_uint64(status.m_result.total, ==, 3 * XMR);
+
+    status = check(both, w, "another message");
+    munit_assert_true(status.m_state == States::DONE);
+    munit_assert_false(status.m_result.good);
+    status = check(both, other, "m");
+    munit_assert_true(status.m_state == States::FAILED);
+    munit_assert_string_equal(status.m_error.c_str(), "The given address isn't found in the proof");
+
+    // Each signature fails it alone
+    for (const int field : {0, 1, 2}) {
+        bsx::xmr::ReserveProof tampered = parsed(both);
+        unsigned char &byte = field == 0   ? tampered.entries[1].shared_secret_sig[5]
+                              : field == 1 ? tampered.entries[1].key_image_sig[5]
+                                           : tampered.signers[1].second[5];
+        byte ^= 1;
+        status = checkParsed(tampered, w, "m");
+        munit_assert_true(status.m_state == States::DONE);
+        munit_assert_false(status.m_result.good);
+    }
+    bsx::xmr::ReserveProof unsigned_sub = parsed(both);
+    unsigned_sub.signers.pop_back();
+    status = checkParsed(unsigned_sub, w, "m");
+    munit_assert_true(status.m_state == States::FAILED);
+    munit_assert_string_equal(status.m_error.c_str(),
+                              "The address doesn't seem to have received the fund");
+
+    // Spent where either daemon has it spent, in a block or its pool, as wallet2 counts it
+    other_fake->m_spent_key_images = true;
+    other_fake->m_spent_status = 2;
+    status = check(both, w, "m");
+    munit_assert_true(status.m_state == States::DONE && status.m_result.good);
+    munit_assert_uint64(status.m_result.spent, ==, 5 * XMR);
+    other_fake->m_spent_key_images = false;
+
+    const bsx::xmr::Tx unmined = sendTx({toDest(w.std_dest, XMR)}, false);
+    bsx::xmr::ScannedOutput unmined_output = ownedOutput(ci, w, unmined);
+    unmined_output.m_txid = txidOf(ci, unmined);
+    std::string unknown;
+    munit_assert_int(0, ==, bsx::xmr::reserveProof(unknown, w.b, w.a, {unmined_output}, "m"));
+    status = check(unknown, w, "m");
+    munit_assert_true(status.m_state == States::FAILED);
+    munit_assert_true(status.m_error.find("Failed to get transaction from daemon") !=
+                      std::string::npos);
+
+    std::vector<unsigned char> unmined_bytes;
+    munit_assert_int(0, ==, ci.serializeTx(unmined_bytes, unmined));
+    chain.sendTx(9, {unmined_output.m_txid.begin(), unmined_output.m_txid.end()}, unmined_bytes);
+    munit_assert_true(pump.until([&] { return chain.txStatus(9).m_accepted; }));
+    status = check(unknown, w, "m");
+    munit_assert_true(status.m_state == States::FAILED);
+    munit_assert_string_equal(status.m_error.c_str(), "Tx is unconfirmed");
+
+    fake->m_serve_wrong_txs = true;
+    status = check(main_only, w, "m");
+    munit_assert_true(status.m_state == States::FAILED);
+    munit_assert_string_equal(status.m_error.c_str(),
+                              "Failed to get the right transaction from daemon");
+
+    bsx::xmr::ReserveProof proof;
+    std::string error;
+    munit_assert_int(1, ==, bsx::xmr::parseReserveProof(proof, error, "ReserveProofV1abc"));
+    munit_assert_string_equal(error.c_str(), "Only V2 reserve proofs are read");
+    munit_assert_int(1, ==,
+                     bsx::xmr::parseReserveProof(proof, error, both.substr(0, both.size() - 11)));
+    munit_assert_int(1, ==, bsx::xmr::parseReserveProof(proof, error, both + "1"));
+    std::string twice;
+    munit_assert_int(0, ==, bsx::xmr::reserveProof(twice, w.b, w.a, {outputs[0], outputs[0]}, "m"));
+    munit_assert_int(1, ==, bsx::xmr::parseReserveProof(proof, error, twice));
+    munit_assert_string_equal(error.c_str(), "Duplicate key image in reserve proof");
+    return MUNIT_OK;
+}
+
 MunitResult test_xmr_chain_wallet(const MunitParameter params[], void *data)
 {
     bsx::BSXContext context;
@@ -966,6 +1096,8 @@ static MunitTest tests[] = {
     {(char *)"xmr_chain_wallet_catch_up", test_xmr_chain_wallet_catch_up, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_chain_wallet", test_xmr_chain_wallet, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"xmr_chain_reserve_proof", test_xmr_chain_reserve_proof, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_chain_sweeps_lock", test_xmr_chain_sweeps_lock, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_chain_lock_spend_key", test_xmr_chain_lock_spend_key, NULL, NULL,

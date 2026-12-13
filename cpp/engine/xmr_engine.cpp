@@ -996,6 +996,67 @@ int XmrEngine::walletReserveProof(nlohmann::json &out, const std::vector<unsigne
     return 0;
 }
 
+int XmrEngine::checkReserveProof(nlohmann::json &out, const nlohmann::json &request,
+                                 std::string &error)
+{
+    std::string address, message, text;
+    try {
+        address = request.at("address").get<std::string>();
+        message = request.at("message").get<std::string>();
+        text = request.at("proof").get<std::string>();
+    } catch (const std::exception &e) {
+        error = std::string("The request doesn't read: ") + e.what();
+        return 1;
+    }
+    xmr::ReserveProof proof;
+    if (0 != xmr::parseReserveProof(proof, error, text)) {
+        return 1;
+    }
+    std::vector<unsigned char> dest;
+    if (0 != m_ci->getScriptForAddress(dest, address) || dest.size() < 65) {
+        error = "Not a " + std::string(m_ci->coinTicker()) + " address: " + address;
+        return 1;
+    }
+    std::array<unsigned char, 32> spend_pubkey, view_pubkey;
+    std::copy(dest.begin() + 1, dest.begin() + 33, spend_pubkey.begin());
+    std::copy(dest.begin() + 33, dest.begin() + 65, view_pubkey.begin());
+    int64_t id{0};
+    {
+        BSX_SCOPED_LOCK lk(m_mtx);
+        id = m_next_id++;
+        m_chain->startProofCheck(id, proof, spend_pubkey, view_pubkey, message);
+    }
+    wake();
+    out = {{"check", id}};
+    return 0;
+}
+
+int XmrEngine::reserveProofCheck(nlohmann::json &out, int64_t check, std::string &error)
+{
+    BSX_SCOPED_LOCK lk(m_mtx);
+    const xmr::Chain::ProofCheckStatus status = m_chain->proofCheck(check);
+    switch (status.m_state) {
+        case xmr::Chain::ProofCheckStates::CHECKING:
+            out = {{"state", "checking"}};
+            return 0;
+        case xmr::Chain::ProofCheckStates::DONE:
+            out = {{"state", "done"},
+                   {"good", status.m_result.good},
+                   {"total", status.m_result.total},
+                   {"spent", status.m_result.spent}};
+            break;
+        case xmr::Chain::ProofCheckStates::FAILED:
+            if (status.m_error == "Unknown reserve proof check") {
+                error = status.m_error;
+                return 1;
+            }
+            out = {{"state", "failed"}, {"error", status.m_error}};
+            break;
+    }
+    m_chain->dropProofCheck(check);
+    return 0;
+}
+
 int XmrEngine::walletSendStatus(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                                 int64_t send, std::string &error)
 {

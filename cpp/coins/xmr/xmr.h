@@ -111,6 +111,13 @@ class Interface : public CoinInterface {
                    std::vector<unsigned char> *block_id = nullptr,
                    std::vector<unsigned char> *miner_txid = nullptr) const;
     int serializeBlock(std::vector<unsigned char> &out, const Block &block) const;
+    // A tx's public keys as Monero's parse_tx_extra reads them: the main ones, and the additional
+    // ones, one per output
+    void txPubkeys(std::vector<std::array<unsigned char, 32>> &pubkeys,
+                   std::vector<std::array<unsigned char, 32>> &additional, const Tx &tx) const;
+    // A RingCT output's amount and mask from its derivation; 1 when they don't open its commitment
+    int decodeAmount(uint64_t &amount, std::array<unsigned char, 32> &mask, const Tx &tx,
+                     size_t index, const std::array<unsigned char, 32> &derivation) const;
     // An output whose amount doesn't open its commitment isn't owned.
     int findOwnedOutputs(std::vector<OwnedOutput> &owned, const Tx &tx,
                          std::span<const unsigned char> view_key,

@@ -125,6 +125,8 @@ def loadLibrary(lib_path: str | None = None) -> ctypes.CDLL:
             out,
             out,
         ],
+        "xe_check_reserve_proof": [handle, ctypes.c_char_p, out, out],
+        "xe_reserve_proof_check": [handle, ctypes.c_int64, out, out],
         "xe_wallet_send_status": [
             handle,
             ctypes.c_char_p,
@@ -456,6 +458,26 @@ class XmrEngine:
                 json.dumps(request).encode(),
                 result=True,
             )
+        )
+
+    def checkReserveProof(self, address: str, message: str, proof: str) -> int:
+        """Starts wallet2's check_reserve_proof through the daemons; reserveProofCheck
+        reads it by the id returned."""
+        request = {"address": address, "message": message, "proof": proof}
+        return json.loads(
+            self._call(
+                "xe_check_reserve_proof",
+                self._handle,
+                json.dumps(request).encode(),
+                result=True,
+            )
+        )["check"]
+
+    def reserveProofCheck(self, check: int) -> dict:
+        """state: checking, done (with good, total and spent) or failed (with error). A
+        finished check is dropped once read."""
+        return json.loads(
+            self._call("xe_reserve_proof_check", self._handle, check, result=True)
         )
 
     def walletSendStatus(self, wallet: bytes, send: int) -> dict:

@@ -340,6 +340,37 @@ int xe_wallet_reserve_proof(xe_engine *engine, const unsigned char *wallet, size
     }
 }
 
+int xe_check_reserve_proof(xe_engine *engine, const char *request_json, char **json, char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 != engine->m_engine->checkReserveProof(out, nlohmann::json::parse(request_json),
+                                                     message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_reserve_proof_check(xe_engine *engine, int64_t check, char **json, char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 != engine->m_engine->reserveProofCheck(out, check, message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
 int xe_wallet_send_status(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
                           int64_t send, char **json, char **error)
 {
