@@ -647,6 +647,120 @@ int AccountWallet::unheldOutputs(std::vector<const XmrWalletOutput *> &spendable
     return 0;
 }
 
+int AccountWallet::planOneTx(std::vector<const XmrWalletOutput *> &inputs, int64_t &fee,
+                             std::string &error, ViewKeyChain &chain, int64_t total,
+                             size_t n_outputs, uint32_t priority,
+                             const std::vector<OutPoint> &required) const
+{
+    const auto refuse = [&](const std::string &reason) {
+        error = reason;
+        return 1;
+    };
+    std::vector<const XmrWalletOutput *> spendable;
+    int64_t available{0};
+    if (0 != unheldOutputs(spendable, available, chain, priority)) {
+        return refuse(strprintf("No %s fee estimate yet", m_ci.coinTicker()));
+    }
+    // With change. As send's plan: inputs go in until they cover it or the tx reaches the weight
+    // target, past which send would start another tx
+    inputs.clear();
+    int64_t sum{0};
+    bool covered{false};
+    const auto take = [&](const XmrWalletOutput *o) {
+        inputs.push_back(o);
+        sum += o->m_amount;
+        uint64_t estimate{0};
+        if (0 != chain.estimateFee(estimate, inputs.size(), n_outputs, priority)) {
+            return false;
+        }
+        fee = (int64_t)estimate;
+        covered = sum >= total + fee;
+        return true;
+    };
+    for (const auto &outpoint : required) {
+        const auto o = std::find_if(m_outputs.begin(), m_outputs.end(), [&](const auto &output) {
+            return output.m_txid == outpoint.first && output.m_txout_n == outpoint.second;
+        });
+        if (o == m_outputs.end() || !o->m_spend_txid.empty()) {
+            return refuse("An input of the tx it replaces is spent or unknown: " +
+                          hex_str(outpoint.first) + ":" + std::to_string(outpoint.second));
+        }
+        if (!take(&*o)) {
+            return refuse(strprintf("No %s fee estimate yet", m_ci.coinTicker()));
+        }
+    }
+    for (const auto *o : spendable) {
+        if (covered) {
+            break;
+        }
+        if (estimateTxWeight(inputs.size(), n_outputs, 0) >= m_tx_weight_target) {
+            return refuse("The payments need more than one tx");
+        }
+        if (std::find(required.begin(), required.end(), OutPoint{o->m_txid, o->m_txout_n}) !=
+            required.end()) {
+            continue;
+        }
+        if (!take(o)) {
+            return refuse(strprintf("No %s fee estimate yet", m_ci.coinTicker()));
+        }
+    }
+    if (!covered && !inputs.empty() &&
+        estimateTxWeight(inputs.size(), n_outputs, 0) >= m_tx_weight_target) {
+        return refuse("The payments need more than one tx");
+    }
+    if (!covered) {
+        return refuse(strprintf("Insufficient funds: %s %s spendable", m_ci.formatAmount(available),
+                                m_ci.coinTicker()));
+    }
+    return 0;
+}
+
+int AccountWallet::oneTxEstimate(nlohmann::json &jr, ViewKeyChain &chain, int64_t amount,
+                                 size_t n_payments, uint32_t priority) const
+{
+    const auto fail = [&](const std::string &error) {
+        jr = {{"error", error}};
+        return 1;
+    };
+    if (!m_watching) {
+        return fail(strprintf("The %s wallet isn't scanning yet", m_ci.coinTicker()));
+    }
+    if (n_payments == 0 || amount < 0) {
+        return fail("An estimate needs a payment and an amount");
+    }
+    std::vector<const XmrWalletOutput *> spendable;
+    int64_t available{0};
+    if (0 != unheldOutputs(spendable, available, chain, priority)) {
+        return fail(strprintf("No %s fee estimate yet", m_ci.coinTicker()));
+    }
+    // The largest inputs, as many as planOneTx would take before the weight target stops it
+    const size_t n_outputs = n_payments + 1;
+    int64_t sum{0}, max_amount{0};
+    for (size_t k = 0; k < spendable.size(); ++k) {
+        if (k > 0 && estimateTxWeight(k, n_outputs, 0) >= m_tx_weight_target) {
+            break;
+        }
+        sum += spendable[k]->m_amount;
+        uint64_t estimate{0};
+        if (0 != chain.estimateFee(estimate, k + 1, n_outputs, priority)) {
+            return fail(strprintf("No %s fee estimate yet", m_ci.coinTicker()));
+        }
+        max_amount = std::max(max_amount, sum - (int64_t)estimate);
+    }
+    jr = {{"max_amount", max_amount}};
+    if (amount > 0) {
+        std::vector<const XmrWalletOutput *> inputs;
+        int64_t fee{0};
+        std::string error;
+        if (0 == planOneTx(inputs, fee, error, chain, amount, n_outputs, priority, {})) {
+            jr["fee"] = fee;
+        } else {
+            jr["error"] = error;
+        }
+    }
+    return 0;
+}
+
 int AccountWallet::sendOneTx(nlohmann::json &jr, int64_t &key, ViewKeyChain &chain,
                              const std::vector<std::pair<std::string, int64_t>> &payments,
                              uint32_t priority, const std::vector<OutPoint> &required)
@@ -677,62 +791,15 @@ int AccountWallet::sendOneTx(nlohmann::json &jr, int64_t &key, ViewKeyChain &cha
         total += amount;
         dests.emplace_back(std::move(dest), (uint64_t)amount);
     }
-    std::vector<const XmrWalletOutput *> spendable;
-    int64_t available{0};
-    if (0 != unheldOutputs(spendable, available, chain, priority)) {
-        return fail(strprintf("No %s fee estimate yet", m_ci.coinTicker()));
-    }
-    // With change. As send's plan: inputs go in until they cover it or the tx reaches the weight
-    // target, past which send would start another tx
-    const size_t n_outputs = dests.size() + 1;
     std::vector<const XmrWalletOutput *> inputs;
-    int64_t sum{0}, fee{0};
-    bool covered{false};
-    const auto take = [&](const XmrWalletOutput *o) {
-        inputs.push_back(o);
+    int64_t fee{0};
+    std::string error;
+    if (0 != planOneTx(inputs, fee, error, chain, total, dests.size() + 1, priority, required)) {
+        return fail(error);
+    }
+    int64_t sum{0};
+    for (const auto *o : inputs) {
         sum += o->m_amount;
-        uint64_t estimate{0};
-        if (0 != chain.estimateFee(estimate, inputs.size(), n_outputs, priority)) {
-            return false;
-        }
-        fee = (int64_t)estimate;
-        covered = sum >= total + fee;
-        return true;
-    };
-    for (const auto &outpoint : required) {
-        const auto o = std::find_if(m_outputs.begin(), m_outputs.end(), [&](const auto &output) {
-            return output.m_txid == outpoint.first && output.m_txout_n == outpoint.second;
-        });
-        if (o == m_outputs.end() || !o->m_spend_txid.empty()) {
-            return fail("An input of the tx it replaces is spent or unknown: " +
-                        hex_str(outpoint.first) + ":" + std::to_string(outpoint.second));
-        }
-        if (!take(&*o)) {
-            return fail(strprintf("No %s fee estimate yet", m_ci.coinTicker()));
-        }
-    }
-    for (const auto *o : spendable) {
-        if (covered) {
-            break;
-        }
-        if (estimateTxWeight(inputs.size(), n_outputs, 0) >= m_tx_weight_target) {
-            return fail("The payments need more than one tx");
-        }
-        if (std::find(required.begin(), required.end(), OutPoint{o->m_txid, o->m_txout_n}) !=
-            required.end()) {
-            continue;
-        }
-        if (!take(o)) {
-            return fail(strprintf("No %s fee estimate yet", m_ci.coinTicker()));
-        }
-    }
-    if (!covered && !inputs.empty() &&
-        estimateTxWeight(inputs.size(), n_outputs, 0) >= m_tx_weight_target) {
-        return fail("The payments need more than one tx");
-    }
-    if (!covered) {
-        return fail(strprintf("Insufficient funds: %s %s spendable", m_ci.formatAmount(available),
-                              m_ci.coinTicker()));
     }
     Send send;
     send.m_address = payments[0].first;

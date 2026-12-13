@@ -77,6 +77,10 @@ class AccountWallet {
     int sendOneTx(nlohmann::json &jr, int64_t &key, ViewKeyChain &chain,
                   const std::vector<std::pair<std::string, int64_t>> &payments, uint32_t priority,
                   const std::vector<OutPoint> &required = {}) REQUIRES(m_store->m_mtx);
+    // For a sendOneTx of amount over n_payments outputs: its "fee", or "error" where it couldn't be
+    // built; and "max_amount", the most one such tx can pay
+    int oneTxEstimate(nlohmann::json &jr, ViewKeyChain &chain, int64_t amount, size_t n_payments,
+                      uint32_t priority) const;
     // A tx from sendOneTx stored before a restart, or one that failed, sent again as built; its
     // inputs stay held while it goes
     int resumeSend(int64_t &key, const std::string &address, const std::vector<unsigned char> &txid,
@@ -125,6 +129,11 @@ class AccountWallet {
     // Unspent outputs no send holds; those worth spending at priority, largest first, in spendable
     int unheldOutputs(std::vector<const XmrWalletOutput *> &spendable, int64_t &available,
                       ViewKeyChain &chain, uint32_t priority) const;
+    // sendOneTx's inputs: required first, then the largest unheld ones until they cover total and
+    // the fee; refused where send would start another tx
+    int planOneTx(std::vector<const XmrWalletOutput *> &inputs, int64_t &fee, std::string &error,
+                  ViewKeyChain &chain, int64_t total, size_t n_outputs, uint32_t priority,
+                  const std::vector<OutPoint> &required) const;
     int findStart(ViewKeyChain &chain, int64_t now) REQUIRES(m_store->m_mtx);
     int window(ViewKeyWallet &wallet);
     std::string savedBelow(int64_t height) const;

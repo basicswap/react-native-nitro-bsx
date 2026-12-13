@@ -108,6 +108,14 @@ def loadLibrary(lib_path: str | None = None) -> ctypes.CDLL:
             out,
             out,
         ],
+        "xe_wallet_lock_estimate": [
+            handle,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_char_p,
+            out,
+            out,
+        ],
         "xe_wallet_send_status": [
             handle,
             ctypes.c_char_p,
@@ -379,6 +387,23 @@ class XmrEngine:
         return json.loads(
             self._call(
                 "xe_wallet_send",
+                self._handle,
+                wallet,
+                len(wallet),
+                json.dumps(request).encode(),
+                result=True,
+            )
+        )
+
+    def walletLockEstimate(
+        self, wallet: bytes, amount: int = 0, payments: int = 1, priority: int = 0
+    ) -> dict:
+        """As a lock funding of amount over payments outputs: its fee, or error where it
+        couldn't be built, and max_amount, the most one tx can pay."""
+        request = {"amount": amount, "payments": payments, "priority": priority}
+        return json.loads(
+            self._call(
+                "xe_wallet_lock_estimate",
                 self._handle,
                 wallet,
                 len(wallet),

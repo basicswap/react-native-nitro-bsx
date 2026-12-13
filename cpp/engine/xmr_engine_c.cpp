@@ -288,6 +288,24 @@ int xe_wallet_send(xe_engine *engine, const unsigned char *wallet, size_t wallet
     }
 }
 
+int xe_wallet_lock_estimate(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                            const char *request_json, char **json, char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 != engine->m_engine->walletLockEstimate(out, bytes(wallet, wallet_len),
+                                                      nlohmann::json::parse(request_json),
+                                                      message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
 int xe_wallet_send_status(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
                           int64_t send, char **json, char **error)
 {

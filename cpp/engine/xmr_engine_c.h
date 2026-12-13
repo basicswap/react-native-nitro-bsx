@@ -55,6 +55,9 @@ XE_API int xe_wallet_owns_address(xe_engine *engine, const unsigned char *wallet
                                   const char *address, char **json, char **error);
 XE_API int xe_wallet_send(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
                           const char *request_json, char **json, char **error);
+XE_API int xe_wallet_lock_estimate(xe_engine *engine, const unsigned char *wallet,
+                                   size_t wallet_len, const char *request_json, char **json,
+                                   char **error);
 XE_API int xe_wallet_send_status(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
                                  int64_t send, char **json, char **error);
 XE_API int xe_wallet_drop_send(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,

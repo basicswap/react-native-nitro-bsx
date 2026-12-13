@@ -79,6 +79,10 @@ class XmrEngine {
     // stays until walletDropSend. A dry run gives the plan: "fee", "amount", "parts", "weight".
     int walletSend(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                    const nlohmann::json &request, std::string &error);
+    // request: "amount", "payments", "priority". As a lock funding of amount over that many
+    // payments: its "fee" or "error", and "max_amount", the most one tx can pay
+    int walletLockEstimate(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                           const nlohmann::json &request, std::string &error);
     int walletSendStatus(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                          int64_t send, std::string &error);
     int walletDropSend(const std::vector<unsigned char> &wallet, int64_t send, std::string &error);

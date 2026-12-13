@@ -594,6 +594,12 @@ def test_the_engine_wallet_sends_to_an_address(tmp_path, chain):
     setup = fundedEngineWallet(tmp_path, chain, ())
     engine, wallet = setup["engine"], setup["wallet"]
     dest = newWallet(wallet_port, "dest")[0]
+    # One 3 XMR output: one input either way, so the most a lock can take is 3 less that fee
+    estimate = engine.walletLockEstimate(wallet, 10**12)
+    assert estimate["fee"] > 0
+    assert estimate["max_amount"] == 3 * 10**12 - estimate["fee"]
+    too_much = engine.walletLockEstimate(wallet, estimate["max_amount"] + 1)
+    assert "fee" not in too_much and "Insufficient funds" in too_much["error"]
     plan = engine.walletSend(wallet, dest, 10**12, dry_run=True)
     assert (plan["amount"], plan["parts"]) == ("1.000000000000", 1)
     assert plan["weight"] > 0 and plan["fee"] != "0.000000000000"

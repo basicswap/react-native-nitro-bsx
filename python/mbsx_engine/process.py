@@ -24,6 +24,7 @@ CALLS = (
     "walletOwnsAddress",
     "walletSend",
     "walletSendStatus",
+    "walletLockEstimate",
     "walletDropSend",
     "refreshTip",
     "status",
@@ -214,6 +215,11 @@ class EngineProcess:
             priority,
             dry_run,
         )
+
+    def walletLockEstimate(
+        self, wallet: bytes, amount: int = 0, payments: int = 1, priority: int = 0
+    ) -> dict:
+        return self._call("walletLockEstimate", wallet, amount, payments, priority)
 
     def walletSendStatus(self, wallet: bytes, send: int) -> dict:
         return self._call("walletSendStatus", wallet, send)

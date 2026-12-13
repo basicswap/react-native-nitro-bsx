@@ -913,6 +913,32 @@ int XmrEngine::walletSend(nlohmann::json &out, const std::vector<unsigned char> 
     return 0;
 }
 
+int XmrEngine::walletLockEstimate(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                                  const nlohmann::json &request, std::string &error)
+{
+    int64_t amount{0};
+    size_t payments{1};
+    uint32_t priority{0};
+    try {
+        amount = request.value("amount", (int64_t)0);
+        payments = request.value("payments", (size_t)1);
+        priority = request.value("priority", 0u);
+    } catch (const std::exception &e) {
+        error = std::string("The request doesn't read: ") + e.what();
+        return 1;
+    }
+    BSX_SCOPED_LOCK lk(m_mtx);
+    xmr::AccountWallet *account = openedWallet(wallet, error);
+    if (!account) {
+        return 1;
+    }
+    if (0 != account->oneTxEstimate(out, *m_chain, amount, payments, priority)) {
+        error = out.value("error", "No estimate");
+        return 1;
+    }
+    return 0;
+}
+
 int XmrEngine::walletSendStatus(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                                 int64_t send, std::string &error)
 {

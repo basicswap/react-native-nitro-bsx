@@ -285,6 +285,8 @@ def test_a_wallet_send_needs_an_open_scanning_wallet(tmp_path):
         engine.walletSend(wallet, opened["address"], 10**12)
     with pytest.raises(EngineError, match="Unknown send"):
         engine.walletSendStatus(wallet, 1)
+    with pytest.raises(EngineError, match="isn't scanning yet|No XMR fee estimate yet"):
+        engine.walletLockEstimate(wallet, 10**12)
     engine.walletDropSend(wallet, 1)
     engine.close()
 
