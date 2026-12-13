@@ -861,6 +861,20 @@ int XmrEngine::walletHistory(nlohmann::json &out, const std::vector<unsigned cha
     return 0;
 }
 
+int XmrEngine::walletOutputs(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                             std::string &error)
+{
+    BSX_SCOPED_LOCK lk(m_mtx);
+    xmr::AccountWallet *account = openedWallet(wallet, error);
+    if (!account) {
+        return 1;
+    }
+    nlohmann::json outputs;
+    account->unspentOutputs(outputs);
+    out = {{"outputs", outputs}};
+    return 0;
+}
+
 int XmrEngine::walletOwnsAddress(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                                  const std::string &address, std::string &error)
 {

@@ -193,6 +193,22 @@ int xe_wallet_history(xe_engine *engine, const unsigned char *wallet, size_t wal
     }
 }
 
+int xe_wallet_outputs(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                      char **json, char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 != engine->m_engine->walletOutputs(out, bytes(wallet, wallet_len), message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
 int xe_start_lock_sweep(xe_engine *engine, const unsigned char *key, size_t key_len,
                         const char *address, uint32_t priority, char **error)
 {

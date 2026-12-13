@@ -83,6 +83,7 @@ def loadLibrary(lib_path: str | None = None) -> ctypes.CDLL:
             out,
         ],
         "xe_wallet_history": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
+        "xe_wallet_outputs": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
         "xe_fund_locks": [
             handle,
             ctypes.c_char_p,
@@ -321,6 +322,15 @@ class XmrEngine:
                 "xe_wallet_history", self._handle, wallet, len(wallet), result=True
             )
         )["transactions"]
+
+    def walletOutputs(self, wallet: bytes) -> list:
+        """Each unspent output: txid, index, amount, subaddress, key_image,
+        global_index, height, spendable."""
+        return json.loads(
+            self._call(
+                "xe_wallet_outputs", self._handle, wallet, len(wallet), result=True
+            )
+        )["outputs"]
 
     def fundLocks(
         self,

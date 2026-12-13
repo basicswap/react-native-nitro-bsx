@@ -43,6 +43,8 @@ XE_API int xe_wallet_address(xe_engine *engine, const unsigned char *wallet, siz
                              int new_address, char **json, char **error);
 XE_API int xe_wallet_history(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
                              char **json, char **error);
+XE_API int xe_wallet_outputs(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                             char **json, char **error);
 // request_json: {"locks": [{"key", "view_key", "spend_pubkey" (hex), "start_height", "amount"}],
 // "outputs": [{"address", "amount"}], "priority"}; amounts in atomic units
 // *json: a new funding's planned "fee", "change" and "amount"; for locks funded before, "txid" (empty

@@ -291,6 +291,7 @@ def test_a_wallet_send_needs_an_open_scanning_wallet(tmp_path):
         engine.walletReserveProof(wallet, 10**12, "m", pick="subaddress")
     with pytest.raises(EngineError, match="Insufficient funds to prove"):
         engine.walletReserveProof(wallet, 10**12, "m")
+    assert engine.walletOutputs(wallet) == []
     engine.walletDropSend(wallet, 1)
     engine.close()
 

@@ -63,6 +63,9 @@ class XmrEngine {
     // The primary address, or with new_address the next subaddress
     int walletAddress(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                       bool new_address, std::string &error);
+    // "outputs": each unspent output, as AccountWallet::unspentOutputs
+    int walletOutputs(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                      std::string &error);
     int walletHistory(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                       std::string &error);
     // "mine": one of the wallet's subaddresses within its lookahead, the primary address included

@@ -60,6 +60,8 @@ class AccountWallet {
     int primaryAddress(std::string &address) const { return addressOf(address, 0); }
     // One of the subaddresses it scans for, the primary address included
     bool ownsAddress(const std::string &address) const;
+    // Each unspent output: txid, index, amount, subaddress, key_image, global_index, height, spendable
+    void unspentOutputs(nlohmann::json &outputs) const;
     // One entry per tx, newest first: what it paid the wallet less what it spent; "time" is its
     // block's, or for a send without change its sent_at
     void history(nlohmann::json &transactions) const;

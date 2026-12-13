@@ -26,6 +26,7 @@ CALLS = (
     "walletSendStatus",
     "walletLockEstimate",
     "walletReserveProof",
+    "walletOutputs",
     "walletDropSend",
     "refreshTip",
     "status",
@@ -180,6 +181,9 @@ class EngineProcess:
 
     def walletHistory(self, wallet: bytes) -> list:
         return self._call("walletHistory", wallet)
+
+    def walletOutputs(self, wallet: bytes) -> list:
+        return self._call("walletOutputs", wallet)
 
     def fundLocks(
         self,

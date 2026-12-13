@@ -250,6 +250,31 @@ def test_the_engine_wallet_agrees_with_wallet2(tmp_path, chain):
     assert balance["balance"] == 1234000000000
     assert info["balance"] == balance["balance"]
     assert info["unlocked_balance"] == balance["unlocked_balance"]
+    transfers = rpc(wallet_port, "incoming_transfers", {"transfer_type": "available"})[
+        "transfers"
+    ]
+    assert len(transfers) == 2
+    assert {
+        o["key_image"]: (
+            o["txid"],
+            o["amount"],
+            o["subaddress"],
+            o["global_index"],
+            o["height"],
+            o["spendable"],
+        )
+        for o in engine.walletOutputs(wallet)
+    } == {
+        t["key_image"]: (
+            t["tx_hash"],
+            t["amount"],
+            t["subaddr_index"]["minor"],
+            t["global_index"],
+            t["block_height"],
+            t["unlocked"],
+        )
+        for t in transfers
+    }
     block_time: int = rpc(daemon_port, "get_block_header_by_height", {"height": start})[
         "block_header"
     ]["timestamp"]

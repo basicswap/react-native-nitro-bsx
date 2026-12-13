@@ -415,6 +415,24 @@ bool AccountWallet::sendingTo(const std::string &address) const
     });
 }
 
+void AccountWallet::unspentOutputs(nlohmann::json &outputs) const
+{
+    outputs = nlohmann::json::array();
+    for (const auto &o : m_outputs) {
+        if (!o.m_spend_txid.empty()) {
+            continue;
+        }
+        outputs.push_back({{"txid", hex_str(o.m_txid)},
+                           {"index", o.m_txout_n},
+                           {"amount", o.m_amount},
+                           {"subaddress", o.m_subaddress_index},
+                           {"key_image", hex_str(o.m_key_image)},
+                           {"global_index", o.m_global_index},
+                           {"height", o.m_height},
+                           {"spendable", m_spendable.count({o.m_txid, o.m_txout_n}) > 0}});
+    }
+}
+
 void AccountWallet::history(nlohmann::json &transactions) const
 {
     struct Entry {
