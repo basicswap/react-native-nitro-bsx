@@ -83,6 +83,11 @@ class XmrEngine {
     // payments: its "fee" or "error", and "max_amount", the most one tx can pay
     int walletLockEstimate(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                            const nlohmann::json &request, std::string &error);
+    // request: "amount", "message", "exclude" ([txid hex, index] each), "pick" (all, main_first or
+    // main; main_first if not given). wallet2's reserve proof (V2) from this wallet's spendable
+    // outputs only: "proof", "total", "outputs"
+    int walletReserveProof(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                           const nlohmann::json &request, std::string &error);
     int walletSendStatus(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                          int64_t send, std::string &error);
     int walletDropSend(const std::vector<unsigned char> &wallet, int64_t send, std::string &error);

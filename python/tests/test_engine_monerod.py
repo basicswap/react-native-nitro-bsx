@@ -624,3 +624,66 @@ def test_the_engine_wallet_sends_to_an_address(tmp_path, chain):
     assert rpc(wallet_port, "get_balance")["balance"] == 10**12
     assert [t["txid"] for t in engine.walletHistory(wallet)].count(part["txid"]) == 1
     engine.close()
+
+
+def test_the_engine_wallet_proves_its_reserve_to_wallet2(tmp_path, chain):
+    daemon_port, wallet_port = chain
+    setup = fundedEngineWallet(tmp_path, chain, ())
+    engine, wallet = setup["engine"], setup["wallet"]
+    main_address: str = engine.walletAddress(wallet)
+    subaddress: str = engine.walletAddress(wallet, new_address=True)
+    rpc(
+        wallet_port,
+        "transfer",
+        {"destinations": [{"amount": 2 * 10**12, "address": subaddress}]},
+    )
+    rpc(
+        daemon_port,
+        "generateblocks",
+        {"amount_of_blocks": 11, "wallet_address": setup["funder"]},
+    )
+
+    def unlocked():
+        engine.refreshTip()
+        info = engine.walletInfo(wallet)
+        return info["synced"] and info["unlocked_balance"] == 5 * 10**12
+
+    waitFor(unlocked)
+
+    def checked(proof: dict, message: str) -> dict:
+        return rpc(
+            wallet_port,
+            "check_reserve_proof",
+            {"address": main_address, "message": message, "signature": proof["proof"]},
+        )
+
+    # main_first: the main address's 3, then the subaddress's 2 for the rest
+    both = engine.walletReserveProof(wallet, 4 * 10**12, "both")
+    assert both["total"] == 5 * 10**12
+    rv = checked(both, "both")
+    assert (rv["good"], rv["spent"], rv["total"]) == (True, 0, 5 * 10**12)
+
+    first = engine.walletReserveProof(wallet, 10**12, "first")
+    assert first["total"] == 3 * 10**12
+    rv = checked(first, "first")
+    assert (rv["good"], rv["spent"], rv["total"]) == (True, 0, 3 * 10**12)
+    assert not checked(first, "another message")["good"]
+
+    # wallet2's pick: the smallest output covering it alone, here the subaddress's
+    smallest = engine.walletReserveProof(wallet, 10**12, "smallest", pick="all")
+    assert smallest["total"] == 2 * 10**12
+    assert checked(smallest, "smallest")["good"]
+
+    with pytest.raises(EngineError, match="Insufficient funds to prove"):
+        engine.walletReserveProof(wallet, 4 * 10**12, "main only", pick="main")
+
+    (main_output,) = first["outputs"]
+    excluded = engine.walletReserveProof(
+        wallet, 10**12, "excluded", [(bytes.fromhex(main_output[0]), main_output[1])]
+    )
+    assert excluded["total"] == 2 * 10**12
+    assert checked(excluded, "excluded")["good"]
+
+    with pytest.raises(EngineError, match="Insufficient funds to prove"):
+        engine.walletReserveProof(wallet, 6 * 10**12, "too much")
+    engine.close()

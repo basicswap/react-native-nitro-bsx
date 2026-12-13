@@ -31,6 +31,9 @@ namespace xmr {
 class AccountWallet {
   public:
     using OutPoint = std::pair<std::vector<unsigned char>, int>;
+    // Which outputs a reserve proof takes. A subaddress's output reveals that subaddress to its
+    // verifier; the proof links whatever it names to the main address either way.
+    enum class ProofOutputs { ALL, MAIN_FIRST, MAIN };
     static constexpr uint32_t DEFAULT_GAP_LIMIT{64};
     // A restart scans again from this far below the height last scanned, for a reorg
     static constexpr int64_t RESCAN_DEPTH{10};
@@ -81,6 +84,12 @@ class AccountWallet {
     // built; and "max_amount", the most one such tx can pay
     int oneTxEstimate(nlohmann::json &jr, ViewKeyChain &chain, int64_t amount, size_t n_payments,
                       uint32_t priority) const;
+    // wallet2's reserve proof (V2) of amount, from spendable outputs no send holds and none of exclude,
+    // picked as wallet2's within each group: the smallest that covers it alone, else the largest
+    // until they do. MAIN_FIRST takes subaddress outputs only for what the main address's don't
+    // cover. jr: "proof", "total", "outputs"
+    int reserveProof(nlohmann::json &jr, int64_t amount, const std::string &message,
+                     const std::vector<OutPoint> &exclude, ProofOutputs pick) const;
     // A tx from sendOneTx stored before a restart, or one that failed, sent again as built; its
     // inputs stay held while it goes
     int resumeSend(int64_t &key, const std::string &address, const std::vector<unsigned char> &txid,
@@ -127,6 +136,8 @@ class AccountWallet {
 
     int load() REQUIRES(m_store->m_mtx);
     // Unspent outputs no send holds; those worth spending at priority, largest first, in spendable
+    // Inputs of sends not yet out, and of kept sends that failed
+    std::set<OutPoint> heldOutpoints() const;
     int unheldOutputs(std::vector<const XmrWalletOutput *> &spendable, int64_t &available,
                       ViewKeyChain &chain, uint32_t priority) const;
     // sendOneTx's inputs: required first, then the largest unheld ones until they cover total and

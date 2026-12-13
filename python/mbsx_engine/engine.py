@@ -116,6 +116,14 @@ def loadLibrary(lib_path: str | None = None) -> ctypes.CDLL:
             out,
             out,
         ],
+        "xe_wallet_reserve_proof": [
+            handle,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_char_p,
+            out,
+            out,
+        ],
         "xe_wallet_send_status": [
             handle,
             ctypes.c_char_p,
@@ -404,6 +412,34 @@ class XmrEngine:
         return json.loads(
             self._call(
                 "xe_wallet_lock_estimate",
+                self._handle,
+                wallet,
+                len(wallet),
+                json.dumps(request).encode(),
+                result=True,
+            )
+        )
+
+    def walletReserveProof(
+        self,
+        wallet: bytes,
+        amount: int,
+        message: str,
+        exclude=(),
+        pick: str = "main_first",
+    ) -> dict:
+        """wallet2's reserve proof (V2) of amount from this wallet's spendable outputs,
+        naming none of exclude, (txid bytes, index) each: {proof, total, outputs}.
+        pick: all, main_first or main; a subaddress output reveals its subaddress."""
+        request = {
+            "amount": amount,
+            "message": message,
+            "exclude": [[txid.hex(), index] for txid, index in exclude],
+            "pick": pick,
+        }
+        return json.loads(
+            self._call(
+                "xe_wallet_reserve_proof",
                 self._handle,
                 wallet,
                 len(wallet),

@@ -939,6 +939,49 @@ int XmrEngine::walletLockEstimate(nlohmann::json &out, const std::vector<unsigne
     return 0;
 }
 
+int XmrEngine::walletReserveProof(nlohmann::json &out, const std::vector<unsigned char> &wallet,
+                                  const nlohmann::json &request, std::string &error)
+{
+    int64_t amount{0};
+    std::string message;
+    std::vector<xmr::AccountWallet::OutPoint> exclude;
+    xmr::AccountWallet::ProofOutputs pick{xmr::AccountWallet::ProofOutputs::MAIN_FIRST};
+    try {
+        amount = request.at("amount").get<int64_t>();
+        message = request.at("message").get<std::string>();
+        const std::string picked = request.value("pick", std::string("main_first"));
+        if (picked == "all") {
+            pick = xmr::AccountWallet::ProofOutputs::ALL;
+        } else if (picked == "main") {
+            pick = xmr::AccountWallet::ProofOutputs::MAIN;
+        } else if (picked != "main_first") {
+            error = "pick must be all, main_first or main";
+            return 1;
+        }
+        for (const auto &entry : request.value("exclude", nlohmann::json::array())) {
+            std::vector<unsigned char> txid;
+            if (0 != decode_hex(txid, entry.at(0).get<std::string>())) {
+                error = "An excluded output's txid isn't hex";
+                return 1;
+            }
+            exclude.emplace_back(std::move(txid), entry.at(1).get<int>());
+        }
+    } catch (const std::exception &e) {
+        error = std::string("The request doesn't read: ") + e.what();
+        return 1;
+    }
+    BSX_SCOPED_LOCK lk(m_mtx);
+    xmr::AccountWallet *account = openedWallet(wallet, error);
+    if (!account) {
+        return 1;
+    }
+    if (0 != account->reserveProof(out, amount, message, exclude, pick)) {
+        error = out.value("error", "No reserve proof");
+        return 1;
+    }
+    return 0;
+}
+
 int XmrEngine::walletSendStatus(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                                 int64_t send, std::string &error)
 {

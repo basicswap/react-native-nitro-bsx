@@ -9,6 +9,7 @@
 #include "util/tinyformat.h"
 #include "wallet/xmr/builder.h"
 #include "wallet/xmr/chain.h"
+#include "wallet/xmr/reserve_proof.h"
 
 #include <algorithm>
 #include <limits>
@@ -612,13 +613,8 @@ int AccountWallet::send(nlohmann::json &jr, ViewKeyChain &chain, const std::stri
     return 0;
 }
 
-int AccountWallet::unheldOutputs(std::vector<const XmrWalletOutput *> &spendable,
-                                 int64_t &available, ViewKeyChain &chain, uint32_t priority) const
+std::set<AccountWallet::OutPoint> AccountWallet::heldOutpoints() const
 {
-    uint64_t fractional{0};
-    if (0 != chain.fractionalThreshold(fractional, priority)) {
-        return 1;
-    }
     std::set<OutPoint> held;
     for (const auto &[key, s] : m_sends) {
         for (const auto &part : s.m_parts) {
@@ -628,6 +624,111 @@ int AccountWallet::unheldOutputs(std::vector<const XmrWalletOutput *> &spendable
             }
         }
     }
+    return held;
+}
+
+int AccountWallet::reserveProof(nlohmann::json &jr, int64_t amount, const std::string &message,
+                                const std::vector<OutPoint> &exclude, ProofOutputs pick) const
+{
+    const auto fail = [&](const std::string &error) {
+        jr = {{"error", error}};
+        return 1;
+    };
+    if (amount <= 0) {
+        return fail("The proved amount must be above zero");
+    }
+    const std::set<OutPoint> held = heldOutpoints();
+    const std::set<OutPoint> excluded(exclude.begin(), exclude.end());
+    std::vector<const XmrWalletOutput *> candidates;
+    for (const auto &o : m_outputs) {
+        const OutPoint outpoint{o.m_txid, o.m_txout_n};
+        if (o.m_spend_txid.empty() && m_spendable.count(outpoint) && !held.count(outpoint) &&
+            !excluded.count(outpoint)) {
+            candidates.push_back(&o);
+        }
+    }
+    std::stable_sort(candidates.begin(), candidates.end(),
+                     [](const XmrWalletOutput *a, const XmrWalletOutput *b) {
+                         return a->m_amount > b->m_amount;
+                     });
+    const auto wallet2Pick = [](std::vector<const XmrWalletOutput *> sorted, int64_t need) {
+        while (sorted.size() >= 2 && sorted[1]->m_amount >= need) {
+            sorted.erase(sorted.begin());
+        }
+        std::vector<const XmrWalletOutput *> taken;
+        int64_t total{0};
+        for (const auto *o : sorted) {
+            if (total >= need) {
+                break;
+            }
+            taken.push_back(o);
+            total += o->m_amount;
+        }
+        return taken;
+    };
+    std::vector<const XmrWalletOutput *> main, others;
+    int64_t main_total{0};
+    for (const auto *o : candidates) {
+        if (o->m_subaddress_index == 0) {
+            main.push_back(o);
+            main_total += o->m_amount;
+        } else {
+            others.push_back(o);
+        }
+    }
+    std::vector<const XmrWalletOutput *> chosen;
+    if (pick == ProofOutputs::ALL) {
+        chosen = wallet2Pick(candidates, amount);
+    } else if (pick == ProofOutputs::MAIN || main_total >= amount) {
+        chosen = wallet2Pick(main, amount);
+    } else {
+        chosen = main;
+        const auto rest = wallet2Pick(others, amount - main_total);
+        chosen.insert(chosen.end(), rest.begin(), rest.end());
+    }
+    std::vector<ScannedOutput> outputs;
+    std::vector<secure_bytes> spend_keys;
+    int64_t total{0};
+    nlohmann::json named = nlohmann::json::array();
+    for (const auto *o : chosen) {
+        if (o->m_subaddress_index < 0 || (size_t)o->m_subaddress_index >= m_keys.size() ||
+            o->m_txid.size() != 32 || o->m_output_key.size() != 32 ||
+            o->m_derivation.size() != 32 || o->m_tx_pubkey.size() != 32) {
+            return fail("An output can't be proved: " + hex_str(o->m_txid));
+        }
+        ScannedOutput scanned;
+        std::copy(o->m_txid.begin(), o->m_txid.end(), scanned.m_txid.begin());
+        std::copy(o->m_output_key.begin(), o->m_output_key.end(), scanned.m_key.begin());
+        std::copy(o->m_derivation.begin(), o->m_derivation.end(),
+                  scanned.m_output.derivation.begin());
+        std::copy(o->m_tx_pubkey.begin(), o->m_tx_pubkey.end(), scanned.m_output.tx_pubkey.begin());
+        scanned.m_output.index = (size_t)o->m_txout_n;
+        scanned.m_output.spend_pubkey_index = (size_t)o->m_subaddress_index;
+        outputs.push_back(scanned);
+        spend_keys.push_back(m_keys[(size_t)o->m_subaddress_index]);
+        total += o->m_amount;
+        named.push_back({hex_str(o->m_txid), o->m_txout_n});
+    }
+    if (total < amount) {
+        return fail(strprintf("Insufficient funds to prove: %s %s provable",
+                              m_ci.formatAmount(total), m_ci.coinTicker()));
+    }
+    std::string proof;
+    if (0 != xmr::reserveProof(proof, m_spend_key, m_view_key, outputs, spend_keys, message)) {
+        return fail("The reserve proof failed");
+    }
+    jr = {{"proof", proof}, {"total", total}, {"outputs", named}};
+    return 0;
+}
+
+int AccountWallet::unheldOutputs(std::vector<const XmrWalletOutput *> &spendable,
+                                 int64_t &available, ViewKeyChain &chain, uint32_t priority) const
+{
+    uint64_t fractional{0};
+    if (0 != chain.fractionalThreshold(fractional, priority)) {
+        return 1;
+    }
+    const std::set<OutPoint> held = heldOutpoints();
     spendable.clear();
     available = 0;
     for (const auto &o : m_outputs) {

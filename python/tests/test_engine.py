@@ -287,6 +287,10 @@ def test_a_wallet_send_needs_an_open_scanning_wallet(tmp_path):
         engine.walletSendStatus(wallet, 1)
     with pytest.raises(EngineError, match="isn't scanning yet|No XMR fee estimate yet"):
         engine.walletLockEstimate(wallet, 10**12)
+    with pytest.raises(EngineError, match="pick must be all, main_first or main"):
+        engine.walletReserveProof(wallet, 10**12, "m", pick="subaddress")
+    with pytest.raises(EngineError, match="Insufficient funds to prove"):
+        engine.walletReserveProof(wallet, 10**12, "m")
     engine.walletDropSend(wallet, 1)
     engine.close()
 
