@@ -69,6 +69,89 @@ def test_an_idle_watch_is_dropped(tmp_path):
     engine.close()
 
 
+def test_fee_keys_are_kept_and_scanned_only_on_request(tmp_path):
+    engine = XmrEngine(config(tmp_path))
+    address = engine.openWallet(VIEW_KEY, SPEND_KEY, 5)["address"]
+    engine.setFeeKeys([(address, VIEW_KEY)])
+    watches = engine.status()["watches"]
+    assert engine.feePayments() == {
+        "scanning": False,
+        "scanned_height": -1,
+        "payments": [],
+    }
+    engine.feeScan(100)
+    assert engine.status()["watches"] == watches + 1
+    assert engine.feePayments()["scanned_height"] == 99
+    engine.feeScan(50)
+    assert engine.feePayments()["scanned_height"] == 49
+    engine.feeScan(80)
+    assert engine.feePayments()["scanned_height"] == 49
+    assert engine.status()["watches"] == watches + 1
+    engine.close()
+
+    engine = XmrEngine(config(tmp_path))
+    watches = engine.status()["watches"]
+    assert engine.feePayments()["scanning"]
+    engine.feeScan(-1)
+    assert engine.status()["watches"] == watches - 1
+    assert not engine.feePayments()["scanning"]
+    engine.feeScan(50)
+    engine.setFeeKeys([])
+    assert engine.status()["watches"] == watches - 1
+    assert not engine.feePayments()["scanning"]
+    engine.feeScan(50)
+    assert not engine.feePayments()["scanning"]
+    engine.close()
+
+
+def test_reading_fee_payments_keeps_the_fee_scan(tmp_path):
+    engine = XmrEngine(config(tmp_path, watch_idle_seconds=2))
+    address = engine.openWallet(VIEW_KEY, SPEND_KEY, 5)["address"]
+    engine.setFeeKeys([(address, VIEW_KEY)])
+    engine.feeScan(1)
+    watches = engine.status()["watches"]
+    engine.addLockWatch(b"idle", VIEW_KEY, SPEND_PUBKEY, 1)
+    end = time.time() + 15
+    while engine.status()["watches"] > watches:
+        assert time.time() < end
+        assert engine.feePayments()["scanning"]
+        time.sleep(0.5)
+    assert engine.feePayments()["scanning"]
+    with pytest.raises(EngineError, match="Unknown watch"):
+        engine.watchOutputs(b"idle")
+    engine.close()
+
+
+def test_a_fee_key_is_a_main_address_and_its_view_key(tmp_path):
+    engine = XmrEngine(config(tmp_path))
+    opened = engine.openWallet(VIEW_KEY, SPEND_KEY, 5)
+    wallet, address = bytes.fromhex(opened["wallet"]), opened["address"]
+    with pytest.raises(EngineError, match="isn't " + address):
+        engine.setFeeKeys([(address, OTHER_SPEND_KEY)])
+    with pytest.raises(EngineError, match="main address"):
+        engine.setFeeKeys([(engine.walletAddress(wallet, True), VIEW_KEY)])
+    with pytest.raises(EngineError, match="main address"):
+        engine.setFeeKeys([("not an address", VIEW_KEY)])
+    with pytest.raises(EngineError, match="32 bytes"):
+        engine.setFeeKeys([(address, b"\x01")])
+    engine.close()
+
+
+def test_a_tx_match_reads_its_request(tmp_path):
+    engine = EngineProcess(config(tmp_path), "pw")
+    with pytest.raises(EngineError, match="txid"):
+        engine.startTxMatch(b"\x01", [])
+    with pytest.raises(EngineError, match="at most 1000"):
+        engine.startTxMatch(bytes(32), [(b"k", VIEW_KEY, SPEND_PUBKEY)] * 1001)
+    with pytest.raises(EngineError, match="32 byte view key"):
+        engine.startTxMatch(bytes(32), [(b"k", b"\x01", SPEND_PUBKEY)])
+    match = engine.startTxMatch(bytes(32), [(b"k", VIEW_KEY, SPEND_PUBKEY)])
+    assert engine.txMatch(match)["state"] in ("checking", "failed")
+    with pytest.raises(EngineError, match="Unknown tx match"):
+        engine.txMatch(match + 1000)
+    engine.close()
+
+
 def test_a_watch_needs_32_byte_keys(tmp_path):
     engine = XmrEngine(config(tmp_path))
     with pytest.raises(EngineError, match="32 byte"):
@@ -196,7 +279,7 @@ def test_a_version_1_db_gains_the_wallet_tables(tmp_path):
 
     db = sqlite3.connect(tmp_path / "xmr_engine.db")
     assert db.execute("SELECT value FROM kv WHERE name = 'db_version'").fetchall() == [
-        (3,)
+        (4,)
     ]
     assert db.execute(
         "SELECT name, value FROM wallet_kv WHERE wallet = ? AND name = 'issued'",
@@ -222,13 +305,36 @@ def test_a_version_2_db_gains_the_lock_fundings_and_block_times(tmp_path):
     engine.close()
     db = sqlite3.connect(tmp_path / "xmr_engine.db")
     assert db.execute("SELECT value FROM kv WHERE name = 'db_version'").fetchall() == [
-        (3,)
+        (4,)
     ]
     assert db.execute("SELECT funding_txid FROM watches").fetchall() == [(None,)]
     assert db.execute("SELECT count(*) FROM lock_fundings").fetchall() == [(0,)]
     assert "block_time" in [
         row[1] for row in db.execute("PRAGMA table_info(wallet_outputs)")
     ]
+    db.close()
+
+
+def test_a_version_3_db_gains_the_fee_keys(tmp_path):
+    engine = XmrEngine(config(tmp_path))
+    engine.addLockWatch(b"bid one", VIEW_KEY, SPEND_PUBKEY, 100)
+    engine.close()
+    db = sqlite3.connect(tmp_path / "xmr_engine.db")
+    db.execute("DROP TABLE fee_keys")
+    db.execute("UPDATE kv SET value = 3 WHERE name = 'db_version'")
+    db.commit()
+    db.close()
+
+    engine = XmrEngine(config(tmp_path))
+    address = engine.openWallet(VIEW_KEY, SPEND_KEY, 5)["address"]
+    engine.setFeeKeys([(address, VIEW_KEY)])
+    assert engine.watchOutputs(b"bid one")["outputs"] == []
+    engine.close()
+    db = sqlite3.connect(tmp_path / "xmr_engine.db")
+    assert db.execute("SELECT value FROM kv WHERE name = 'db_version'").fetchall() == [
+        (4,)
+    ]
+    assert db.execute("SELECT address FROM fee_keys").fetchall() == [(address,)]
     db.close()
 
 

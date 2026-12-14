@@ -29,6 +29,11 @@ CALLS = (
     "walletOutputs",
     "checkReserveProof",
     "reserveProofCheck",
+    "setFeeKeys",
+    "feeScan",
+    "feePayments",
+    "startTxMatch",
+    "txMatch",
     "walletDropSend",
     "refreshTip",
     "status",
@@ -245,6 +250,21 @@ class EngineProcess:
 
     def reserveProofCheck(self, check: int) -> dict:
         return self._call("reserveProofCheck", check)
+
+    def setFeeKeys(self, fee_keys: list) -> None:
+        self._call("setFeeKeys", fee_keys)
+
+    def feeScan(self, from_height: int) -> None:
+        self._call("feeScan", from_height)
+
+    def feePayments(self) -> dict:
+        return self._call("feePayments")
+
+    def startTxMatch(self, txid: bytes, keys: list) -> int:
+        return self._call("startTxMatch", txid, keys)
+
+    def txMatch(self, match: int) -> dict:
+        return self._call("txMatch", match)
 
     def walletSendStatus(self, wallet: bytes, send: int) -> dict:
         return self._call("walletSendStatus", wallet, send)

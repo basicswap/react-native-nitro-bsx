@@ -96,6 +96,28 @@ class Chain : public ViewKeyChain {
     ProofCheckStatus proofCheck(int64_t id) const;
     void dropProofCheck(int64_t id);
 
+    enum class TxMatchStates { CHECKING, DONE, FAILED };
+    struct TxMatchKey {
+        std::vector<unsigned char> m_key;
+        secure_bytes m_view_key;
+        std::array<unsigned char, 32> m_spend_pubkey{};
+    };
+    struct TxMatchOutput {
+        std::vector<unsigned char> m_key;
+        size_t m_index{0};
+        uint64_t m_amount{0};
+    };
+    struct TxMatchStatus {
+        TxMatchStates m_state{TxMatchStates::FAILED};
+        std::vector<TxMatchOutput> m_outputs;
+        std::string m_error;
+    };
+    // The outputs of a confirmed tx each key decodes, the tx read from as many daemons as must agree
+    void startTxMatch(int64_t id, const std::array<unsigned char, 32> &txid,
+                      std::vector<TxMatchKey> keys);
+    TxMatchStatus txMatch(int64_t id) const;
+    void dropTxMatch(int64_t id);
+
     Scanner &scanner() { return m_scanner; }
     // The tip and the daemons' info are read on the next update, not at their intervals
     void refreshTip();
@@ -128,7 +150,8 @@ class Chain : public ViewKeyChain {
         SEARCH,
         SPENT,
         PROOF_TXS,
-        PROOF_SPENT
+        PROOF_SPENT,
+        MATCH_TX
     };
     struct Sweep {
         enum class Stages { DISTRIBUTION, OUTS, KEY_IMAGES };
@@ -185,6 +208,18 @@ class Chain : public ViewKeyChain {
         std::map<int, std::vector<Tx>> m_txs;         // by daemon id
         std::map<int, std::vector<uint64_t>> m_spent; // by daemon id
     };
+    struct TxMatch {
+        TxMatchStatus m_status;
+        std::array<unsigned char, 32> m_txid{};
+        std::vector<TxMatchKey> m_keys;
+        std::set<size_t> m_asked;
+        std::map<int, Tx> m_txs; // by daemon id
+    };
+    int parseDaemonTx(Tx &tx, std::string &error, const nlohmann::json &entry,
+                      std::span<const unsigned char> txid) const;
+    void onMatchTx(TxMatch &match, const DaemonResponse &response);
+    void failTxMatch(TxMatch &match, const std::string &error);
+    void finishTxMatch(TxMatch &match);
     void onProofTxs(ProofCheck &check, const DaemonResponse &response);
     void onProofSpent(ProofCheck &check, const DaemonResponse &response);
     void failProofCheck(ProofCheck &check, const std::string &error);
@@ -236,6 +271,7 @@ class Chain : public ViewKeyChain {
     std::map<int64_t, Search> m_searches;
     std::map<int64_t, SpentCheck> m_spent_checks;
     std::map<int64_t, ProofCheck> m_proof_checks;
+    std::map<int64_t, TxMatch> m_tx_matches;
     std::map<std::pair<int, size_t>, std::pair<Jobs, int64_t>> m_jobs;
 
     // Cumulative RingCT output counts from m_rct_start; the first m_cached of them are kept.

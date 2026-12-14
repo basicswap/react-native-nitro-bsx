@@ -48,7 +48,13 @@ const char *SCHEMA[] = {
     "CREATE TABLE IF NOT EXISTS lock_fundings (txid BLOB PRIMARY KEY, first_txid BLOB NOT NULL,"
     " wallet BLOB NOT NULL, address TEXT NOT NULL, tx BLOB NOT NULL, inputs TEXT NOT NULL,"
     " amount INTEGER NOT NULL, fee INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS fee_keys (spend_pubkey BLOB PRIMARY KEY, view_key BLOB NOT NULL,"
+    " address TEXT NOT NULL)",
 };
+
+// Longer than a lock watch's key, so no lock's can be one
+const char FEE_WATCH_PREFIX[] = "fee";
+constexpr size_t MAX_TX_MATCH_KEYS = 1000;
 
 int exec(sqlite3 *db, const char *sql, std::string &error)
 {
@@ -317,7 +323,7 @@ int XmrEngine::open(std::unique_ptr<XmrEngine> &out, const nlohmann::json &confi
         return 1;
     }
     engine->m_chain = std::make_unique<xmr::Chain>(*engine->m_ci, daemons);
-    if (0 != engine->restoreWatches(error)) {
+    if (0 != engine->restoreWatches(error) || 0 != engine->restoreFeeKeys(error)) {
         return 1;
     }
     if (0 != engine->m_chain->start()) {
@@ -410,8 +416,8 @@ int XmrEngine::openDb(const std::string &db_path, const SecureString &password, 
             strprintf("The engine db is version %lld, newer than %d", (long long)found, DB_VERSION);
         return 1;
     }
-    // Version 2 added the wallet tables, which the schema above creates, and 3 lock_fundings and
-    // the watches' funding_txid
+    // Version 2 added the wallet tables, which the schema above creates, 3 lock_fundings and
+    // the watches' funding_txid, and 4 fee_keys
     if (found > 0 && found < 3 &&
         0 != exec(m_db, "ALTER TABLE watches ADD COLUMN funding_txid BLOB", error)) {
         return 1;
@@ -1054,6 +1060,221 @@ int XmrEngine::reserveProofCheck(nlohmann::json &out, int64_t check, std::string
             break;
     }
     m_chain->dropProofCheck(check);
+    return 0;
+}
+
+std::vector<unsigned char> XmrEngine::feeWatchKey(const std::vector<unsigned char> &spend_pubkey)
+{
+    std::vector<unsigned char> key(FEE_WATCH_PREFIX, FEE_WATCH_PREFIX + 3);
+    key.insert(key.end(), spend_pubkey.begin(), spend_pubkey.end());
+    return key;
+}
+
+int XmrEngine::restoreFeeKeys(std::string &error)
+{
+    Statement rows(m_db, "SELECT address, view_key, spend_pubkey FROM fee_keys");
+    if (!rows) {
+        error = sqlite3_errmsg(m_db);
+        return 1;
+    }
+    while (SQLITE_ROW == sqlite3_step(rows.m_stmt)) {
+        FeeKey fee_key;
+        const auto *address = (const char *)sqlite3_column_text(rows.m_stmt, 0);
+        fee_key.m_address = address ? address : "";
+        const std::vector<unsigned char> view_key = rows.columnBlob(1);
+        fee_key.m_view_key.assign(view_key.begin(), view_key.end());
+        fee_key.m_spend_pubkey = rows.columnBlob(2);
+        m_fee_keys.push_back(std::move(fee_key));
+    }
+    return 0;
+}
+
+int XmrEngine::setFeeKeys(const nlohmann::json &request, std::string &error)
+{
+    std::vector<FeeKey> fee_keys;
+    try {
+        for (const auto &entry : request.at("fee_keys")) {
+            FeeKey fee_key;
+            fee_key.m_address = entry.at("address").get<std::string>();
+            std::vector<unsigned char> view_key;
+            if (0 != decode_hex(view_key, entry.at("view_key").get<std::string>()) ||
+                view_key.size() != 32) {
+                error = "A fee key's view key isn't 32 bytes of hex";
+                return 1;
+            }
+            fee_key.m_view_key.assign(view_key.begin(), view_key.end());
+            std::vector<unsigned char> dest, view_pubkey;
+            if (0 != m_ci->getScriptForAddress(dest, fee_key.m_address) || dest.size() < 65 ||
+                dest[0] != 0) {
+                error = "Not a " + std::string(m_ci->coinTicker()) +
+                        " main address: " + fee_key.m_address;
+                return 1;
+            }
+            fee_key.m_spend_pubkey.assign(dest.begin() + 1, dest.begin() + 33);
+            if (0 != m_ci->getPubkey(view_pubkey, fee_key.m_view_key) ||
+                !std::equal(view_pubkey.begin(), view_pubkey.end(), dest.begin() + 33,
+                            dest.begin() + 65)) {
+                error = "The view key isn't " + fee_key.m_address + "'s";
+                return 1;
+            }
+            fee_keys.push_back(std::move(fee_key));
+        }
+    } catch (const std::exception &e) {
+        error = std::string("The request doesn't read: ") + e.what();
+        return 1;
+    }
+    BSX_SCOPED_LOCK lk(m_mtx);
+    for (const auto &old : m_fee_keys) {
+        const bool kept = std::any_of(fee_keys.begin(), fee_keys.end(), [&](const FeeKey &k) {
+            return k.m_spend_pubkey == old.m_spend_pubkey && k.m_view_key == old.m_view_key;
+        });
+        if (!kept && 0 != dropWatch(feeWatchKey(old.m_spend_pubkey), error)) {
+            return 1;
+        }
+    }
+    if (0 != exec(m_db, "DELETE FROM fee_keys", error)) {
+        return 1;
+    }
+    for (const auto &fee_key : fee_keys) {
+        Statement insert(m_db,
+                         "INSERT INTO fee_keys (spend_pubkey, view_key, address) VALUES (?, ?, ?)");
+        if (!insert) {
+            error = sqlite3_errmsg(m_db);
+            return 1;
+        }
+        insert.blob(1, fee_key.m_spend_pubkey.data(), fee_key.m_spend_pubkey.size());
+        insert.blob(2, fee_key.m_view_key.data(), fee_key.m_view_key.size());
+        sqlite3_bind_text(insert.m_stmt, 3, fee_key.m_address.c_str(), -1, SQLITE_TRANSIENT);
+        if (SQLITE_DONE != sqlite3_step(insert.m_stmt)) {
+            error = sqlite3_errmsg(m_db);
+            return 1;
+        }
+    }
+    m_fee_keys = std::move(fee_keys);
+    return 0;
+}
+
+int XmrEngine::feeScan(int64_t from_height, std::string &error)
+{
+    BSX_SCOPED_LOCK lk(m_mtx);
+    for (const auto &fee_key : m_fee_keys) {
+        const std::vector<unsigned char> key = feeWatchKey(fee_key.m_spend_pubkey);
+        const auto it = m_ids.find(key);
+        if (from_height < 0 ||
+            (it != m_ids.end() && m_locks[it->second].m_start_height > (uint64_t)from_height)) {
+            if (0 != dropWatch(key, error)) {
+                return 1;
+            }
+        }
+        if (from_height >= 0 && 0 != addWatch(key, fee_key.m_view_key, fee_key.m_spend_pubkey,
+                                              (uint64_t)from_height, error)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int XmrEngine::feePayments(nlohmann::json &out, std::string &error)
+{
+    BSX_SCOPED_LOCK lk(m_mtx);
+    nlohmann::json payments = nlohmann::json::array();
+    std::optional<int64_t> scanned;
+    const int64_t t = now();
+    for (const auto &fee_key : m_fee_keys) {
+        const auto it = m_ids.find(feeWatchKey(fee_key.m_spend_pubkey));
+        if (it == m_ids.end()) {
+            continue;
+        }
+        m_last_used[it->second] = t;
+        const int64_t height = m_chain->scannedHeight(it->second);
+        scanned = scanned ? std::min(*scanned, height) : height;
+        for (const auto &o : m_chain->outputs(it->second)) {
+            payments.push_back({{"address", fee_key.m_address},
+                                {"txid", hex_str(o.m_txid)},
+                                {"index", o.m_index},
+                                {"height", o.m_height},
+                                {"amount", o.m_amount}});
+        }
+    }
+    out = {{"scanning", scanned.has_value()},
+           {"scanned_height", scanned.value_or(-1)},
+           {"payments", payments}};
+    return 0;
+}
+
+int XmrEngine::startTxMatch(nlohmann::json &out, const nlohmann::json &request, std::string &error)
+{
+    std::array<unsigned char, 32> txid{};
+    std::vector<xmr::Chain::TxMatchKey> keys;
+    try {
+        std::vector<unsigned char> data;
+        if (0 != decode_hex(data, request.at("txid").get<std::string>()) || data.size() != 32) {
+            error = "The txid isn't 32 bytes of hex";
+            return 1;
+        }
+        std::copy(data.begin(), data.end(), txid.begin());
+        const auto &entries = request.at("keys");
+        if (!entries.is_array() || entries.size() > MAX_TX_MATCH_KEYS) {
+            error = strprintf("keys must be a list of at most %zu", MAX_TX_MATCH_KEYS);
+            return 1;
+        }
+        for (const auto &entry : entries) {
+            xmr::Chain::TxMatchKey key;
+            std::vector<unsigned char> view_key, spend_pubkey;
+            if (0 != decode_hex(key.m_key, entry.at("key").get<std::string>()) ||
+                key.m_key.empty() ||
+                0 != decode_hex(view_key, entry.at("view_key").get<std::string>()) ||
+                view_key.size() != 32 ||
+                0 != decode_hex(spend_pubkey, entry.at("spend_pubkey").get<std::string>()) ||
+                spend_pubkey.size() != 32) {
+                error = "A key needs a key, a 32 byte view key and a 32 byte spend pubkey, in hex";
+                return 1;
+            }
+            key.m_view_key.assign(view_key.begin(), view_key.end());
+            std::copy(spend_pubkey.begin(), spend_pubkey.end(), key.m_spend_pubkey.begin());
+            keys.push_back(std::move(key));
+        }
+    } catch (const std::exception &e) {
+        error = std::string("The request doesn't read: ") + e.what();
+        return 1;
+    }
+    int64_t id{0};
+    {
+        BSX_SCOPED_LOCK lk(m_mtx);
+        id = m_next_id++;
+        m_chain->startTxMatch(id, txid, std::move(keys));
+    }
+    wake();
+    out = {{"match", id}};
+    return 0;
+}
+
+int XmrEngine::txMatch(nlohmann::json &out, int64_t match, std::string &error)
+{
+    BSX_SCOPED_LOCK lk(m_mtx);
+    const xmr::Chain::TxMatchStatus status = m_chain->txMatch(match);
+    switch (status.m_state) {
+        case xmr::Chain::TxMatchStates::CHECKING:
+            out = {{"state", "checking"}};
+            return 0;
+        case xmr::Chain::TxMatchStates::DONE: {
+            nlohmann::json outputs = nlohmann::json::array();
+            for (const auto &o : status.m_outputs) {
+                outputs.push_back(
+                    {{"key", hex_str(o.m_key)}, {"index", o.m_index}, {"amount", o.m_amount}});
+            }
+            out = {{"state", "done"}, {"outputs", outputs}};
+            break;
+        }
+        case xmr::Chain::TxMatchStates::FAILED:
+            if (status.m_error == "Unknown tx match") {
+                error = status.m_error;
+                return 1;
+            }
+            out = {{"state", "failed"}, {"error", status.m_error}};
+            break;
+    }
+    m_chain->dropTxMatch(match);
     return 0;
 }
 

@@ -127,6 +127,11 @@ def loadLibrary(lib_path: str | None = None) -> ctypes.CDLL:
         ],
         "xe_check_reserve_proof": [handle, ctypes.c_char_p, out, out],
         "xe_reserve_proof_check": [handle, ctypes.c_int64, out, out],
+        "xe_set_fee_keys": [handle, ctypes.c_char_p, out],
+        "xe_fee_scan": [handle, ctypes.c_int64, out],
+        "xe_fee_payments": [handle, out, out],
+        "xe_start_tx_match": [handle, ctypes.c_char_p, out, out],
+        "xe_tx_match": [handle, ctypes.c_int64, out, out],
         "xe_wallet_send_status": [
             handle,
             ctypes.c_char_p,
@@ -479,6 +484,55 @@ class XmrEngine:
         return json.loads(
             self._call("xe_reserve_proof_check", self._handle, check, result=True)
         )
+
+    def setFeeKeys(self, fee_keys: list) -> None:
+        """fee_keys: (address, view_key) pairs, main addresses and view keys big endian as
+        basicswap holds them; the set the engine keeps, replacing the one before."""
+        request = {
+            "fee_keys": [
+                {"address": address, "view_key": view_key.hex()}
+                for address, view_key in fee_keys
+            ]
+        }
+        self._call("xe_set_fee_keys", self._handle, json.dumps(request).encode())
+
+    def feeScan(self, from_height: int) -> None:
+        """Every block from from_height is scanned for payments to the fee keys; a
+        negative height stops it."""
+        self._call("xe_fee_scan", self._handle, from_height)
+
+    def feePayments(self) -> dict:
+        """scanning, scanned_height and payments: [{address, txid, index, height,
+        amount}]."""
+        return json.loads(self._call("xe_fee_payments", self._handle, result=True))
+
+    def startTxMatch(self, txid: bytes, keys: list) -> int:
+        """keys: (key, view_key, spend_pubkey) triples, view keys big endian; txMatch
+        reads it by the id returned."""
+        request = {
+            "txid": txid.hex(),
+            "keys": [
+                {
+                    "key": key.hex(),
+                    "view_key": view_key.hex(),
+                    "spend_pubkey": spend_pubkey.hex(),
+                }
+                for key, view_key, spend_pubkey in keys
+            ],
+        }
+        return json.loads(
+            self._call(
+                "xe_start_tx_match",
+                self._handle,
+                json.dumps(request).encode(),
+                result=True,
+            )
+        )["match"]
+
+    def txMatch(self, match: int) -> dict:
+        """state: checking, done (with outputs: [{key, index, amount}], each output a
+        key decodes) or failed (with error). A finished match is dropped once read."""
+        return json.loads(self._call("xe_tx_match", self._handle, match, result=True))
 
     def walletSendStatus(self, wallet: bytes, send: int) -> dict:
         """{parts: [{state, txid, amount, fee, error}]}, kept until walletDropSend."""

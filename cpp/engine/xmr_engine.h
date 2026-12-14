@@ -32,7 +32,7 @@ class Interface;
 
 class XmrEngine {
   public:
-    static constexpr int DB_VERSION = 3;
+    static constexpr int DB_VERSION = 4;
     static constexpr int64_t SAVE_SECONDS = 10;
 
     // config keys as read in open(); no password: plain db
@@ -97,6 +97,14 @@ class XmrEngine {
     // "state": checking, done or failed; done adds "good", "total" and "spent", failed "error". A
     // finished check is dropped once read
     int reserveProofCheck(nlohmann::json &out, int64_t check, std::string &error);
+    // request: {"fee_keys": [{"address", "view_key"}]}, main addresses; replaces the installed set
+    int setFeeKeys(const nlohmann::json &request, std::string &error);
+    // Every block from from_height is scanned for payments to the fee keys, until a negative one
+    int feeScan(int64_t from_height, std::string &error);
+    int feePayments(nlohmann::json &out, std::string &error);
+    // request: {"txid", "keys": [{"key", "view_key", "spend_pubkey"}]}
+    int startTxMatch(nlohmann::json &out, const nlohmann::json &request, std::string &error);
+    int txMatch(nlohmann::json &out, int64_t match, std::string &error);
     int walletSendStatus(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                          int64_t send, std::string &error);
     int walletDropSend(const std::vector<unsigned char> &wallet, int64_t send, std::string &error);
@@ -111,6 +119,14 @@ class XmrEngine {
     XmrEngine() = default;
     int openDb(const std::string &db_path, const SecureString &password, std::string &error);
     int restoreWatches(std::string &error);
+    int restoreFeeKeys(std::string &error);
+    struct FeeKey {
+        std::string m_address;
+        secure_bytes m_view_key;
+        std::vector<unsigned char> m_spend_pubkey;
+    };
+    std::vector<FeeKey> m_fee_keys;
+    static std::vector<unsigned char> feeWatchKey(const std::vector<unsigned char> &spend_pubkey);
     int addWatch(const std::vector<unsigned char> &key, const secure_bytes &view_key,
                  const std::vector<unsigned char> &spend_pubkey, uint64_t start_height,
                  std::string &error);

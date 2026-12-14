@@ -992,6 +992,86 @@ MunitResult test_xmr_chain_reserve_proof(const MunitParameter params[], void *da
     return MUNIT_OK;
 }
 
+MunitResult test_xmr_chain_tx_match(const MunitParameter params[], void *data)
+{
+    constexpr uint64_t XMR = 1000000000000ULL;
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet miner = testWallet(ci), fee = testWallet(ci), lock = testWallet(ci),
+                     other = testWallet(ci);
+    auto fake = std::make_shared<FakeChain>(ci, miner, BASE_HEIGHT, PREFIX_OUTPUTS);
+    fake->addBlock();
+    const bsx::xmr::Tx paid =
+        sendTx({toDest(lock.std_dest, 5 * XMR), toDest(fee.std_dest, XMR / 10)}, false);
+    fake->addBlock({paid});
+    auto other_fake = std::make_shared<FakeChain>(*fake);
+    FakeDaemon first(fake), second(other_fake);
+    bsx::xmr::Chain chain(ci, {first.m_client, second.m_client});
+    ChainPump pump(chain);
+
+    using States = bsx::xmr::Chain::TxMatchStates;
+    const auto key = [](unsigned char tag, const TestWallet &w) {
+        bsx::xmr::Chain::TxMatchKey k;
+        k.m_key = {tag};
+        k.m_view_key = w.a;
+        std::copy(w.std_dest.begin() + 1, w.std_dest.begin() + 33, k.m_spend_pubkey.begin());
+        return k;
+    };
+    const auto match = [&](const std::array<unsigned char, 32> &txid,
+                           std::vector<bsx::xmr::Chain::TxMatchKey> keys) {
+        chain.startTxMatch(1, txid, std::move(keys));
+        munit_assert_true(pump.until([&] { return chain.txMatch(1).m_state != States::CHECKING; }));
+        return chain.txMatch(1);
+    };
+
+    auto status = match(txidOf(ci, paid), {key(1, other), key(2, lock), key(3, fee)});
+    munit_assert_true(status.m_state == States::DONE);
+    munit_assert_size(status.m_outputs.size(), ==, 2);
+    std::map<unsigned char, uint64_t> amounts;
+    std::set<size_t> indexes;
+    for (const auto &output : status.m_outputs) {
+        amounts[output.m_key.at(0)] = output.m_amount;
+        indexes.insert(output.m_index);
+    }
+    munit_assert_true((amounts == std::map<unsigned char, uint64_t>{{2, 5 * XMR}, {3, XMR / 10}}));
+    munit_assert_size(indexes.size(), ==, 2);
+    status = match(txidOf(ci, paid), {key(1, other)});
+    munit_assert_true(status.m_state == States::DONE && status.m_outputs.empty());
+
+    const bsx::xmr::Tx unmined = sendTx({toDest(lock.std_dest, XMR)}, false);
+    const auto unmined_txid = txidOf(ci, unmined);
+    status = match(unmined_txid, {key(2, lock)});
+    munit_assert_true(status.m_state == States::FAILED);
+    munit_assert_true(status.m_error.find("Failed to get transaction from daemon") !=
+                      std::string::npos);
+
+    std::vector<unsigned char> unmined_bytes;
+    munit_assert_int(0, ==, ci.serializeTx(unmined_bytes, unmined));
+    chain.sendTx(9, {unmined_txid.begin(), unmined_txid.end()}, unmined_bytes);
+    munit_assert_true(pump.until([&] { return chain.txStatus(9).m_accepted; }));
+    status = match(unmined_txid, {key(2, lock)});
+    munit_assert_true(status.m_state == States::FAILED);
+    munit_assert_string_equal(status.m_error.c_str(), "Tx is unconfirmed");
+
+    fake->m_serve_wrong_txs = true;
+    status = match(txidOf(ci, paid), {key(2, lock)});
+    munit_assert_true(status.m_state == States::FAILED);
+    munit_assert_string_equal(status.m_error.c_str(),
+                              "Failed to get the right transaction from daemon");
+    fake->m_serve_wrong_txs = false;
+    // Both daemons answer before a match settles
+    other_fake->m_serve_wrong_txs = true;
+    status = match(txidOf(ci, paid), {key(2, lock)});
+    munit_assert_true(status.m_state == States::FAILED);
+    other_fake->m_serve_wrong_txs = false;
+
+    chain.dropTxMatch(1);
+    status = chain.txMatch(1);
+    munit_assert_true(status.m_state == States::FAILED);
+    munit_assert_string_equal(status.m_error.c_str(), "Unknown tx match");
+    return MUNIT_OK;
+}
+
 MunitResult test_xmr_chain_wallet(const MunitParameter params[], void *data)
 {
     bsx::BSXContext context;
@@ -1098,6 +1178,8 @@ static MunitTest tests[] = {
     {(char *)"xmr_chain_wallet", test_xmr_chain_wallet, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_chain_reserve_proof", test_xmr_chain_reserve_proof, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"xmr_chain_tx_match", test_xmr_chain_tx_match, NULL, NULL, MUNIT_TEST_OPTION_NONE,
+     NULL},
     {(char *)"xmr_chain_sweeps_lock", test_xmr_chain_sweeps_lock, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_chain_lock_spend_key", test_xmr_chain_lock_spend_key, NULL, NULL,

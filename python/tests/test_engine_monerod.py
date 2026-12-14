@@ -452,7 +452,7 @@ def fundedEngineWallet(tmp_path, chain, amounts) -> dict:
                 "amount": amount,
             }
         )
-    fee_address = newWallet(wallet_port, "fee")[0]
+    fee_address, fee_view_key, _ = newWallet(wallet_port, "fee")
     funder = newWallet(wallet_port, "funder")[0]
     rpc(
         daemon_port,
@@ -495,6 +495,7 @@ def fundedEngineWallet(tmp_path, chain, amounts) -> dict:
         "config": config,
         "keys": (view_key, spend_key, start),
         "fee_address": fee_address,
+        "fee_view_key": fee_view_key,
         "funder": funder,
         "tip": tip,
     }
@@ -557,6 +558,58 @@ def test_the_engine_funds_locks_in_one_tx_and_keeps_it_across_restarts(tmp_path,
     engine.openWallet(view_key, spend_key, start)
     engine.addLockWatch(b"bid 0", locks[0]["view_key"], locks[0]["spend_pubkey"], tip)
     assert engine.lockFunding(b"bid 0") == {"state": "none", "txid": ""}
+    engine.close()
+
+
+def test_the_fee_scan_finds_a_fee_and_the_match_names_its_lock(tmp_path, chain):
+    daemon_port, wallet_port = chain
+    setup = fundedEngineWallet(tmp_path, chain, (10**12,))
+    engine, wallet, locks = setup["engine"], setup["wallet"], setup["locks"]
+    fee_address = setup["fee_address"]
+    fee_output = {"address": fee_address, "amount": 10**10}
+    engine.setFeeKeys([(fee_address, setup["fee_view_key"])])
+    engine.feeScan(setup["tip"])
+    engine.fundLocks(wallet, locks, [fee_output])
+    sent = waitFor(lambda: settledFunding(engine, b"bid 0"))
+    assert sent["state"] == "sent", sent["error"]
+    rpc(
+        daemon_port,
+        "generateblocks",
+        {"amount_of_blocks": 1, "wallet_address": setup["funder"]},
+    )
+
+    def paid():
+        engine.refreshTip()
+        return engine.feePayments()["payments"]
+
+    (payment,) = waitFor(paid)
+    assert (payment["address"], payment["txid"], payment["amount"]) == (
+        fee_address,
+        sent["txid"],
+        fee_output["amount"],
+    )
+
+    other_address, other_view_key, _ = newWallet(wallet_port, "other")
+    (lock,) = locks
+    match = engine.startTxMatch(
+        bytes.fromhex(payment["txid"]),
+        [
+            (b"other", other_view_key, spendPubkey(other_address)),
+            (lock["key"], lock["view_key"], lock["spend_pubkey"]),
+        ],
+    )
+
+    def matched():
+        result = engine.txMatch(match)
+        return None if result["state"] == "checking" else result
+
+    result = waitFor(matched)
+    assert result["state"] == "done", result
+    assert [(o["key"], o["amount"]) for o in result["outputs"]] == [
+        (lock["key"].hex(), lock["amount"])
+    ]
+    engine.feeScan(-1)
+    assert not engine.feePayments()["scanning"]
     engine.close()
 
 

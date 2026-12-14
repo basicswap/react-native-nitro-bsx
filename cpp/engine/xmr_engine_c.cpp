@@ -371,6 +371,78 @@ int xe_reserve_proof_check(xe_engine *engine, int64_t check, char **json, char *
     }
 }
 
+int xe_set_fee_keys(xe_engine *engine, const char *request_json, char **error)
+{
+    try {
+        std::string message;
+        if (0 != engine->m_engine->setFeeKeys(nlohmann::json::parse(request_json), message)) {
+            return fail(error, message);
+        }
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_fee_scan(xe_engine *engine, int64_t from_height, char **error)
+{
+    try {
+        std::string message;
+        if (0 != engine->m_engine->feeScan(from_height, message)) {
+            return fail(error, message);
+        }
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_fee_payments(xe_engine *engine, char **json, char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 != engine->m_engine->feePayments(out, message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_start_tx_match(xe_engine *engine, const char *request_json, char **json, char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 !=
+            engine->m_engine->startTxMatch(out, nlohmann::json::parse(request_json), message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
+int xe_tx_match(xe_engine *engine, int64_t match, char **json, char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 != engine->m_engine->txMatch(out, match, message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
 int xe_wallet_send_status(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
                           int64_t send, char **json, char **error)
 {

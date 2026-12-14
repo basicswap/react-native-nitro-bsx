@@ -66,6 +66,18 @@ XE_API int xe_wallet_reserve_proof(xe_engine *engine, const unsigned char *walle
 XE_API int xe_check_reserve_proof(xe_engine *engine, const char *request_json, char **json,
                                   char **error);
 XE_API int xe_reserve_proof_check(xe_engine *engine, int64_t check, char **json, char **error);
+// request_json: {"fee_keys": [{"address", "view_key" (hex)}]}, main addresses, the set installed
+XE_API int xe_set_fee_keys(xe_engine *engine, const char *request_json, char **error);
+// Payments to the fee keys are scanned for in every block from from_height, until a negative one
+XE_API int xe_fee_scan(xe_engine *engine, int64_t from_height, char **error);
+// *json: "scanning", "scanned_height", and "payments": [{"address", "txid", "index", "height",
+// "amount"}]
+XE_API int xe_fee_payments(xe_engine *engine, char **json, char **error);
+// request_json: {"txid", "keys": [{"key", "view_key", "spend_pubkey"}]} (hex); *json: "match"
+XE_API int xe_start_tx_match(xe_engine *engine, const char *request_json, char **json,
+                             char **error);
+// *json: "state" checking, done with "outputs": [{"key", "index", "amount"}], or failed with "error"
+XE_API int xe_tx_match(xe_engine *engine, int64_t match, char **json, char **error);
 XE_API int xe_wallet_send_status(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
                                  int64_t send, char **json, char **error);
 XE_API int xe_wallet_drop_send(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,

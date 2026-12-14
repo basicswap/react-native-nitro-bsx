@@ -981,6 +981,124 @@ void Chain::failProofCheck(ProofCheck &check, const std::string &error)
     LOGW("Chain: reserve proof check failed: %s", error.c_str());
 }
 
+int Chain::parseDaemonTx(Tx &tx, std::string &error, const nlohmann::json &entry,
+                         std::span<const unsigned char> txid) const
+{
+    if (!entry.is_object()) {
+        error = "Failed to parse transaction from daemon";
+        return 1;
+    }
+    const auto in_pool = entry.find("in_pool");
+    if (in_pool != entry.end() && in_pool->is_boolean() && in_pool->get<bool>()) {
+        error = "Tx is unconfirmed";
+        return 1;
+    }
+    std::vector<unsigned char> data, prunable_hash, read_txid;
+    if (!entry.contains("pruned_as_hex") || !entry["pruned_as_hex"].is_string() ||
+        !entry.contains("prunable_hash") || !entry["prunable_hash"].is_string() ||
+        0 != decode_hex(data, entry["pruned_as_hex"].get<std::string>()) ||
+        0 != decode_hex(prunable_hash, entry["prunable_hash"].get<std::string>()) ||
+        0 != m_ci.parsePrunedTx(tx, data, prunable_hash, &read_txid)) {
+        error = "Failed to parse transaction from daemon";
+        return 1;
+    }
+    if (read_txid.size() != 32 || txid.size() != 32 ||
+        0 != memcmp(read_txid.data(), txid.data(), 32)) {
+        error = "Failed to get the right transaction from daemon";
+        return 1;
+    }
+    return 0;
+}
+
+void Chain::startTxMatch(int64_t id, const std::array<unsigned char, 32> &txid,
+                         std::vector<TxMatchKey> keys)
+{
+    dropTxMatch(id);
+    TxMatch &match = m_tx_matches[id];
+    match.m_status.m_state = TxMatchStates::CHECKING;
+    match.m_txid = txid;
+    match.m_keys = std::move(keys);
+}
+
+Chain::TxMatchStatus Chain::txMatch(int64_t id) const
+{
+    const auto it = m_tx_matches.find(id);
+    if (it == m_tx_matches.end()) {
+        TxMatchStatus unknown;
+        unknown.m_error = "Unknown tx match";
+        return unknown;
+    }
+    return it->second.m_status;
+}
+
+void Chain::dropTxMatch(int64_t id)
+{
+    std::erase_if(m_jobs, [&](const auto &j) {
+        return j.second.first == Jobs::MATCH_TX && j.second.second == id;
+    });
+    m_tx_matches.erase(id);
+}
+
+void Chain::failTxMatch(TxMatch &match, const std::string &error)
+{
+    match.m_status.m_state = TxMatchStates::FAILED;
+    match.m_status.m_error = error;
+    match.m_txs.clear();
+    LOGW("Chain: tx match failed: %s", error.c_str());
+}
+
+void Chain::onMatchTx(TxMatch &match, const DaemonResponse &response)
+{
+    const auto txs =
+        response.m_result.is_object() ? response.m_result.find("txs") : response.m_result.end();
+    if (!response.m_error.empty() || txs == response.m_result.end() || !txs->is_array() ||
+        txs->size() != 1) {
+        m_daemon = (m_daemon + 1) % m_daemons.size();
+        failTxMatch(match,
+                    strprintf("daemon %d: %s", response.m_client_id,
+                              response.m_error.empty() ? "Failed to get transaction from daemon"
+                                                       : response.m_error.c_str()));
+        return;
+    }
+    Tx tx;
+    std::string error;
+    if (0 != parseDaemonTx(tx, error, (*txs)[0], match.m_txid)) {
+        failTxMatch(match, error);
+        return;
+    }
+    match.m_txs[response.m_client_id] = std::move(tx);
+    finishTxMatch(match);
+}
+
+void Chain::finishTxMatch(TxMatch &match)
+{
+    if (match.m_txs.size() < m_scanner.agreementsNeeded()) {
+        return;
+    }
+    const Tx tx = match.m_txs.begin()->second;
+    if (std::any_of(match.m_txs.begin(), match.m_txs.end(),
+                    [&](const auto &answer) { return answer.second != tx; })) {
+        failTxMatch(match, "The daemons disagree on the tx");
+        return;
+    }
+    std::vector<TxMatchOutput> outputs;
+    for (const auto &key : match.m_keys) {
+        std::vector<OwnedOutput> owned;
+        if (0 != m_ci.findOwnedOutputs(owned, tx, key.m_view_key,
+                                       {std::vector<unsigned char>(key.m_spend_pubkey.begin(),
+                                                                   key.m_spend_pubkey.end())})) {
+            failTxMatch(match, "Failed to read the tx's outputs");
+            return;
+        }
+        for (const auto &output : owned) {
+            outputs.push_back({key.m_key, output.index, output.amount});
+        }
+    }
+    match.m_status.m_state = TxMatchStates::DONE;
+    match.m_status.m_outputs = std::move(outputs);
+    match.m_txs.clear();
+}
+
 void Chain::onProofTxs(ProofCheck &check, const DaemonResponse &response)
 {
     const auto txs =
@@ -996,28 +1114,9 @@ void Chain::onProofTxs(ProofCheck &check, const DaemonResponse &response)
     }
     std::vector<Tx> parsed(check.m_proof.entries.size());
     for (size_t i = 0; i < parsed.size(); ++i) {
-        const auto &entry = (*txs)[i];
-        if (!entry.is_object()) {
-            failProofCheck(check, "Failed to parse transaction from daemon");
-            return;
-        }
-        const auto in_pool = entry.find("in_pool");
-        if (in_pool != entry.end() && in_pool->is_boolean() && in_pool->get<bool>()) {
-            failProofCheck(check, "Tx is unconfirmed");
-            return;
-        }
-        std::vector<unsigned char> data, prunable_hash, txid;
-        if (!entry.contains("pruned_as_hex") || !entry["pruned_as_hex"].is_string() ||
-            !entry.contains("prunable_hash") || !entry["prunable_hash"].is_string() ||
-            0 != decode_hex(data, entry["pruned_as_hex"].get<std::string>()) ||
-            0 != decode_hex(prunable_hash, entry["prunable_hash"].get<std::string>()) ||
-            0 != m_ci.parsePrunedTx(parsed[i], data, prunable_hash, &txid)) {
-            failProofCheck(check, "Failed to parse transaction from daemon");
-            return;
-        }
-        if (txid.size() != 32 ||
-            0 != memcmp(txid.data(), check.m_proof.entries[i].txid.data(), 32)) {
-            failProofCheck(check, "Failed to get the right transaction from daemon");
+        std::string error;
+        if (0 != parseDaemonTx(parsed[i], error, (*txs)[i], check.m_proof.entries[i].txid)) {
+            failProofCheck(check, error);
             return;
         }
     }
@@ -1241,6 +1340,20 @@ void Chain::updateJobs(int64_t now)
             }
         }
     }
+    for (auto &[id, match] : m_tx_matches) {
+        if (match.m_status.m_state != TxMatchStates::CHECKING) {
+            continue;
+        }
+        const std::vector<std::vector<unsigned char>> txids{
+            std::vector<unsigned char>(match.m_txid.begin(), match.m_txid.end())};
+        for (size_t i = 0; i < m_daemons.size() && match.m_asked.size() < needed; ++i) {
+            const size_t d = (m_daemon + i) % m_daemons.size();
+            if (!match.m_asked.count(d) &&
+                job(Jobs::MATCH_TX, id, d, m_daemons[d]->getTransactions(id, txids, true))) {
+                match.m_asked.insert(d);
+            }
+        }
+    }
 }
 
 bool Chain::handleJob(const DaemonResponse &response, int64_t now)
@@ -1277,6 +1390,14 @@ bool Chain::handleJob(const DaemonResponse &response, int64_t now)
             check->second.m_status.m_state == ProofCheckStates::CHECKING) {
             kind == Jobs::PROOF_TXS ? onProofTxs(check->second, response)
                                     : onProofSpent(check->second, response);
+        }
+        return true;
+    }
+    if (kind == Jobs::MATCH_TX) {
+        const auto match = m_tx_matches.find(id);
+        if (match != m_tx_matches.end() &&
+            match->second.m_status.m_state == TxMatchStates::CHECKING) {
+            onMatchTx(match->second, response);
         }
         return true;
     }
