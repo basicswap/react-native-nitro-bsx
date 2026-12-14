@@ -172,6 +172,15 @@ class FakeChain {
     }
     std::atomic<uint64_t> m_blocks_bin_below{UINT64_MAX};
 
+    // Never the one asked for, which the first tx by id can be, as ids are random
+    auto otherTx(const std::string &hex)
+    {
+        const auto it = std::find_if(m_txs.begin(), m_txs.end(),
+                                     [&](const auto &entry) { return entry.first != hex; });
+        munit_assert_true(it != m_txs.end());
+        return it;
+    }
+
     std::string handle(const Received &request)
     {
         while (request.path == "/send_raw_transaction" && m_hold_sends) {
@@ -197,7 +206,7 @@ class FakeChain {
                     continue;
                 }
                 if (m_serve_wrong_txs) {
-                    found = m_txs.begin();
+                    found = otherTx(hash.get<std::string>());
                 }
                 txs.push_back({{"tx_hash", hash},
                                {"in_pool", false},
@@ -400,7 +409,7 @@ class FakeChain {
                 {{"indices", m_txs.at(bsx::hex_str(miner_txid)).m_output_indices}});
             for (const auto &hash : block.tx_hashes) {
                 const std::string hex = bsx::hex_str(hash.data(), 32);
-                const TxEntry &found = m_serve_wrong_txs ? m_txs.begin()->second : m_txs.at(hex);
+                const TxEntry &found = m_serve_wrong_txs ? otherTx(hex)->second : m_txs.at(hex);
                 // As monerod: a pruned tx's prunable_hash is all zeros
                 if (prune) {
                     txs.push_back({{"blob", binary(found.m_pruned)},
