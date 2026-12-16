@@ -1136,7 +1136,7 @@
    "outputs": []
   },
   {
-   "name": "a provider's fee in the other lock pre-empts the app's rule",
+   "name": "a provider's fee in the other lock preempts the app's rule",
    "rules": [
     "ltc_nexus_lock_builder",
     "btc_nexus"
