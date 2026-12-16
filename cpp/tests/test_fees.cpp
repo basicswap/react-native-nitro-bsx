@@ -272,7 +272,7 @@ MunitResult test_fee_vector_outputs(const MunitParameter params[], void *data)
                      10000)) {
             munit_errorf("%s: %s", name.c_str(), error.c_str());
         }
-        // The module knows only its own lock, so a provider's fee in the other can pre-empt the
+        // The module knows only its own lock, so a provider's fee in the other can preempt the
         // rule it prices
         if (vector.value("provider_pays", false)) {
             continue;

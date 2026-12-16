@@ -5733,7 +5733,7 @@ int BSXModule::processBlockHeader(const std::vector<unsigned char> &msg_id,
          hex_str(block_hash).c_str());
     size_t num_erased = m_headers_requested.erase(block_hash);
     if (num_erased < 1) {
-        LOGW("processBlockHeader: Faield to erase requested header %s",
+        LOGW("processBlockHeader: Failed to erase requested header %s",
              hex_str(block_hash).c_str());
     }
 

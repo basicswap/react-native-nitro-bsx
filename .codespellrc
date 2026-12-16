@@ -1,0 +1,6 @@
+[codespell]
+check-filenames =
+disable-colors =
+quiet-level = 7
+ignore-words = tests/lint/spelling.ignore-words.txt
+skip = .git,node_modules,build,*.lock,*.map,*cpp/contrib,*cpp/tests/munit.*,*cpp/tests/bip39_vectors*.json

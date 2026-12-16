@@ -24,6 +24,13 @@ jobs:
       - name: Lint files
         run: bun run lint
 
+      # Pinned: each codespell release adds words to its dictionary
+      - name: Install codespell
+        run: pipx install codespell==2.4.3
+
+      - name: Check the spelling
+        run: codespell
+
       - name: Typecheck files
         run: bun run typecheck
 
