@@ -524,6 +524,15 @@ double HybridNitroBSX::setDataDir(const std::string &datadir_path)
 {
     refuseWhileStarting("setDataDir");
     this->BSXModule::setDataDir(datadir_path);
+#ifdef __APPLE__
+    // iOS sends stdout nowhere, so the log goes to a file the host reads for
+    // its debug report. Reopened on every call, as the host may have deleted the
+    // directory since. A failure keeps the previous stream.
+    bsx::SetLogUtcTimes(true);
+    if (0 != bsx::SetLogFile(datadir_path + "/debug.log", 4 * 1024 * 1024, 2)) {
+        LOGE("setDataDir: cannot open %s/debug.log", datadir_path.c_str());
+    }
+#endif
     return 0;
 }
 
