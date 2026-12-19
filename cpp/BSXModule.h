@@ -242,8 +242,11 @@ class TxChainState {
 // value must never be reused for a different app.
 namespace AppTypes {
 enum AppTypes {
-    STANDALONE = 0,
+    WEBAPP = 0,
     NEXUS = 1,
+    CAKE = 2,
+    QT = 3,
+    STANDALONE = 4,
 };
 } // namespace AppTypes
 
