@@ -1297,14 +1297,20 @@ std::shared_ptr<AnyMap> HybridNitroBSX::rescueDeposit(const std::string &deposit
 }
 
 std::shared_ptr<AnyMap> HybridNitroBSX::rescanDeposits(const std::string &coin,
-                                                       const std::optional<std::string> &from_date)
+                                                       const std::optional<std::string> &from_date,
+                                                       std::optional<double> from_height)
 {
     return guarded("rescanDeposits", [&](const std::shared_ptr<AnyMap> &rvo) {
         const int coin_type = coinTypeFromTicker(coin.c_str());
         if (coin_type == 0) {
             throw std::runtime_error(strprintf("Unknown coin ticker: '%s'", coin));
         }
-        const int rv = BSXModule::rescanDepositChain(coin_type, -1, from_date.value_or(""));
+        if (from_height && (*from_height < 0 || *from_height != std::floor(*from_height) ||
+                            *from_height > (double)INT32_MAX)) {
+            throw std::runtime_error("The height is not a block number");
+        }
+        const int rv = BSXModule::rescanDepositChain(
+            coin_type, from_height ? (int64_t)*from_height : -1, from_date.value_or(""));
         if (2 == rv) {
             throw std::runtime_error("A deposit scan is already running for the coin");
         }
@@ -1318,6 +1324,29 @@ std::shared_ptr<AnyMap> HybridNitroBSX::rescanDeposits(const std::string &coin,
             throw std::runtime_error("The coin has no native wallet to scan");
         }
         rvo->setString("result", "success");
+    });
+}
+
+std::shared_ptr<AnyMap> HybridNitroBSX::stopDepositScan(const std::string &coin)
+{
+    return guarded("stopDepositScan", [&](const std::shared_ptr<AnyMap> &rvo) {
+        const int coin_type = coinTypeFromTicker(coin.c_str());
+        if (coin_type == 0) {
+            throw std::runtime_error(strprintf("Unknown coin ticker: '%s'", coin));
+        }
+        int64_t stopped_at{-1};
+        const int rv = BSXModule::stopDepositScan(stopped_at, coin_type);
+        if (2 == rv) {
+            throw std::runtime_error("No deposit scan is running for the coin");
+        }
+        if (3 == rv) {
+            throw std::runtime_error("Only a Monero deposit scan can be stopped");
+        }
+        if (0 != rv) {
+            throw std::runtime_error("Stopping the deposit scan failed");
+        }
+        rvo->setString("result", "success");
+        rvo->setInt64("stopped_at", stopped_at);
     });
 }
 

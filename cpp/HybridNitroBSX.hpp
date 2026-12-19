@@ -129,7 +129,9 @@ class HybridNitroBSX : public HybridNitroBSXSpec, public bsx::BSXModule {
                                                     const std::string &address) override;
     std::shared_ptr<AnyMap> rescueDeposit(const std::string &deposit_id_hex) override;
     std::shared_ptr<AnyMap> rescanDeposits(const std::string &coin,
-                                           const std::optional<std::string> &from_date) override;
+                                           const std::optional<std::string> &from_date,
+                                           std::optional<double> from_height) override;
+    std::shared_ptr<AnyMap> stopDepositScan(const std::string &coin) override;
     std::shared_ptr<AnyMap> requestSwapRecovery() override;
     std::shared_ptr<AnyMap> clearFailedBlocks(const std::string &coin) override;
     std::shared_ptr<AnyMap> resetState() override;

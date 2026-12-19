@@ -124,7 +124,8 @@ namespace margelo::nitro::nitrobsx {
       virtual std::shared_ptr<AnyMap> cancelDeposit(const std::string& deposit_id_hex) = 0;
       virtual std::shared_ptr<AnyMap> setDepositRefundAddress(const std::string& deposit_id_hex, const std::string& address) = 0;
       virtual std::shared_ptr<AnyMap> rescueDeposit(const std::string& deposit_id_hex) = 0;
-      virtual std::shared_ptr<AnyMap> rescanDeposits(const std::string& coin, const std::optional<std::string>& from_date) = 0;
+      virtual std::shared_ptr<AnyMap> rescanDeposits(const std::string& coin, const std::optional<std::string>& from_date, std::optional<double> from_height) = 0;
+      virtual std::shared_ptr<AnyMap> stopDepositScan(const std::string& coin) = 0;
       virtual std::shared_ptr<AnyMap> requestSwapRecovery() = 0;
       virtual std::shared_ptr<AnyMap> clearFailedBlocks(const std::string& coin) = 0;
       virtual std::shared_ptr<Promise<std::shared_ptr<AnyMap>>> requestSwap(const std::shared_ptr<AnyMap>& data) = 0;

@@ -188,8 +188,9 @@ export default {
     hybrid.setDepositRefundAddress(deposit_id_hex, address),
   rescueDeposit: (deposit_id_hex: string) =>
     hybrid.rescueDeposit(deposit_id_hex),
-  rescanDeposits: (coin: string, from_date?: string) =>
-    hybrid.rescanDeposits(coin, from_date),
+  rescanDeposits: (coin: string, from_date?: string, from_height?: number) =>
+    hybrid.rescanDeposits(coin, from_date, from_height),
+  stopDepositScan: (coin: string) => hybrid.stopDepositScan(coin),
   requestSwapRecovery: () => hybrid.requestSwapRecovery(),
   clearFailedBlocks: (coin: string) => hybrid.clearFailedBlocks(coin),
   /**

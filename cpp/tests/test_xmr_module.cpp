@@ -3854,6 +3854,173 @@ MunitResult test_xmr_module_restore_scan_resumes(const MunitParameter params[], 
     return MUNIT_OK;
 }
 
+MunitResult test_xmr_module_restore_scan_stops(const MunitParameter params[], void *data)
+{
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet miner = testWallet(ci), user = testWallet(ci);
+    auto fake = std::make_shared<FakeChain>(ci, miner, 0);
+    for (int i = 0; i < 12; ++i) {
+        fake->addBlock();
+    }
+    FakeDaemon daemon(fake);
+    const std::string dir = "/tmp/mbsx_unittests_xmr_restore_scan_stops";
+    const std::string birthday = bsx::unix_to_iso_date((time_t)testBlock(miner, 0, {}).timestamp);
+    std::string refund;
+    munit_assert_int(0, ==, ci.encodeAddress(refund, user.std_dest));
+    bsx::BSXModule m;
+    initialiseXmrModule(m, dir, {daemon.m_server.url()}, nlohmann::json::object(), birthday,
+                        {{bsx::Coins::XMR, refund}});
+    tuneChain(m);
+    int64_t now = 1000;
+    const auto pump = [&](bsx::BSXModule &module, const std::function<bool()> &done) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (std::chrono::steady_clock::now() < deadline) {
+            pumpChain(module, now);
+            depositScans(module);
+            depositPass(module);
+            if (done()) {
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return false;
+    };
+    const auto pay = [&](uint32_t index) {
+        return fake->addBlock({sendTx({toDest(depositKey(m, index).script, 100000000000)}, false)});
+    };
+    const auto rows = [&](bsx::BSXModule &module, uint32_t index) NO_THREAD_SAFETY_ANALYSIS {
+        const std::vector<unsigned char> deposit_id = depositKey(module, index).key_id;
+        std::vector<bsx::DepositInfo> deposits;
+        BSX_SCOPED_LOCK lock(module.m_mtx_db);
+        munit_assert_int(0, ==, module.openDB());
+        munit_assert_int(
+            0, ==, module.loadDeposits(deposits, {bsx::FilterData("deposit_id", deposit_id)}));
+        munit_assert_int(0, ==, module.closeDB());
+        return deposits.size();
+    };
+    const auto xmrInfo = [](bsx::BSXModule &module) {
+        nlohmann::json info;
+        munit_assert_int(0, ==, module.getInfo(info));
+        for (const auto &[ticker, coin] : info["coins"].items()) {
+            if (bsx::to_lower(ticker) == "xmr") {
+                return coin;
+            }
+        }
+        return nlohmann::json();
+    };
+    pay(3);
+    constexpr uint64_t stall = 200;
+    while (fake->addBlock() < stall + 10) {
+    }
+    pay(5);
+    while (fake->addBlock() < 230) {
+    }
+
+    fake->m_blocks_bin_below = stall;
+    munit_assert_true(pump(m, [&] { return scannedHeight(m) == (int64_t)stall - 1; }));
+    munit_assert_true(depositScanRunning(m));
+    int64_t stopped_at{0};
+    munit_assert_int(3, ==, m.stopDepositScan(stopped_at, bsx::Coins::LTC));
+    munit_assert_int(0, ==, m.stopDepositScan(stopped_at, bsx::Coins::XMR));
+    munit_assert_int64(stopped_at, ==,
+                       (int64_t)stall - 1 - bsx::BSXModule::VIEW_KEY_SCAN_RESUME_MARGIN);
+    munit_assert_false(depositScanRunning(m));
+    munit_assert_true(savedRestoreScan(m).is_null());
+    munit_assert_int(2, ==, m.stopDepositScan(stopped_at, bsx::Coins::XMR));
+    nlohmann::json coin = xmrInfo(m);
+    munit_assert_false(coin.contains("deposit_scan"));
+    munit_assert_int64(coin["deposit_scan_stopped_at"].get<int64_t>(), ==,
+                       (int64_t)stall - 1 - bsx::BSXModule::VIEW_KEY_SCAN_RESUME_MARGIN);
+    m.finalise();
+
+    // Started again, the stopped scan stays stopped
+    fake->m_blocks_bin_below = UINT64_MAX;
+    bsx::BSXModule restarted;
+    restarted.setDataDir(dir);
+    restarted.setDataChainType(bsx::ChainParams::REGTEST);
+    restarted.m_bridge_enabled = false;
+    munit_assert_int(0, ==, restarted.initialise(/* start_thread */ false));
+    tuneChain(restarted);
+    for (int i = 0; i < 20; ++i) {
+        pumpChain(restarted, now);
+        depositScans(restarted);
+    }
+    munit_assert_false(depositScanRunning(restarted));
+    stopped_at = xmrInfo(restarted)["deposit_scan_stopped_at"].get<int64_t>();
+
+    // From the stopped height it finds the later payment, not the one below it
+    munit_assert_int(0, ==, restarted.rescanDepositChain(bsx::Coins::XMR, stopped_at));
+    munit_assert_false(xmrInfo(restarted).contains("deposit_scan_stopped_at"));
+    munit_assert_true(pump(restarted, [&] { return !depositScanRunning(restarted); }));
+    munit_assert_size(rows(restarted, 5), ==, 1);
+    munit_assert_size(rows(restarted, 3), ==, 0);
+    restarted.finalise();
+    return MUNIT_OK;
+}
+
+MunitResult test_xmr_module_restore_scan_floor(const MunitParameter params[], void *data)
+{
+    const std::string dir = "/tmp/mbsx_unittests_xmr_restore_scan_floor";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream f(dir + "/config.json");
+        f << nlohmann::json(
+                 {{"chain", "mainnet"},
+                  {"client", "test"},
+                  {"coins",
+                   {{"xmr", {{"enabled", true}, {"monerod", {{{"url", "http://127.0.0.1:1"}}}}}}}}})
+                 .dump();
+    }
+    writeGlueKey(dir);
+    bsx::BSXModule m;
+    m.setDataDir(dir);
+    m.setDataChainType(bsx::ChainParams::MAINNET);
+    m.m_bridge_enabled = false;
+    bsx::ExtKey main_key(m);
+    unsigned char seed[32], serialised[bsx::ExtKey::SERIALISED_SIZE];
+    munit_assert_int(0, ==, bsx::get_strong_random_bytes(seed, sizeof(seed)));
+    munit_assert_int(0, ==, main_key.setSeed(seed, sizeof(seed)));
+    munit_assert_int(0, ==, main_key.encodeV(serialised));
+    munit_assert_int(0, ==, m.setMainExtkey(serialised));
+    munit_assert_int(0, ==, m.setRestoreBirthday("2024-03-01"));
+    munit_assert_int(0, ==, m.initialise(/* start_thread */ false));
+
+    const auto scan = [&] {
+        nlohmann::json info;
+        munit_assert_int(0, ==, m.getInfo(info));
+        for (const auto &[ticker, coin] : info["coins"].items()) {
+            if (bsx::to_lower(ticker) == "xmr") {
+                return coin.value("deposit_scan", nlohmann::json());
+            }
+        }
+        return nlohmann::json();
+    };
+    const auto stop = [&] {
+        int64_t stopped_at{0};
+        munit_assert_int(0, ==, m.stopDepositScan(stopped_at, bsx::Coins::XMR));
+        munit_assert_int64(stopped_at, ==, -1);
+    };
+    depositScans(m);
+    munit_assert_true(scan()["from_date"] == "2026-11-18");
+    stop();
+
+    munit_assert_int(0, ==, m.rescanDepositChain(bsx::Coins::XMR, -1, "2025-06-01"));
+    munit_assert_true(scan()["from_date"] == "2026-11-18");
+    stop();
+
+    munit_assert_int(0, ==, m.rescanDepositChain(bsx::Coins::XMR, -1, "2026-12-01"));
+    munit_assert_true(scan()["from_date"] == "2026-12-01");
+    stop();
+
+    munit_assert_int(0, ==, m.rescanDepositChain(bsx::Coins::XMR, 1234));
+    munit_assert_false(scan().contains("from_date"));
+    munit_assert_int64(scan()["from_height"].get<int64_t>(), ==, 1234);
+    m.finalise();
+    return MUNIT_OK;
+}
+
 MunitResult test_xmr_module_restore_scan_catches_up(const MunitParameter params[], void *data)
 {
     bsx::BSXContext context;
@@ -4823,6 +4990,10 @@ static MunitTest tests[] = {
     {(char *)"xmr_module_restore_scan", test_xmr_module_restore_scan, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_module_restore_scan_resumes", test_xmr_module_restore_scan_resumes, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"xmr_module_restore_scan_stops", test_xmr_module_restore_scan_stops, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"xmr_module_restore_scan_floor", test_xmr_module_restore_scan_floor, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_module_restore_scan_catches_up", test_xmr_module_restore_scan_catches_up, NULL,
      NULL, MUNIT_TEST_OPTION_NONE, NULL},

@@ -80,7 +80,8 @@ declare const _default: {
     cancelDeposit: (deposit_id_hex: string) => import("react-native-nitro-modules").AnyMap;
     setDepositRefundAddress: (deposit_id_hex: string, address: string) => import("react-native-nitro-modules").AnyMap;
     rescueDeposit: (deposit_id_hex: string) => import("react-native-nitro-modules").AnyMap;
-    rescanDeposits: (coin: string, from_date?: string) => import("react-native-nitro-modules").AnyMap;
+    rescanDeposits: (coin: string, from_date?: string, from_height?: number) => import("react-native-nitro-modules").AnyMap;
+    stopDepositScan: (coin: string) => import("react-native-nitro-modules").AnyMap;
     requestSwapRecovery: () => import("react-native-nitro-modules").AnyMap;
     clearFailedBlocks: (coin: string) => import("react-native-nitro-modules").AnyMap;
     /**

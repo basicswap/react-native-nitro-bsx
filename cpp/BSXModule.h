@@ -772,6 +772,9 @@ class BSXModule : public BSXContext, public BSXDB {
     static constexpr int UPDATE_MIN_GAP_MS{100};
     // Blocks a view-key restore scan moves on between saves
     static constexpr int64_t DEPOSIT_SCAN_SAVE_BLOCKS{100};
+    // 2026-11-18 00:00 UTC: no mainnet deposit or wallet output is older, whatever a birthday says
+    static constexpr int64_t MAINNET_SCAN_FLOOR{1794960000};
+    int64_t scanFromTime(int coin_type, int64_t from_time) const;
     int startDepositScans() REQUIRES(m_mtx_swap_state, m_mtx_db);
     int checkDepositScans(int64_t now) REQUIRES(m_mtx_swap_state, m_mtx_db);
     void checkViewKeyDepositScans(int64_t now) REQUIRES(m_mtx_swap_state, m_mtx_db);
@@ -789,6 +792,9 @@ class BSXModule : public BSXContext, public BSXDB {
     int clearFailedBlocks(int coin_type) LOCKS_EXCLUDED(m_mtx_db);
     int rescanDepositChain(int coin_type, int64_t from_height = -1,
                            const std::string &from_date = "")
+        LOCKS_EXCLUDED(m_mtx_swap_state, m_mtx_db);
+    // 2 when none runs, 3 if not a view-key chain; stopped_at is -1 before its start is known
+    int stopDepositScan(int64_t &stopped_at, int coin_type)
         LOCKS_EXCLUDED(m_mtx_swap_state, m_mtx_db);
 
     static constexpr int64_t DEPOSIT_VALID_SECONDS{60 * 60};
@@ -1454,6 +1460,7 @@ class BSXModule : public BSXContext, public BSXDB {
     std::map<std::vector<unsigned char>, int64_t> m_swap_since GUARDED_BY(m_mtx_swap_state);
     std::vector<std::unique_ptr<WatchedTxn>> m_watched_txns GUARDED_BY(m_mtx_swap_state);
     std::vector<DepositScan> m_deposit_scans GUARDED_BY(m_mtx_swap_state);
+    std::map<int, int64_t> m_deposit_scans_stopped GUARDED_BY(m_mtx_swap_state);
     std::vector<DepositWatch> m_deposit_watches GUARDED_BY(m_mtx_swap_state);
     int64_t m_deposit_broadcasts GUARDED_BY(m_mtx_swap_state){0};
     bool m_deposit_scans_started GUARDED_BY(m_mtx_swap_state){false};

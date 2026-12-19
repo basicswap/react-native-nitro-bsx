@@ -277,8 +277,14 @@ export interface NitroBSX extends HybridObject<{ ios: "c++"; android: "c++" }> {
   setDepositRefundAddress(deposit_id_hex: string, address: string): AnyMap;
   /** Sweeps the listed coins to the refund address on the server's heights, unproven. */
   rescueDeposit(deposit_id_hex: string): AnyMap;
-  /** Refused while the coin's scan runs; from_date, a UTC "yyyy-mm-dd", is needed for XMR. */
-  rescanDeposits(coin: string, from_date?: string): AnyMap;
+  /** Refused while the coin's scan runs; XMR needs from_height or from_date, a UTC "yyyy-mm-dd". */
+  rescanDeposits(
+    coin: string,
+    from_date?: string,
+    from_height?: number
+  ): AnyMap;
+  /** XMR only; stopped_at is where a rescan can pick up, -1 before the scan found its start. */
+  stopDepositScan(coin: string): AnyMap;
   /** Asks the glue for this app's open swaps again; a restored app asks once by itself. */
   requestSwapRecovery(): AnyMap;
   /** Lets blocks refused for a fault in the block itself become best again, and verifies them anew. */

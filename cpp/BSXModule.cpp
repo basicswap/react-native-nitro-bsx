@@ -1031,6 +1031,7 @@ int BSXModule::finalise()
         BSX_SCOPED_LOCK lock(m_mtx_swap_state);
         m_bridge->finalise();
         m_deposit_scans.clear();
+        m_deposit_scans_stopped.clear();
         m_deposit_scans_started = false;
         m_deposit_watches.clear();
     }
@@ -7181,6 +7182,10 @@ int BSXModule::getInfo(nlohmann::json &ji)
                     depositScanInfo(j_coin["deposit_scan"], scan, ci->viewKeyChain());
                 }
             }
+            if (const auto it = m_deposit_scans_stopped.find(ci->coinType());
+                it != m_deposit_scans_stopped.end()) {
+                j_coin["deposit_scan_stopped_at"] = it->second;
+            }
         }
         {
             BSX_SCOPED_LOCK lock(m_mtx_db);
@@ -8973,6 +8978,7 @@ int BSXModule::resetState(nlohmann::json &jr)
         m_watched_txns.clear();
         forgetViewKeyWatches();
         m_deposit_scans.clear();
+        m_deposit_scans_stopped.clear();
         m_deposit_scans_started = false;
         m_deposit_watches.clear();
         m_merkle_mismatches.clear();
@@ -9043,9 +9049,25 @@ static std::string depositScanStateKey(int coin_type)
     return strprintf("deposit_scan_state_%d", coin_type);
 }
 
+static std::string depositScanStoppedKey(int coin_type)
+{
+    return strprintf("deposit_scan_stopped_%d", coin_type);
+}
+
 static std::string depositSpentKey(int coin_type)
 {
     return strprintf("deposit_spent_%d", coin_type);
+}
+
+int64_t BSXModule::scanFromTime(int coin_type, int64_t from_time) const
+{
+    if (m_settings.m_chain_type != ChainParams::MAINNET || from_time <= 0 ||
+        from_time >= MAINNET_SCAN_FLOOR) {
+        return from_time;
+    }
+    LOGI("%s scan starts at %s, not %s", Coins::to_str(coin_type),
+         unix_to_iso_date(MAINNET_SCAN_FLOOR).c_str(), unix_to_iso_date(from_time).c_str());
+    return MAINNET_SCAN_FLOOR;
 }
 
 int BSXModule::startDepositScans()
@@ -9072,7 +9094,12 @@ int BSXModule::startDepositScans()
     std::set<int> resume_only;
     {
         BSX_SCOPED_LOCK lock(m_mtx_view_key_chains);
+        m_deposit_scans_stopped.clear();
         for (const auto &[coin_type, chain] : m_view_key_chains) {
+            int64_t stopped_at{-1};
+            if (0 == getKVInt(depositScanStoppedKey(coin_type), stopped_at)) {
+                m_deposit_scans_stopped[coin_type] = stopped_at;
+            }
             std::string saved;
             if (!from_times.count(coin_type) &&
                 0 == getKVString(depositScanStateKey(coin_type), saved)) {
@@ -9097,7 +9124,7 @@ int BSXModule::startDepositScans()
         }
         DepositScan scan;
         scan.m_coin_type = coin_type;
-        scan.m_from_time = from_time;
+        scan.m_from_time = scanFromTime(coin_type, from_time);
         if (0 != loadKeyBirthday(scan.m_since)) {
             LOGE("startDepositScans: reading the key's birthday failed");
         }
@@ -9242,6 +9269,9 @@ void BSXModule::depositScanInfo(nlohmann::json &j, const DepositScan &scan, bool
             : "scanning";
     j["state"] = state;
     j["rescan"] = scan.m_rescan;
+    if (scan.m_from_height < 0 && scan.m_from_time >= 0) {
+        j["from_date"] = unix_to_iso_date(scan.m_from_time);
+    }
     j["from_height"] = scan.m_pass_from >= 0 ? scan.m_pass_from : scan.m_from_height;
     j["to_height"] = scan.m_pass_to;
     j["next_index"] = scan.m_next_index;
@@ -9311,7 +9341,7 @@ int BSXModule::rescanDepositChain(int coin_type, int64_t from_height, const std:
     DepositScan scan;
     scan.m_coin_type = coin_type;
     scan.m_from_height = view_key ? from_height : -1;
-    scan.m_from_time = view_key && from_height < 0 ? from_time : -1;
+    scan.m_from_time = view_key && from_height < 0 ? scanFromTime(coin_type, from_time) : -1;
     scan.m_since = from_time;
     if (from_time <= 0) {
         openDB();
@@ -9327,15 +9357,70 @@ int BSXModule::rescanDepositChain(int coin_type, int64_t from_height, const std:
     }
     if (view_key ? !scan.m_save_due : !scan.m_saved_state.empty()) {
         openDB();
-        const int rv = deleteKVInt(depositScanKey(coin_type));
+        int rv = deleteKVInt(depositScanKey(coin_type));
+        if (rv == 0 && view_key) {
+            rv = deleteKVInt(depositScanStoppedKey(coin_type));
+        }
         closeDB();
         if (rv != 0) {
             LOGE("rescanDepositChain: clearing the %s scan record failed",
                  Coins::to_str(coin_type));
         }
     }
+    m_deposit_scans_stopped.erase(coin_type);
     m_deposit_scans.push_back(scan);
     LOGI("Rescanning the %s deposit chain", Coins::to_str(coin_type));
+    return 0;
+}
+
+int BSXModule::stopDepositScan(int64_t &stopped_at, int coin_type)
+{
+    stopped_at = -1;
+    BSX_SCOPED_LOCK2(m_mtx_swap_state, m_mtx_db);
+    auto c_i = ci(coin_type);
+    if (!c_i || !c_i->viewKeyChain()) {
+        return 3;
+    }
+    const auto it = std::find_if(
+        m_deposit_scans.begin(), m_deposit_scans.end(),
+        [coin_type](const DepositScan &scan) { return scan.m_coin_type == coin_type; });
+    if (it == m_deposit_scans.end()) {
+        return 2;
+    }
+    if (it->m_from_height >= 0) {
+        int64_t scanned{-1};
+        withViewKeyChain(coin_type, [&](ViewKeyChain &chain) {
+            scanned = chain.scannedHeight();
+            return 0;
+        });
+        stopped_at = std::max<int64_t>(it->m_from_height, scanned - VIEW_KEY_SCAN_RESUME_MARGIN);
+    }
+    openDB();
+    int rv = setKVInt(depositScanKey(coin_type), getTime());
+    if (rv == 0) {
+        rv = stopped_at >= 0 ? setKVInt(depositScanStoppedKey(coin_type), stopped_at)
+                             : deleteKVInt(depositScanStoppedKey(coin_type));
+    }
+    if (rv == 0) {
+        rv = deleteKVString(depositScanStateKey(coin_type));
+    }
+    closeDB();
+    if (rv != 0) {
+        LOGE("stopDepositScan: recording the stopped %s scan failed", c_i->coinTicker());
+        return 1;
+    }
+    forgetDepositScan(*it);
+    m_deposit_scans.erase(it);
+    withViewKeyChain(coin_type, [&](ViewKeyChain &chain) {
+        chain.releaseHold();
+        return 0;
+    });
+    if (stopped_at >= 0) {
+        m_deposit_scans_stopped[coin_type] = stopped_at;
+    } else {
+        m_deposit_scans_stopped.erase(coin_type);
+    }
+    LOGI("Stopped the %s deposit scan at height %" PRId64, c_i->coinTicker(), stopped_at);
     return 0;
 }
 
@@ -11229,6 +11314,7 @@ int BSXModule::checkXmrWallets(int64_t now)
                 restore_time = 0;
             }
             closeDB();
+            restore_time = scanFromTime(coin_type, restore_time);
             const int64_t watch_id = m_next_view_key_id++;
             const int64_t search_id = m_next_view_key_id++;
             wallet = std::make_shared<xmr::AccountWallet>(

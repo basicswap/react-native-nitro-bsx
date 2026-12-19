@@ -81,6 +81,7 @@ namespace margelo::nitro::nitrobsx {
       prototype.registerHybridMethod("setDepositRefundAddress", &HybridNitroBSXSpec::setDepositRefundAddress);
       prototype.registerHybridMethod("rescueDeposit", &HybridNitroBSXSpec::rescueDeposit);
       prototype.registerHybridMethod("rescanDeposits", &HybridNitroBSXSpec::rescanDeposits);
+      prototype.registerHybridMethod("stopDepositScan", &HybridNitroBSXSpec::stopDepositScan);
       prototype.registerHybridMethod("requestSwapRecovery", &HybridNitroBSXSpec::requestSwapRecovery);
       prototype.registerHybridMethod("clearFailedBlocks", &HybridNitroBSXSpec::clearFailedBlocks);
       prototype.registerHybridMethod("requestSwap", &HybridNitroBSXSpec::requestSwap);
