@@ -139,6 +139,7 @@ set(cpp_source_files
     smsg.cpp
     smsg_pow.cpp
     support/cleanse.cpp
+    support/locked_secret.cpp
     support/lockedpool.cpp
     uint256.cpp
     util/base58.cpp

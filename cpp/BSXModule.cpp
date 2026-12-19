@@ -193,7 +193,7 @@ static int requireServerIdentity(bool required, int chain_type, const std::strin
     return 0;
 }
 
-BSXModule::BSXModule() : m_main_key(*this)
+BSXModule::BSXModule()
 {
     // Built before the module completes, so a static module is destroyed before the pool it frees into
     LockedPoolManager::Instance();
@@ -858,7 +858,7 @@ int BSXModule::initialiseModule(bool start_thread)
         LOGE("Bridge pubkey is not set");
         return 1;
     }
-    if (m_key.size() != 32) {
+    if (!m_key) {
         LOGE("Identity key is not set");
         return 1;
     }
@@ -1047,10 +1047,8 @@ int BSXModule::finalise()
         secure_bytes().swap(m_db_key);
     }
     clearCoinRegistries();
-    memory_cleanse(m_key.data(), m_key.size());
-    m_key.clear();
-    memory_cleanse(m_wrap_key.data(), m_wrap_key.size());
-    m_wrap_key.clear();
+    m_key.reset();
+    m_wrap_key.reset();
     memory_cleanse(m_main_key_password.data(), m_main_key_password.size());
     m_main_key_password.clear();
     memory_cleanse(m_restore_mnemonic.data(), m_restore_mnemonic.size());
@@ -1062,7 +1060,7 @@ int BSXModule::finalise()
     memory_cleanse(m_mnemonic_passphrase.data(), m_mnemonic_passphrase.size());
     SecureString().swap(m_mnemonic_passphrase);
     m_store_passphrase = false;
-    m_main_key.clear();
+    m_main_key.reset();
     m_have_main_key = false;
     return 0;
 }
@@ -2010,7 +2008,7 @@ int BSXModule::setWalletAccountKey(std::shared_ptr<BaseWallet> wallet)
     }
     ExtKey account(*this);
     const std::string path = strprintf("44h/%uh/0h", ci_wallet->slip44());
-    if (0 != m_main_key.derivePath(account, path) || 0 != wallet->setAccountKey(account)) {
+    if (0 != m_main_key->derivePath(account, path) || 0 != wallet->setAccountKey(account)) {
         LOGE("setWalletAccountKey: failed to derive account for coin %d", wallet->coinType());
         return 1;
     }
@@ -2019,8 +2017,8 @@ int BSXModule::setWalletAccountKey(std::shared_ptr<BaseWallet> wallet)
         return 0;
     }
     ExtKey chain_account(*this);
-    if (0 != m_main_key.derivePath(chain_account,
-                                   strprintf("%uh/%uh/0h", purpose, ci_wallet->slip44())) ||
+    if (0 != m_main_key->derivePath(chain_account,
+                                    strprintf("%uh/%uh/0h", purpose, ci_wallet->slip44())) ||
         0 != std::static_pointer_cast<AccountWallet>(wallet)->setChainAccountKey(chain_account)) {
         LOGE("setWalletAccountKey: failed to derive the chain account for coin %d",
              wallet->coinType());
@@ -2043,7 +2041,7 @@ int BSXModule::setMainExtkey(const unsigned char *data)
         LOGE("setMainExtkey: a public extkey cannot derive the hardened tree.");
         return 1;
     }
-    m_main_key = main_key;
+    m_main_key.emplace(main_key);
     m_have_main_key = true;
 
     // Wallets built before the key arrives get their account here; those added
@@ -2056,20 +2054,20 @@ int BSXModule::setMainExtkey(const unsigned char *data)
 
     ExtKey wrap_key(*this);
     const std::string wrap_path = strprintf("44445555h/2h/%dh", m_settings.m_app_type);
-    if (0 != m_main_key.derivePath(wrap_key, wrap_path) || !wrap_key.haveKey()) {
+    if (0 != m_main_key->derivePath(wrap_key, wrap_path) || !wrap_key.haveKey()) {
         LOGE("setMainExtkey: failed to derive the key wrapping key.");
         return 1;
     }
-    m_wrap_key.assign(wrap_key.key(), wrap_key.key() + sealed_key::WRAP_KEY_LEN);
+    memcpy(m_wrap_key.emplace().data(), wrap_key.key(), sealed_key::WRAP_KEY_LEN);
 
     ExtKey identity_key(*this);
     const std::string identity_path =
         strprintf("44445556h/1h/%dh/%dh/%d", m_settings.m_app_type, m_identity, m_identity_key_num);
-    if (0 != m_main_key.derivePath(identity_key, identity_path) || !identity_key.haveKey()) {
+    if (0 != m_main_key->derivePath(identity_key, identity_path) || !identity_key.haveKey()) {
         LOGE("setMainExtkey: failed to derive identity key.");
         return 1;
     }
-    m_key.assign(identity_key.key(), identity_key.key() + 32);
+    memcpy(m_key.emplace().data(), identity_key.key(), 32);
     return 0;
 }
 
@@ -2087,24 +2085,25 @@ static std::vector<unsigned char> swap_key_aad(const std::vector<unsigned char> 
 int BSXModule::sealSwapKey(std::vector<unsigned char> &out, std::span<const unsigned char> key,
                            const std::vector<unsigned char> &swap_id, int key_type)
 {
-    if (m_wrap_key.size() != sealed_key::WRAP_KEY_LEN) {
+    if (!m_wrap_key) {
         LOGE("sealSwapKey: no wrapping key.");
         return 1;
     }
     const std::vector<unsigned char> aad = swap_key_aad(swap_id, key_type);
-    return sealed_key::seal(out, m_wrap_key.data(), key.data(), key.size(), aad.data(), aad.size());
+    return sealed_key::seal(out, m_wrap_key->data(), key.data(), key.size(), aad.data(),
+                            aad.size());
 }
 
 int BSXModule::unsealSwapKey(secure_bytes &out, const std::vector<unsigned char> &sealed,
                              const std::vector<unsigned char> &swap_id, int key_type)
 {
-    if (m_wrap_key.size() != sealed_key::WRAP_KEY_LEN) {
+    if (!m_wrap_key) {
         LOGE("unsealSwapKey: no wrapping key.");
         return 1;
     }
     const std::vector<unsigned char> aad = swap_key_aad(swap_id, key_type);
     secure_bytes plain;
-    int rv = sealed_key::unseal(plain, m_wrap_key.data(), sealed, aad.data(), aad.size());
+    int rv = sealed_key::unseal(plain, m_wrap_key->data(), sealed, aad.data(), aad.size());
     if (rv != 0) {
         return rv;
     }
@@ -2114,10 +2113,10 @@ int BSXModule::unsealSwapKey(secure_bytes &out, const std::vector<unsigned char>
 
 int BSXModule::getIdentityPubkey(std::vector<unsigned char> &out)
 {
-    if (m_key.size() != 32) {
+    if (!m_key) {
         return 1;
     }
-    return getPubkey(out, m_key);
+    return getPubkey(out, *m_key);
 }
 
 int BSXModule::setMainKeyPassword(const std::string &password)
@@ -2876,7 +2875,7 @@ int BSXModule::getWalletlessSwapKey(secure_bytes &key, std::vector<unsigned char
     auto c_i = ci(coin_type);
     ExtKey base(*this);
     if (!c_i || !m_have_main_key ||
-        0 != m_main_key.derivePath(base, strprintf("44h/%uh/0h", c_i->slip44()))) {
+        0 != m_main_key->derivePath(base, strprintf("44h/%uh/0h", c_i->slip44()))) {
         LOGE("getWalletlessSwapKey: no account for coin %d", coin_type);
         return 1;
     }
@@ -5880,7 +5879,7 @@ int BSXModule::requestSwap(SwapOptions &swap_options, SwapRequestReturn &srr)
     std::vector<unsigned char> vec_message, smsg_msg;
     vec_message.push_back(sr.messageType());
     sr.to_bytes(vec_message, true);
-    rv = smsg::encrypt(smsg_msg, m_key, m_settings.m_bridge_pubkey, vec_message, this,
+    rv = smsg::encrypt(smsg_msg, identityKey(), m_settings.m_bridge_pubkey, vec_message, this,
                        &encrypt_options);
     if (rv != 0) {
         srr.m_str_error = "sendMessage failed to encrypt message";
@@ -11967,7 +11966,7 @@ int BSXModule::viewKeyDepositWallet(secure_bytes &spend_key, secure_bytes &view_
     auto c_i = ci(coin_type);
     ExtKey child(*this);
     if (!c_i || !m_have_main_key ||
-        0 != m_main_key.derivePath(child, strprintf("44h/%uh/0h", c_i->slip44())) ||
+        0 != m_main_key->derivePath(child, strprintf("44h/%uh/0h", c_i->slip44())) ||
         0 != child.derive(child, NativeWallet::DEPOSIT_KEY_PATH_MARKER) ||
         0 != child.derive(child, index)) {
         LOGE("viewKeyDepositWallet: no account for coin %d", coin_type);
@@ -11989,7 +11988,7 @@ int BSXModule::viewKeyWalletKeys(secure_bytes &spend_key, secure_bytes &view_key
     auto c_i = ci(coin_type);
     ExtKey child(*this);
     if (!c_i || !c_i->viewKeyChain() || !m_have_main_key ||
-        0 != m_main_key.derivePath(child, viewKeyWalletPath(*c_i, wallet_index))) {
+        0 != m_main_key->derivePath(child, viewKeyWalletPath(*c_i, wallet_index))) {
         LOGE("viewKeyWalletKeys: no wallet %u for coin %d", wallet_index, coin_type);
         return 1;
     }
@@ -19775,7 +19774,7 @@ int BSXModule::encryptToGlue(std::vector<unsigned char> &smsg_msg,
     bsx::smsg::EncryptOptions encrypt_options;
     encrypt_options.timestamp = timestamp;
     encrypt_options.difficulty_target = 0x2100ffff;
-    return smsg::encrypt(smsg_msg, m_key, m_settings.m_bridge_pubkey, payload, this,
+    return smsg::encrypt(smsg_msg, identityKey(), m_settings.m_bridge_pubkey, payload, this,
                          &encrypt_options);
 }
 
@@ -19825,7 +19824,7 @@ int BSXModule::decodeGlueMessage(std::vector<unsigned char> &msg_id,
                                  const std::vector<unsigned char> &encoded_data, bool check_expiry)
 {
     std::vector<unsigned char> pk_from;
-    int rv = smsg::decrypt(data, pk_from, m_key, encoded_data, this);
+    int rv = smsg::decrypt(data, pk_from, identityKey(), encoded_data, this);
     if (rv != 0) {
         LOGE("BSXModule::processMessage decrypt failed.");
         return 1;

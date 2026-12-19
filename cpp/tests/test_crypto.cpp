@@ -7,9 +7,11 @@
 #include "BSXContext.h"
 #include "crypto/merkle.h"
 #include "crypto/util.h"
+#include "support/locked_secret.h"
 #include "util/int.h"
 #include "util/log.h"
 #include "util/str.h"
+#include <array>
 #include <cstring>
 #include <secp256k1.h>
 #include <stdio.h>
@@ -144,9 +146,47 @@ MunitResult test_merkle_branch(const MunitParameter params[], void *data)
     return MUNIT_OK;
 }
 
+MunitResult test_locked_secret(const MunitParameter params[], void *data)
+{
+    bsx::LockedSecret<std::array<unsigned char, 32>> secret;
+    munit_assert(!secret);
+
+    auto &held = secret.emplace();
+    munit_assert(!!secret);
+    for (const unsigned char byte : held) {
+        munit_assert(byte == 0);
+    }
+    memset(held.data(), 0xab, held.size());
+    munit_assert((*secret)[31] == 0xab);
+
+    secret.emplace()[0] = 1;
+    munit_assert((*secret)[0] == 1);
+    munit_assert((*secret)[31] == 0);
+
+    secret.reset();
+    munit_assert(!secret);
+    secret.reset();
+
+    static int destroyed = 0;
+    struct Counted {
+        ~Counted() { destroyed++; }
+        unsigned char m_bytes[64]{};
+    };
+    {
+        bsx::LockedSecret<Counted> counted;
+        counted.emplace();
+        counted.emplace();
+        munit_assert(destroyed == 1);
+    }
+    munit_assert(destroyed == 2);
+
+    return MUNIT_OK;
+}
+
 static MunitTest tests[] = {
     {(char *)"crypto", test_crypto, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"merkle_branch", test_merkle_branch, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"locked_secret", test_locked_secret, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {NULL, NULL, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL}};
 
 extern "C" const MunitTest *get_crypto_tests() { return tests; }

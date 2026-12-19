@@ -15,6 +15,7 @@
 #include "network/bridge.h"
 #include "node_client.h"
 #include "support/allocators/secure.h"
+#include "support/locked_secret.h"
 #include "util/mutex.h"
 #include "view_key_chain.h"
 #include "wallet/base_wallet.h"
@@ -1438,15 +1439,18 @@ class BSXModule : public BSXContext, public BSXDB {
     };
     std::map<int64_t, ViewKeySwap> m_view_key_swaps GUARDED_BY(m_mtx_swap_state);
     int64_t m_next_view_key_id GUARDED_BY(m_mtx_swap_state){1};
-    std::vector<unsigned char> m_key;
+    LockedSecret<std::array<unsigned char, 32>> m_key;
+    // Empty until the main key is set
+    std::span<const unsigned char> identityKey() const
+    {
+        return m_key ? std::span<const unsigned char>(*m_key) : std::span<const unsigned char>();
+    }
     int m_identity{0};
     int m_identity_key_num{0};
     // Seals the key material HD cannot cover. Derived from the main seed, so it
-    // needs no storage of its own and returns on every start.  A plain vector,
-    // not secure_bytes: a secure_allocator member of an object with static
-    // storage outlives the locked pool and faults cleansing itself at exit.
-    std::vector<unsigned char> m_wrap_key;
-    ExtKey m_main_key;
+    // needs no storage of its own and returns on every start.
+    LockedSecret<std::array<unsigned char, sealed_key::WRAP_KEY_LEN>> m_wrap_key;
+    LockedSecret<ExtKey> m_main_key;
     bool m_have_main_key{false};
     SecureString m_main_key_password;
     SecureString m_restore_mnemonic;
