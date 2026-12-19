@@ -6,6 +6,7 @@
 
 #include "coins/btc/chainparams.h"
 #include "coins/btc_base/interface.h"
+#include "coins/btc_base/psbt.h"
 
 namespace bsx {
 namespace btc {
@@ -20,6 +21,11 @@ class Interface : public btc_base::Interface {
     int coinType() const override { return Coins::BTC; };
     int txVersion() const override { return 2; };
     int witnessScaleFactor() const override { return 4; };
+    int makePsbt(std::vector<unsigned char> &out, const bsx::Transaction &tx,
+                 const std::map<int, bsx::SwapInput> &prevouts) const override
+    {
+        return btc_base::makePsbtV2(out, tx, prevouts);
+    }
     const char *coinTicker() const override { return "BTC"; }
     uint32_t mainnetSlip44() const override { return 0; }
     // Core 30 lowered the default minrelaytxfee to 100.

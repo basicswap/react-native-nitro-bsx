@@ -440,6 +440,54 @@ int append_block(std::vector<std::pair<int, std::shared_ptr<bsx::BlockHeader>>> 
     return 0;
 }
 
+// Pinned against independently generated vectors, since a wrong layout is only visible once the host
+// refuses to sign.
+static void checkMakePsbt(const bsx::CoinInterface &ci, const char *expected)
+{
+    auto tx = ci.getTransaction();
+    tx->setVersion(2);
+    tx->setLocktime(0);
+
+    std::map<int, bsx::SwapInput> prevouts;
+    bsx::SwapInput si;
+    si.m_outpoint = ci.getOutpoint();
+    memset(si.m_outpoint->txid_data(), 0x11, 32);
+    si.m_outpoint->setVout(3);
+    si.m_output = ci.getOutput();
+    si.m_output->setValue(500000);
+    munit_assert(0 == bsx::decode_hex(*si.m_output->script(),
+                                      "0014cccccccccccccccccccccccccccccccccccccccc"));
+    prevouts[0] = si;
+
+    auto txin = tx->makeInput();
+    munit_assert(0 == txin->setPrevout(si.m_outpoint.get()));
+    txin->setSequence(0xfffffffd);
+    tx->m_vin.push_back(std::move(txin));
+
+    const char *out_scripts[2] = {"0014aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                                  "0020bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                                  "bbbbbbbbbbbbbbbbbbbbbbbb"};
+    const int64_t out_values[2] = {1000, 200000};
+    for (int i = 0; i < 2; ++i) {
+        auto txout = tx->makeOutput();
+        txout->setValue(out_values[i]);
+        munit_assert(0 == bsx::decode_hex(*txout->script(), out_scripts[i]));
+        tx->m_vout.push_back(std::move(txout));
+    }
+
+    std::vector<unsigned char> psbt;
+    munit_assert(0 == ci.makePsbt(psbt, *tx, prevouts));
+    const std::string psbt_hex = bsx::hex_str(psbt);
+    munit_assert_string_equal(psbt_hex.c_str(), expected);
+
+    // A prevout that does not belong to the input it is keyed under would
+    // have the host sign for the wrong amount.
+    prevouts[0].m_outpoint->setVout(4);
+    munit_assert(0 != ci.makePsbt(psbt, *tx, prevouts));
+    prevouts.clear();
+    munit_assert(0 != ci.makePsbt(psbt, *tx, prevouts));
+}
+
 MunitResult test_coins_interface(const MunitParameter params[], void *data)
 {
     munit_assert(0 == module.addCi(bsx::Coins::LTC));
@@ -589,62 +637,22 @@ MunitResult test_coins_interface(const MunitParameter params[], void *data)
     munit_assert(0 == ci_from->amountFromString(av, "0.000000015", -1));
     munit_assert(av == 1);
 
-    // makePsbt: pinned against an independently generated vector, since a wrong
-    // layout is only visible once lnd refuses to sign.
-    {
-        auto ptx = ci_from->getTransaction();
-        ptx->setVersion(2);
-        ptx->setLocktime(0);
-
-        auto ptxin = ptx->makeInput();
-        auto *ptxinp = dynamic_cast<bsx::ltc::Input *>(ptxin.get());
-        munit_assert(ptxinp != nullptr);
-        memset(ptxinp->m_prevout.m_txid, 0x11, 32);
-        ptxinp->m_prevout.m_n = 3;
-        ptxinp->m_sequence = 0xfffffffd;
-        ptx->m_vin.push_back(std::move(ptxin));
-
-        const char *out_scripts[2] = {"0014aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                                      "0020bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-                                      "bbbbbbbbbbbbbbbbbbbbbbbb"};
-        const int64_t out_values[2] = {1000, 200000};
-        for (int i = 0; i < 2; ++i) {
-            auto ptxout = ptx->makeOutput();
-            ptxout->setValue(out_values[i]);
-            munit_assert(0 == bsx::decode_hex(*ptxout->script(), out_scripts[i]));
-            ptx->m_vout.push_back(std::move(ptxout));
-        }
-
-        std::map<int, bsx::SwapInput> psbt_prevouts;
-        bsx::SwapInput si;
-        si.m_outpoint = ci_from->getOutpoint();
-        memset(si.m_outpoint->txid_data(), 0x11, 32);
-        si.m_outpoint->setVout(3);
-        si.m_output = ci_from->getOutput();
-        si.m_output->setValue(500000);
-        munit_assert(0 == bsx::decode_hex(*si.m_output->script(),
-                                          "0014cccccccccccccccccccccccccccccccccccccccc"));
-        psbt_prevouts[0] = si;
-
-        std::vector<unsigned char> psbt;
-        munit_assert(0 == ci_from->makePsbt(psbt, *ptx, psbt_prevouts));
-        const std::string psbt_hex = bsx::hex_str(psbt);
-        munit_assert_string_equal(
-            psbt_hex.c_str(),
-            "70736274ff01fb04020000000102040200000001030400000000010401010105010201920100"
-            "00010e201111111111111111111111111111111111111111111111111111111111111111010f"
-            "0403000000011004fdffffff01011f20a1070000000000160014cccccccccccccccccccccccc"
-            "cccccccccccccccc0103040100000000010308e8030000000000000104160014aaaaaaaaaaaa"
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaa00010308400d0300000000000104220020bbbbbbbbbbbbbb"
-            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb00");
-
-        // A prevout that does not belong to the input it is keyed under would
-        // have the host sign for the wrong amount.
-        psbt_prevouts[0].m_outpoint->setVout(4);
-        munit_assert(0 != ci_from->makePsbt(psbt, *ptx, psbt_prevouts));
-        psbt_prevouts.clear();
-        munit_assert(0 != ci_from->makePsbt(psbt, *ptx, psbt_prevouts));
-    }
+    checkMakePsbt(*ci_from,
+                  "70736274ff01fb04020000000102040200000001030400000000010401010105010201920100"
+                  "00010e201111111111111111111111111111111111111111111111111111111111111111010f"
+                  "0403000000011004fdffffff01011f20a1070000000000160014cccccccccccccccccccccccc"
+                  "cccccccccccccccc0103040100000000010308e8030000000000000104160014aaaaaaaaaaaa"
+                  "aaaaaaaaaaaaaaaaaaaaaaaaaaaa00010308400d0300000000000104220020bbbbbbbbbbbbbb"
+                  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb00");
+    // The same packet without Litecoin's mweb kernel count
+    const bsx::btc::Interface ci_btc(nullptr, bsx::ChainParams::REGTEST);
+    checkMakePsbt(ci_btc,
+                  "70736274ff01fb04020000000102040200000001030400000000010401010105010200010e20"
+                  "1111111111111111111111111111111111111111111111111111111111111111010f04030000"
+                  "00011004fdffffff01011f20a1070000000000160014cccccccccccccccccccccccccccccccc"
+                  "cccccccc0103040100000000010308e8030000000000000104160014aaaaaaaaaaaaaaaaaaaa"
+                  "aaaaaaaaaaaaaaaaaaaa00010308400d0300000000000104220020bbbbbbbbbbbbbbbbbbbbbb"
+                  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb00");
 
     auto output = ci_from->getOutput();
     auto &output_ref = *output;
