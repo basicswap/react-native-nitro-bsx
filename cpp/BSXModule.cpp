@@ -1191,8 +1191,15 @@ void BSXModule::publishViewKeyInfo(int coin_type, const ViewKeyChain &chain)
 {
     nlohmann::json info = nlohmann::json::object();
     chain.getInfo(info);
+    uint64_t sweep_fee{0};
+    const bool have_fee = 0 == chain.estimateFee(sweep_fee, 1, 2);
     BSX_SCOPED_LOCK lock(m_mtx_view_key_info);
     m_view_key_info[coin_type] = std::move(info);
+    if (have_fee) {
+        m_view_key_sweep_fees[coin_type] = sweep_fee;
+    } else {
+        m_view_key_sweep_fees.erase(coin_type);
+    }
 }
 
 int BSXModule::withViewKeyChain(int coin_type, const std::function<int(ViewKeyChain &)> &f)
@@ -1214,12 +1221,9 @@ bool BSXModule::viewKeyReserveProof(int coin_type)
 
 int64_t BSXModule::viewKeyChainHeight(int coin_type)
 {
-    int64_t height = -1;
-    withViewKeyChain(coin_type, [&](ViewKeyChain &chain) {
-        height = chain.chainHeight();
-        return 0;
-    });
-    return height;
+    BSX_SCOPED_LOCK lock(m_mtx_view_key_info);
+    const auto it = m_view_key_info.find(coin_type);
+    return it == m_view_key_info.end() ? -1 : it->second.value("chain_height", (int64_t)-1);
 }
 
 int64_t BSXModule::viewKeyId(const SwapId &swap_id) const
@@ -12703,9 +12707,13 @@ int BSXModule::swapAmountFloor(int64_t &floor, int coin_type)
     }
     // Lock B is claimed or refunded by sweeping it, and the rate can rise before then
     uint64_t fee{0};
-    if (0 != withViewKeyChain(coin_type,
-                              [&](ViewKeyChain &chain) { return chain.estimateFee(fee, 1, 2); })) {
-        return 2;
+    {
+        BSX_SCOPED_LOCK lock(m_mtx_view_key_info);
+        const auto it = m_view_key_sweep_fees.find(coin_type);
+        if (it == m_view_key_sweep_fees.end()) {
+            return 2;
+        }
+        fee = it->second;
     }
     // 2 * MAX_FEE is INT64_MAX; an estimate at the saturation point means a
     // daemon out of range, and no floor can be set from it.
@@ -13813,6 +13821,7 @@ void BSXModule::clearCoinRegistries()
     {
         BSX_SCOPED_LOCK lock(m_mtx_view_key_info);
         m_view_key_info.clear();
+        m_view_key_sweep_fees.clear();
     }
     BSX_SCOPED_LOCK lock(m_mtx_registry);
     m_wallets.clear();
@@ -19677,11 +19686,13 @@ void BSXModule::update()
         }
     }
     std::vector<std::pair<const char *, std::string>> anchor_messages;
+    bool responses_queued = false;
     {
         BSX_SCOPED_LOCK lock(m_mtx_view_key_chains);
         for (auto &[coin_type, chain] : m_view_key_chains) {
             chain->update(now);
             publishViewKeyInfo(coin_type, *chain);
+            responses_queued = responses_queued || chain->responsesQueued();
             const int state = chain->anchorState();
             int &logged = m_view_key_anchor_logged[coin_type];
             if (logged != state) {
@@ -19710,6 +19721,10 @@ void BSXModule::update()
                 shown = state;
             }
         }
+    }
+    if (responses_queued) {
+        std::lock_guard<std::mutex> lk(m_mtx_cv);
+        m_data_woken = true;
     }
     for (const auto &[type, message] : anchor_messages) {
         if (0 == strcmp(type, "warning")) {

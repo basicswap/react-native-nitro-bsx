@@ -1868,6 +1868,7 @@ void XmrEngine::save()
 void XmrEngine::run()
 {
     while (true) {
+        bool responses_queued = false;
         {
             BSX_SCOPED_LOCK lk(m_mtx);
             if (m_stop) {
@@ -1876,6 +1877,7 @@ void XmrEngine::run()
             }
             const int64_t t = now();
             m_chain->update(t);
+            responses_queued = m_chain->responsesQueued();
             for (auto &[wallet, open] : m_wallets) {
                 open.m_wallet->assertDbLockHeld();
                 if (0 != open.m_wallet->update(*m_chain, t)) {
@@ -1894,7 +1896,12 @@ void XmrEngine::run()
             }
         }
         std::unique_lock<std::mutex> wl(m_wake_mtx);
-        m_wake_cv.wait_for(wl, std::chrono::seconds(1), [this] { return m_woken; });
+        if (responses_queued) {
+            // The rest of the answers next, after a gap for the calls waiting on m_mtx
+            m_wake_cv.wait_for(wl, std::chrono::milliseconds(100), [] { return false; });
+        } else {
+            m_wake_cv.wait_for(wl, std::chrono::seconds(1), [this] { return m_woken; });
+        }
         m_woken = false;
     }
 }

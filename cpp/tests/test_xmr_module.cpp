@@ -661,8 +661,10 @@ static bsx::OfferData loadOffer(bsx::BSXModule &m, const std::vector<unsigned ch
 
 static void pumpChain(bsx::BSXModule &m, int64_t &now)
 {
-    m.withViewKeyChain(bsx::Coins::XMR, [&](bsx::ViewKeyChain &chain) {
+    // As update() does: the height and fee floor are read from what the chain last published
+    m.withViewKeyChain(bsx::Coins::XMR, [&](bsx::ViewKeyChain &chain) NO_THREAD_SAFETY_ANALYSIS {
         chain.update(now++);
+        m.publishViewKeyInfo(bsx::Coins::XMR, chain);
         return 0;
     });
 }

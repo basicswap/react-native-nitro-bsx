@@ -903,7 +903,7 @@ class BSXModule : public BSXContext, public BSXDB {
         LOCKS_EXCLUDED(m_mtx_view_key_chains);
     int withViewKeyChain(int coin_type, const std::function<int(ViewKeyChain &)> &f)
         LOCKS_EXCLUDED(m_mtx_view_key_chains);
-    int64_t viewKeyChainHeight(int coin_type) LOCKS_EXCLUDED(m_mtx_view_key_chains);
+    int64_t viewKeyChainHeight(int coin_type) LOCKS_EXCLUDED(m_mtx_view_key_info);
     void publishViewKeyInfo(int coin_type, const ViewKeyChain &chain)
         REQUIRES(m_mtx_view_key_chains) LOCKS_EXCLUDED(m_mtx_view_key_info);
     int64_t viewKeyId(const SwapId &swap_id) const REQUIRES(m_mtx_swap_state);
@@ -1331,7 +1331,7 @@ class BSXModule : public BSXContext, public BSXDB {
     int viewKeyLockFee(uint64_t &fee, int coin_type, size_t n_inputs, size_t n_fee_outputs)
         LOCKS_EXCLUDED(m_mtx_view_key_chains);
     // The least a swap may lock of coin_type: 2 when the coin has no fee estimate yet.
-    int swapAmountFloor(int64_t &floor, int coin_type) LOCKS_EXCLUDED(m_mtx_view_key_chains);
+    int swapAmountFloor(int64_t &floor, int coin_type) LOCKS_EXCLUDED(m_mtx_view_key_info);
     int checkViewKeyFloor(std::string &str_error, int coin_type, int64_t amount, const char *name)
         LOCKS_EXCLUDED(m_mtx_view_key_chains);
     int requestFromViewKeyDeposit(const DepositInfo &deposit,
@@ -1414,9 +1414,11 @@ class BSXModule : public BSXContext, public BSXDB {
     std::map<int, bool> m_view_key_reserve_proofs GUARDED_BY(m_mtx_view_key_chains);
     std::map<int, int> m_view_key_anchor_states GUARDED_BY(m_mtx_view_key_chains);
     std::map<int, int> m_view_key_anchor_logged GUARDED_BY(m_mtx_view_key_chains);
-    // Each chain's info as update() last left it, read by getInfo: a scan holds m_mtx_view_key_chains for a whole pass
+    // Each chain's info and 1-in 2-out sweep fee as update() last left them, read by getInfo,
+    // swapAmountFloor and viewKeyChainHeight: a scan holds m_mtx_view_key_chains for a whole pass
     mutable BSX_MUTEX m_mtx_view_key_info;
     std::map<int, nlohmann::json> m_view_key_info GUARDED_BY(m_mtx_view_key_info);
+    std::map<int, uint64_t> m_view_key_sweep_fees GUARDED_BY(m_mtx_view_key_info);
     std::map<int, std::array<int64_t, 3>> m_notified_balances;
     struct ViewKeySwap {
         SwapId m_swap_id;

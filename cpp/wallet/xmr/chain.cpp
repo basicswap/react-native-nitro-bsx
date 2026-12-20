@@ -10,6 +10,7 @@
 #include "wallet/xmr/decoys.h"
 
 #include <algorithm>
+#include <chrono>
 
 namespace bsx {
 namespace xmr {
@@ -63,6 +64,7 @@ void Chain::stop()
     }
     m_pending.clear();
     m_jobs.clear();
+    m_queued_responses.clear();
     m_distribution_pending = false;
     for (auto &[id, sent] : m_sent) {
         sent.m_checks_pending = 0;
@@ -268,12 +270,22 @@ void Chain::update(int64_t now)
     }
     refresh(now);
     for (auto &daemon : m_daemons) {
-        for (const auto &response : daemon->takeResponses()) {
-            if (!m_scanner.handleResponse(response, now) &&
-                !(m_catch_up && m_catch_up->handleResponse(response, now)) &&
-                !handleJob(response, now)) {
-                handle(response, now);
-            }
+        for (auto &response : daemon->takeResponses()) {
+            m_queued_responses.push_back(std::move(response));
+        }
+    }
+    const auto started = std::chrono::steady_clock::now();
+    while (!m_queued_responses.empty()) {
+        const DaemonResponse response = std::move(m_queued_responses.front());
+        m_queued_responses.pop_front();
+        if (!m_scanner.handleResponse(response, now) &&
+            !(m_catch_up && m_catch_up->handleResponse(response, now)) &&
+            !handleJob(response, now)) {
+            handle(response, now);
+        }
+        if (std::chrono::steady_clock::now() - started >=
+            std::chrono::milliseconds(m_response_budget_ms)) {
+            break;
         }
     }
     updateJobs(now);

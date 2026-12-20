@@ -12,6 +12,7 @@
 #include "wallet/xmr/reserve_proof.h"
 #include "wallet/xmr/scanner.h"
 
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -33,6 +34,7 @@ class Chain : public ViewKeyChain {
     int start() override;
     void stop() override;
     void update(int64_t now) override;
+    bool responsesQueued() const override { return !m_queued_responses.empty(); }
     int64_t chainHeight() const override;
     int64_t scannedHeight() const override;
     int64_t scannedHeight(int64_t id) const;
@@ -128,6 +130,9 @@ class Chain : public ViewKeyChain {
     int64_t m_info_refresh_seconds{60};
     int64_t m_info_retry_seconds{10};
     int64_t m_tx_refresh_seconds{30};
+    // An update stops handling daemon answers after this long and leaves the rest for the next:
+    // a spend build or a block batch takes seconds under load, under the caller's lock
+    int64_t m_response_budget_ms{1000};
     // Blocks this far below the tip are cached; the rest is fetched for each build.
     uint64_t m_cache_margin{720};
 
@@ -273,6 +278,7 @@ class Chain : public ViewKeyChain {
     std::map<int64_t, ProofCheck> m_proof_checks;
     std::map<int64_t, TxMatch> m_tx_matches;
     std::map<std::pair<int, size_t>, std::pair<Jobs, int64_t>> m_jobs;
+    std::deque<DaemonResponse> m_queued_responses;
 
     // Cumulative RingCT output counts from m_rct_start; the first m_cached of them are kept.
     std::vector<uint64_t> m_rct_offsets;

@@ -209,6 +209,8 @@ class ViewKeyChain {
     virtual int start() = 0;
     virtual void stop() = 0;
     virtual void update(int64_t now) = 0;
+    // Daemon answers left for the next update, past its time budget.
+    virtual bool responsesQueued() const = 0;
     // The tip's height, or -1 before a daemon has answered.
     virtual int64_t chainHeight() const = 0;
     // The highest block scanned for every watch, or -1 before the first.
