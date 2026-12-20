@@ -5914,6 +5914,20 @@ int BSXModule::requestSwap(SwapOptions &swap_options, SwapRequestReturn &srr)
     swap_request_data.m_change_script = change_dest;
 
     openDB();
+    std::vector<SwapRequestInfo> stored;
+    if (0 != getSwapRequestList(stored, &request_id)) {
+        srr.m_str_error = "requestSwap failed to look up the request";
+        LOGE("requestSwap - %s.", srr.m_str_error.c_str());
+        closeDB();
+        return 1;
+    }
+    if (!stored.empty()) {
+        // The same request retried within the second has the same id
+        LOGW("requestSwap - request %s is already stored, not sending it again.",
+             hex_str(request_id).c_str());
+        closeDB();
+        return 0;
+    }
     int64_t req_rowid{0};
     rv = saveSwapRequest(req_rowid, swap_request_data, sr, proof_inputs);
     if (rv) {

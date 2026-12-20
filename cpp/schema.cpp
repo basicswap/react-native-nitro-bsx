@@ -16,7 +16,7 @@
 
 namespace bsx {
 namespace db {
-const static int CURRENT_DB_VERSION = 27;
+const static int CURRENT_DB_VERSION = 28;
 const static int CURRENT_DB_DATA_VERSION = 3;
 
 std::vector<Table> tables = {
@@ -117,7 +117,9 @@ std::vector<Table> tables = {
               Column("change_script", CT_BYTES),
               Column("spend_all", CT_INT),
               Column("fee_rate_from", CT_INT64),
-
+          },
+          {
+              Index("swaprequests_request_id", {"swap_request_id"}, /* unique */ true),
           }),
     Table("swapinfo",
           {
@@ -660,6 +662,23 @@ static bool column_exists(sqlite3 *db, const char *table_name, const char *colum
 
 static int migrate_before_sync(sqlite3 *db, int user_version)
 {
+    // A retried requestSwap stored copies under one id, which the unique index refuses
+    if (user_version < 28 && table_exists(db, "swaprequests")) {
+        const std::string copies = "SELECT id FROM swaprequests WHERE swap_request_id IS NOT NULL"
+                                   " AND id NOT IN (SELECT MIN(id) FROM swaprequests"
+                                   " WHERE swap_request_id IS NOT NULL GROUP BY swap_request_id)";
+        for (const auto &sql :
+             {strprintf("DELETE FROM outputs WHERE id IN (SELECT output_id FROM outputlinks"
+                        " WHERE linked_type = %d AND linked_id IN (%s));",
+                        Concepts::SWAP_REQUEST, copies),
+              strprintf("DELETE FROM outputlinks WHERE linked_type = %d AND linked_id IN (%s);",
+                        Concepts::SWAP_REQUEST, copies),
+              strprintf("DELETE FROM swaprequests WHERE id IN (%s);", copies)}) {
+            if (0 != exec_sql(db, sql)) {
+                return 1;
+            }
+        }
+    }
     if (user_version < 23) {
         for (const auto &[table, column] :
              {std::pair{"offers", "provider_label"}, std::pair{"swapinfo", "provider_key"},

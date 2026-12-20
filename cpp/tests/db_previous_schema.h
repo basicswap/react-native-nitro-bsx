@@ -1,4 +1,4 @@
-// Module db version 26 as 53bd49d (0.2.48) creates it
+// Module db version 27 as 1ac98dd (0.2.51) creates it
 #pragma once
 
 static const char *DB_PREVIOUS_SCHEMA =
@@ -33,7 +33,7 @@ CREATE TABLE wallet_keys (id INTEGER PRIMARY KEY ,coin_type INTEGER ,key_id BLOB
 CREATE TABLE wallet_outputs (id INTEGER PRIMARY KEY ,coin_type INTEGER ,txid BLOB ,txout_n INTEGER ,txout_value INTEGER ,txout_script BLOB ,key_id BLOB ,chain INTEGER ,block_hash BLOB ,block_height INTEGER ,spend_txid BLOB ,state INTEGER);
 CREATE TABLE wallet_sends (id INTEGER PRIMARY KEY ,coin_type INTEGER ,txid BLOB ,address TEXT ,amount INTEGER ,fee INTEGER ,sent_at INTEGER);
 CREATE TABLE walletlocks (coin INTEGER ,txid BLOB ,vout INTEGER ,lock_handle BLOB ,request_id BLOB ,value INTEGER ,locked_at INTEGER ,released INTEGER);
-CREATE TABLE xmr_wallet_outputs (id INTEGER PRIMARY KEY ,coin_type INTEGER ,txid BLOB ,txout_n INTEGER ,block_height INTEGER ,amount INTEGER ,subaddress_index INTEGER ,output_key BLOB ,commitment BLOB ,global_index INTEGER ,mask BLOB ,derivation BLOB ,tx_pubkey BLOB ,unlock_time INTEGER ,key_image BLOB ,spend_txid BLOB ,spend_height INTEGER);
+CREATE TABLE xmr_wallet_outputs (id INTEGER PRIMARY KEY ,coin_type INTEGER ,txid BLOB ,txout_n INTEGER ,block_height INTEGER ,amount INTEGER ,subaddress_index INTEGER ,output_key BLOB ,commitment BLOB ,global_index INTEGER ,mask BLOB ,derivation BLOB ,tx_pubkey BLOB ,unlock_time INTEGER ,key_image BLOB ,spend_txid BLOB ,spend_height INTEGER ,block_time INTEGER);
 CREATE INDEX actions_linked_id ON actions (linked_id, action_type);
 CREATE INDEX actions_trigger_at ON actions (trigger_at);
 CREATE UNIQUE INDEX bh_index ON blockindex (coin_type, block_height);
@@ -62,4 +62,4 @@ CREATE UNIQUE INDEX wo_coin_txid_n ON wallet_outputs (coin_type, txid, txout_n);
 CREATE UNIQUE INDEX ws_coin_txid ON wallet_sends (coin_type, txid);
 CREATE UNIQUE INDEX xwo_coin_txid_n ON xmr_wallet_outputs (coin_type, txid, txout_n);
 )sql";
-static const int DB_PREVIOUS_SCHEMA_VERSION = 26;
+static const int DB_PREVIOUS_SCHEMA_VERSION = 27;
