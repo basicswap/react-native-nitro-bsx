@@ -59,6 +59,7 @@ class SwapOptions {
     // A view-key chain's deposit, and the outputs of it the request proves
     std::vector<unsigned char> m_deposit_id;
     std::vector<std::pair<std::vector<unsigned char>, uint32_t>> m_deposit_outputs;
+    std::string m_referrer;
 };
 
 class DepositOptions {
@@ -69,6 +70,7 @@ class DepositOptions {
     int64_t m_min_amount_to{0};
     std::string m_address_to;
     std::string m_refund_address;
+    std::string m_referrer;
 };
 
 // amount is what the address receives, or with m_subtract_fee what the wallet spends
@@ -418,6 +420,7 @@ class BSXModule : public BSXContext, public BSXDB {
     int storeServerSettings(const std::vector<unsigned char> &data) REQUIRES(m_mtx_db);
     std::string maxMarginKey() const;
     std::string feeRulesKey() const;
+    std::string feeRulesVersionKey() const;
     int loadFeeRules(std::vector<npb::FeeRule> &rules) REQUIRES(m_mtx_db);
     int checkFeeRules(const std::vector<npb::FeeRule> &rules) LOCKS_EXCLUDED(m_mtx_registry);
     int coinTypeFromTicker(const char *ticker);

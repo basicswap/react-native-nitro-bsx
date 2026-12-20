@@ -16,7 +16,7 @@
 
 namespace bsx {
 namespace db {
-const static int CURRENT_DB_VERSION = 28;
+const static int CURRENT_DB_VERSION = 29;
 const static int CURRENT_DB_DATA_VERSION = 3;
 
 std::vector<Table> tables = {
@@ -117,6 +117,7 @@ std::vector<Table> tables = {
               Column("change_script", CT_BYTES),
               Column("spend_all", CT_INT),
               Column("fee_rate_from", CT_INT64),
+              Column("referrer", CT_STRING),
           },
           {
               Index("swaprequests_request_id", {"swap_request_id"}, /* unique */ true),
@@ -331,6 +332,7 @@ std::vector<Table> tables = {
               Column("sweep_inputs", CT_BYTES),
               Column("sweep_signed_at", CT_INT64),
               Column("replaced_sweeps", CT_BYTES),
+              Column("referrer", CT_STRING),
           },
           {
               Index("deposits_deposit_id", {"deposit_id"}, /* unique */ true),

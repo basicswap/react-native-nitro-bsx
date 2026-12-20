@@ -1,4 +1,4 @@
-// Module db version 27 as 1ac98dd (0.2.51) creates it
+// Module db version 28 as 4e4f90b creates it
 #pragma once
 
 static const char *DB_PREVIOUS_SCHEMA =
@@ -53,6 +53,7 @@ CREATE UNIQUE INDEX sa_coin_address ON saved_addresses (coin_type, address);
 CREATE INDEX swapinfo_request_id ON swapinfo (request_id);
 CREATE INDEX swapinfo_state ON swapinfo (state);
 CREATE INDEX swapkeys_swap_id ON swapkeys (swap_id);
+CREATE UNIQUE INDEX swaprequests_request_id ON swaprequests (swap_request_id);
 CREATE INDEX swaptxns_swap_id ON swaptxns (swap_id, tx_type);
 CREATE UNIQUE INDEX walletlocks_outpoint ON walletlocks (coin, txid, vout);
 CREATE INDEX walletlocks_request ON walletlocks (request_id);
@@ -62,4 +63,4 @@ CREATE UNIQUE INDEX wo_coin_txid_n ON wallet_outputs (coin_type, txid, txout_n);
 CREATE UNIQUE INDEX ws_coin_txid ON wallet_sends (coin_type, txid);
 CREATE UNIQUE INDEX xwo_coin_txid_n ON xmr_wallet_outputs (coin_type, txid, txout_n);
 )sql";
-static const int DB_PREVIOUS_SCHEMA_VERSION = 27;
+static const int DB_PREVIOUS_SCHEMA_VERSION = 28;

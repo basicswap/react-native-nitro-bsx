@@ -623,6 +623,28 @@ MunitResult test_server_fee_rules(const MunitParameter params[], void *data)
     munit_assert(0 == with_tx.hash(expect_hash));
     munit_assert(hash == expect_hash);
 
+    bsx::npb::ServerSettings with_referrers;
+    with_referrers.version = bsx::npb::SETTINGS_VERSION_REFERRERS;
+    bsx::npb::FeeRule referred = rule;
+    referred.fees[0].referrers = true;
+    munit_assert(0 == bsx::npb::ServerSettings::packFeeRules(with_referrers.fee_rules, {referred},
+                                                             with_referrers.version));
+    std::vector<unsigned char> with_referrers_bytes;
+    with_referrers.to_bytes(with_referrers_bytes);
+    munit_assert(0 == module.storeServerSettings(with_referrers_bytes));
+    munit_assert(0 == module.loadFeeRules(loaded));
+    munit_assert_size(loaded.size(), ==, 1);
+    munit_assert(loaded[0].fees[0].referrers);
+    munit_assert(0 == module.serverSettingsHash(hash));
+    munit_assert(0 == with_referrers.hash(expect_hash));
+    munit_assert(hash == expect_hash);
+    munit_assert(0 == module.storeServerSettings(with_tx_bytes));
+    munit_assert(0 == module.loadFeeRules(loaded));
+    munit_assert(!loaded[0].fees[0].referrers);
+    munit_assert(0 == module.serverSettingsHash(hash));
+    munit_assert(0 == with_tx.hash(expect_hash));
+    munit_assert(hash == expect_hash);
+
     bsx::npb::FeeRule by_lock = rule;
     by_lock.fees = {fee, fee};
     by_lock.fees[0].tx = bsx::npb::FEE_LOCK_A;

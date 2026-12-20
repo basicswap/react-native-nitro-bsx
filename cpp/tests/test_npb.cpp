@@ -5,6 +5,7 @@
 #include "munit.h"
 
 #include "coins/chainparams.h"
+#include "coins/types.h"
 #include "messages_npb.h"
 #include "util/int.h"
 #include "util/str.h"
@@ -653,6 +654,67 @@ static bool feeRulesRefused(const bsx::npb::FeeRule &rule)
     return 0 != settings.unpackFeeRules(rules);
 }
 
+MunitResult test_referrer_wire(const MunitParameter params[], void *data)
+{
+    for (const char *name : {"", "alice", "a.b_c-9", "ABC"}) {
+        munit_assert(bsx::npb::validReferrer(name));
+    }
+    for (const char *name : {"a b", "al/ice", "\xc3\xa9", "a\n"}) {
+        munit_assert(!bsx::npb::validReferrer(name));
+    }
+    munit_assert(bsx::npb::validReferrer(std::string(64, 'r')));
+    munit_assert(!bsx::npb::validReferrer(std::string(65, 'r')));
+
+    bsx::npb::SwapRequest request;
+    request.protocol_version = bsx::npb::PROTOCOL_REFERRER;
+    request.coin_type_from = bsx::Coins::LTC;
+    request.amount_from = 1000;
+    std::vector<unsigned char> without, with;
+    request.to_bytes(without);
+    request.referrer = "alice";
+    request.to_bytes(with);
+    munit_assert_size(with.size(), ==, without.size() + 7);
+    const std::vector<unsigned char> field{0x62, 5, 'a', 'l', 'i', 'c', 'e'};
+    munit_assert(std::search(with.begin(), with.end(), field.begin(), field.end()) != with.end());
+    bsx::npb::SwapRequest decoded;
+    munit_assert_int(0, ==, decoded.from_bytes(with.data(), with.size()));
+    munit_assert_string_equal(decoded.referrer.c_str(), "alice");
+
+    bsx::npb::FeeSpec fee;
+    fee.coin = bsx::Coins::LTC;
+    fee.bps = 100;
+    fee.address = "ltc1qweb";
+    fee.view_key = std::string(64, 'a');
+    fee.referrers = true;
+    bsx::npb::FeeRule rule;
+    rule.coin_a = bsx::Coins::LTC;
+    rule.fees = {fee};
+    bsx::npb::ServerSettings v4, v3;
+    v4.version = bsx::npb::SETTINGS_VERSION_REFERRERS;
+    v3.version = bsx::npb::SETTINGS_VERSION_FEE_TX;
+    munit_assert_int(0, ==,
+                     bsx::npb::ServerSettings::packFeeRules(v4.fee_rules, {rule}, v4.version));
+    munit_assert_int(0, ==,
+                     bsx::npb::ServerSettings::packFeeRules(v3.fee_rules, {rule}, v3.version));
+    // Layout 4 drops the view key and adds the flag
+    munit_assert_size(v4.fee_rules.size(), ==, v3.fee_rules.size() - 65 + 1);
+    std::vector<bsx::npb::FeeRule> rules;
+    munit_assert_int(0, ==, v4.unpackFeeRules(rules));
+    munit_assert(rules.at(0).fees.at(0).referrers);
+    munit_assert(rules.at(0).fees.at(0).view_key.empty());
+    munit_assert_int(0, ==, v3.unpackFeeRules(rules));
+    munit_assert(!rules.at(0).fees.at(0).referrers);
+    munit_assert(rules.at(0).fees.at(0).view_key == fee.view_key);
+    rule.fees[0].referrers = false;
+    munit_assert_int(0, ==,
+                     bsx::npb::ServerSettings::packFeeRules(v4.fee_rules, {rule}, v4.version));
+    munit_assert_int(0, ==, v4.unpackFeeRules(rules));
+    munit_assert(!rules.at(0).fees.at(0).referrers);
+    v4.fee_rules.back() = 2;
+    munit_assert_int(0, !=, v4.unpackFeeRules(rules));
+    return MUNIT_OK;
+}
+
 MunitResult test_fee_rules(const MunitParameter params[], void *data)
 {
     bsx::npb::ServerSettings settings;
@@ -741,7 +803,7 @@ MunitResult test_fee_rules(const MunitParameter params[], void *data)
         bsx::npb::ServerSettings::packFeeRules(
             unknown_tx.fee_rules, {with_fee([](auto &fee) { fee.tx = 5; })}, unknown_tx.version));
     munit_assert_int(0, !=, unknown_tx.unpackFeeRules(named_rules));
-    for (const int version : {1, 2, bsx::npb::SETTINGS_VERSION_FEE_TX + 1}) {
+    for (const int version : {1, 2, bsx::npb::SETTINGS_VERSION_REFERRERS + 1}) {
         std::vector<unsigned char> refused;
         munit_assert_int(0, !=, bsx::npb::ServerSettings::packFeeRules(refused, {good}, version));
         with_tx.version = version;
@@ -938,6 +1000,7 @@ static MunitTest tests[] = {
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"server_settings", test_server_settings, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"fee_rules", test_fee_rules, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"referrer_wire", test_referrer_wire, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"fee_outputs", test_fee_outputs, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"bridged_offer", test_bridged_offer, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"private_offer_and_accepts", test_private_offer_and_accepts, NULL, NULL,

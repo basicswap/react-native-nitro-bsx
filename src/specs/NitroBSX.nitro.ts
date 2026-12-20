@@ -249,7 +249,8 @@ export interface NitroBSX extends HybridObject<{ ios: "c++"; android: "c++" }> {
    * of it, and sweeps it back to refund_address when no swap takes it.
    *
    * data: coin_from, amount_from, coin_to, min_amount_to, refund_address,
-   * address_to.
+   * address_to, and optionally referrer: who sent the user, "" for none;
+   * letters, digits and ._-, at most 64 bytes.
    */
   createDeposit(data: AnyMap): AnyMap;
   listDeposits(): AnyMap;
@@ -294,6 +295,7 @@ export interface NitroBSX extends HybridObject<{ ios: "c++"; android: "c++" }> {
   // always dispatched to the js thread: awaiting one from the js thread would
   // deadlock. Running them off it leaves the js thread free to answer. These
   // are the two methods that hold SyncJsiCallGuard in the TurboModule.
+  /** data may name a referrer, as createDeposit's does; it is sent from protocol 15. */
   requestSwap(data: AnyMap): Promise<AnyMap>;
   /**
    * Accept one of the offers listed in getRequestInfo, private or bridged. This

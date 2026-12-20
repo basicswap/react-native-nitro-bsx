@@ -839,9 +839,9 @@ static size_t countEvents(bsx::BSXModule &m, const bsx::SwapId &swap_id, const s
                          [&](const bsx::Event &e) { return e.m_event_msg.rfind(prefix, 0) == 0; });
 }
 
-static void storeXmrFeeRules(bsx::BSXModule &m,
-                             const std::vector<std::pair<std::string, std::string>> &fees)
-    NO_THREAD_SAFETY_ANALYSIS;
+static void
+storeXmrFeeRules(bsx::BSXModule &m, const std::vector<std::pair<std::string, std::string>> &fees,
+                 int version = bsx::npb::SETTINGS_VERSION_FEE_TX) NO_THREAD_SAFETY_ANALYSIS;
 
 static int lockBFees(bsx::BSXModule &m, bsx::SwapInfo swap_info,
                      const std::vector<bsx::npb::FeeOutput> &fees,
@@ -973,6 +973,10 @@ MunitResult test_xmr_module_lock_b(const MunitParameter params[], void *data)
     munit_assert_int(1, ==, lockBFees(m, s.info, both, str_error));
     munit_assert_string_equal(str_error.c_str(),
                               "Lock tx b: Fee output 1's view key isn't its address's");
+    // Layout 4 rules give the app no view keys, so it leaves lock tx b's fees to the glue
+    storeXmrFeeRules(m, {{fee_std, ""}, {fee_sub, ""}}, bsx::npb::SETTINGS_VERSION_REFERRERS);
+    munit_assert_int(0, ==, lockBFees(m, s.info, both, str_error));
+    munit_assert_int(0, ==, lockBFees(m, s.info, {lock_b_fee(fee_std, 3000000001)}, str_error));
 
     bsx::Action action = recoverKbsf(m, s, bsx::SwapStates::NOSCRIPT_COIN_LOCK_RELEASED,
                                      bsx::ActionTypes::SEND_LOCK_TXB_SPEND_TX);
@@ -1667,7 +1671,8 @@ static void storeXmrFeeRule(bsx::BSXModule &m, const std::string &address,
 }
 
 static void storeXmrFeeRules(bsx::BSXModule &m,
-                             const std::vector<std::pair<std::string, std::string>> &fees)
+                             const std::vector<std::pair<std::string, std::string>> &fees,
+                             int version)
 {
     bsx::npb::FeeRule rule;
     rule.coin_a = bsx::Coins::XMR;
@@ -1682,7 +1687,9 @@ static void storeXmrFeeRules(bsx::BSXModule &m,
         rule.fees.push_back(fee);
     }
     bsx::npb::ServerSettings settings;
-    munit_assert_int(0, ==, bsx::npb::ServerSettings::packFeeRules(settings.fee_rules, {rule}));
+    settings.version = version;
+    munit_assert_int(0, ==,
+                     bsx::npb::ServerSettings::packFeeRules(settings.fee_rules, {rule}, version));
     std::vector<unsigned char> bytes;
     settings.to_bytes(bytes);
     BSX_SCOPED_LOCK lock(m.m_mtx_db);

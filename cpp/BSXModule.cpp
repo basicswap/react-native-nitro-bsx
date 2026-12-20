@@ -3215,8 +3215,11 @@ int BSXModule::snapshotSwapFees(SwapInfo &swap_info, const OfferData &offer, std
                        lock_b ? swap_info.m_amount_from : swap_info.m_amount_to)) {
         return 1;
     }
+    std::vector<SwapRequestInfo> requests;
+    const bool referred = 0 == getSwapRequestList(requests, &swap_info.m_request_id) &&
+                          !requests.empty() && !requests[0].m_referrer.empty();
     // The offer's check used the request's amount, and a bridged swap may be sized below it
-    if (0 != checkFeeOutputs(str_error, offered, txs, m_settings.m_max_fee_bps)) {
+    if (0 != checkFeeOutputs(str_error, offered, txs, m_settings.m_max_fee_bps, referred)) {
         return 3;
     }
     const int own_lock = lock_b ? npb::FEE_LOCK_B : npb::FEE_LOCK_A;
@@ -3341,7 +3344,8 @@ int BSXModule::checkOfferFees(const OfferData &offer, const SwapRequestInfo &req
         str_error = "Could not resolve the swap fees";
         return 1;
     }
-    return checkFeeOutputs(str_error, outputs, txs, m_settings.m_max_fee_bps);
+    return checkFeeOutputs(str_error, outputs, txs, m_settings.m_max_fee_bps,
+                           !request.m_referrer.empty());
 }
 
 int BSXModule::loadSwapFees(std::vector<SwapFeeOutput> &fee_outputs,
@@ -3372,6 +3376,15 @@ int BSXModule::lockBFeeOutputs(std::vector<SwapFeeOutput> &expected, std::string
     if (!ci_to) {
         str_error = "Unknown coin to";
         return 1;
+    }
+    int64_t rules_version{npb::SETTINGS_VERSION_FEE_TX};
+    if (ci_to->viewKeyChain() && 1 == getKVInt(feeRulesVersionKey(), rules_version)) {
+        str_error = "Could not load the fee rules";
+        return 1;
+    }
+    // Layout 4 rules carry no view keys: the glue checks these outputs itself
+    if (ci_to->viewKeyChain() && rules_version >= npb::SETTINGS_VERSION_REFERRERS) {
+        return 0;
     }
     if (ci_to->viewKeyChain() && 0 != loadFeeRules(rules)) {
         str_error = "Could not load the fee rules";
@@ -3448,6 +3461,11 @@ std::string BSXModule::feeRulesKey() const
     return "fee_rules_" + hex_str(m_settings.m_bridge_pubkey);
 }
 
+std::string BSXModule::feeRulesVersionKey() const
+{
+    return "fee_rules_version_" + hex_str(m_settings.m_bridge_pubkey);
+}
+
 int BSXModule::loadFeeRules(std::vector<npb::FeeRule> &rules)
 {
     rules.clear();
@@ -3456,9 +3474,12 @@ int BSXModule::loadFeeRules(std::vector<npb::FeeRule> &rules)
         return 0;
     }
     npb::ServerSettings settings;
-    if (0 != decode_hex(settings.fee_rules, rules_hex)) {
+    int64_t version{npb::SETTINGS_VERSION_FEE_TX};
+    if (0 != decode_hex(settings.fee_rules, rules_hex) ||
+        1 == getKVInt(feeRulesVersionKey(), version)) {
         return 1;
     }
+    settings.version = static_cast<int>(version);
     return settings.unpackFeeRules(rules);
 }
 
@@ -3491,6 +3512,11 @@ int BSXModule::serverSettingsHash(std::vector<unsigned char> &hash)
         return 1;
     }
     settings.max_margin_bps = static_cast<int>(max_margin_bps);
+    int64_t version{npb::SETTINGS_VERSION_FEE_TX};
+    if (1 == getKVInt(feeRulesVersionKey(), version)) {
+        return 1;
+    }
+    settings.version = static_cast<int>(version);
     std::string rules_hex;
     if (0 == getKVString(feeRulesKey(), rules_hex) &&
         0 != decode_hex(settings.fee_rules, rules_hex)) {
@@ -3516,7 +3542,8 @@ int BSXModule::storeServerSettings(const std::vector<unsigned char> &data)
     }
     Savepoint step(*this, "server_settings");
     if (!step.isOpen() || 0 != setKVInt(maxMarginKey(), settings.max_margin_bps) ||
-        0 != setKVString(feeRulesKey(), hex_str(settings.fee_rules)) || 0 != step.release()) {
+        0 != setKVString(feeRulesKey(), hex_str(settings.fee_rules)) ||
+        0 != setKVInt(feeRulesVersionKey(), settings.version) || 0 != step.release()) {
         step.rollback();
         return 1;
     }
@@ -5802,6 +5829,11 @@ int BSXModule::requestSwap(SwapOptions &swap_options, SwapRequestReturn &srr)
             LOGE("requestSwap - %s.", srr.m_str_error.c_str());
             return 1;
         }
+        if (!npb::validReferrer(swap_options.m_referrer)) {
+            srr.m_str_error = "Invalid referrer";
+            LOGE("requestSwap - %s.", srr.m_str_error.c_str());
+            return 1;
+        }
 
         if (0 != ci_to->getScriptForAddress(script_to, swap_options.m_address_to)) {
             srr.m_str_error = "getScriptForAddress failed";
@@ -5816,6 +5848,9 @@ int BSXModule::requestSwap(SwapOptions &swap_options, SwapRequestReturn &srr)
         sr.min_amount_to = swap_options.m_amount_to;
         sr.spend_all = swap_options.m_spend_all;
         sr.fee_rate_from = swap_options.m_fee_rate_from;
+        if (sr.protocol_version >= npb::PROTOCOL_REFERRER) {
+            sr.referrer = swap_options.m_referrer;
+        }
     }
 
     const int64_t created_at = getTime();
@@ -9601,6 +9636,10 @@ int BSXModule::depositJson(nlohmann::json &jd, const DepositInfo &deposit, int64
 
 int BSXModule::createDeposit(nlohmann::json &jr, const DepositOptions &options)
 {
+    if (!npb::validReferrer(options.m_referrer)) {
+        jr["error"] = "Invalid referrer";
+        return 1;
+    }
     auto native = std::dynamic_pointer_cast<NativeWallet>(wallet(options.m_coin_from));
     auto ci_from = ci(options.m_coin_from);
     auto ci_to = ci(options.m_coin_to);
@@ -9705,6 +9744,7 @@ int BSXModule::createDeposit(nlohmann::json &jr, const DepositOptions &options)
     deposit.m_coin_to = options.m_coin_to;
     deposit.m_min_amount_to = options.m_min_amount_to;
     deposit.m_address_to = options.m_address_to;
+    deposit.m_referrer = options.m_referrer;
     deposit.m_created_height =
         view_key ? (int)std::max<int64_t>(viewKeyChainHeight(options.m_coin_from), 0)
                  : std::max(ci_from->getChainHeight(), 0);
@@ -11677,6 +11717,7 @@ int BSXModule::viewKeyDepositRequest(SwapOptions &options, int64_t &total,
 
 int BSXModule::sendDepositRequest(const DepositInfo &deposit, SwapOptions &options, int64_t total)
 {
+    options.m_referrer = deposit.m_referrer;
     SwapRequestReturn srr;
     int rv = requestSwap(options, srr);
     if (rv != 0) {

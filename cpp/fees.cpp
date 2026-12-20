@@ -70,9 +70,11 @@ int appFees(std::vector<AppFee> &out, npb::FeeRule &rule, const CoinInterface &c
             app_fee.bps = fee.bps;
             app_fee.address = fee.address;
             app_fee.desc = fee.desc;
+            app_fee.referrers = fee.referrers;
             if (0 != ci.getScriptForAddress(app_fee.script, app_fee.address)) {
                 return 1;
             }
+            app_fee.dust = ci.outputDustThreshold(app_fee.script);
             fees.push_back(std::move(app_fee));
         }
         if (!fees.empty()) {
@@ -210,9 +212,9 @@ static int feeChain(int lock)
 }
 
 int checkFeeOutputs(std::string &error, const std::vector<npb::FeeOutput> &outputs,
-                    const std::vector<FeeTx> &txs, int64_t cap_bps)
+                    const std::vector<FeeTx> &txs, int64_t cap_bps, bool referred)
 {
-    std::vector<int64_t> totals(txs.size(), 0);
+    std::vector<int64_t> totals(txs.size(), 0), unnamed(txs.size(), 0);
     for (const auto &output : outputs) {
         // snapshotSwapFees places a fee by its lock alone, so its coin must be that lock's chain's
         const auto on_chain = std::find_if(txs.begin(), txs.end(), [&](const FeeTx &fee_tx) {
@@ -238,8 +240,12 @@ int checkFeeOutputs(std::string &error, const std::vector<npb::FeeOutput> &outpu
         }
         if (std::none_of(it->fees.begin(), it->fees.end(),
                          [&](const AppFee &fee) { return fee.address == output.address; })) {
-            error = "A fee pays an address the server's rules do not name";
-            return 1;
+            if (!(referred && std::any_of(it->fees.begin(), it->fees.end(),
+                                          [](const AppFee &fee) { return fee.referrers; }))) {
+                error = "A fee pays an address the server's rules do not name";
+                return 1;
+            }
+            unnamed[it - txs.begin()] += output.amount;
         }
         int64_t &total = totals[it - txs.begin()];
         if (output.amount > it->value - total) {
@@ -247,6 +253,20 @@ int checkFeeOutputs(std::string &error, const std::vector<npb::FeeOutput> &outpu
             return 1;
         }
         total += output.amount;
+    }
+    for (size_t i = 0; i < txs.size(); i++) {
+        // A referrer takes at most each fee allowing it, raised as far as its own address's dust
+        int64_t referrer_bound{0};
+        for (const auto &fee : txs[i].fees) {
+            if (fee.referrers && txs[i].value > 0) {
+                referrer_bound += feeValue(
+                    txs[i].value, std::max(fee.bps, ceilDiv(fee.dust * 10000, txs[i].value)));
+            }
+        }
+        if (unnamed[i] > referrer_bound) {
+            error = "Fees to addresses the server's rules do not name exceed its referrer fees";
+            return 1;
+        }
     }
     arith_uint256 share_num, share_den{1};
     for (size_t i = 0; i < txs.size(); i++) {

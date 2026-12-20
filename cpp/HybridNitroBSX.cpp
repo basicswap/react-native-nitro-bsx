@@ -1176,6 +1176,9 @@ std::shared_ptr<AnyMap> HybridNitroBSX::createDeposit(const std::shared_ptr<AnyM
         options.m_min_amount_to = getAmount(*this, data, "min_amount_to", options.m_coin_to);
         options.m_refund_address = getStr(data, "refund_address");
         options.m_address_to = getStr(data, "address_to");
+        if (data->contains("referrer")) {
+            options.m_referrer = getStr(data, "referrer");
+        }
         nlohmann::json jr;
         if (0 != BSXModule::createDeposit(jr, options)) {
             throw std::runtime_error(bsx::json_error(jr, "Unknown error"));
@@ -1448,6 +1451,9 @@ std::shared_ptr<AnyMap> HybridNitroBSX::requestSwapSync(const std::shared_ptr<An
         swap_options.m_address_to = getStr(data, "address_to");
         if (data->contains("change_address")) {
             swap_options.m_change_address = getStr(data, "change_address");
+        }
+        if (data->contains("referrer")) {
+            swap_options.m_referrer = getStr(data, "referrer");
         }
 
         if (!data->contains("outputs") || !data->isArray("outputs")) {

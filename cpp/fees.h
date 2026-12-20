@@ -27,6 +27,8 @@ class AppFee {
     std::string address;
     std::vector<unsigned char> script;
     std::string desc;
+    bool referrers{false};
+    int64_t dust{0}; // Of the output paying address
 };
 
 // The fees the app may pay on tx, a FeeLock in coin, knowing only that tx: those of the first
@@ -54,7 +56,9 @@ int64_t feeMinimum(const CoinInterface &ci, const npb::FeeRule &rule,
 int appFeeOutputs(std::vector<SwapFeeOutput> &out, const CoinInterface &ci,
                   const npb::FeeRule &rule, const std::vector<AppFee> &fees, int64_t value);
 
+// On a request that carried a referrer, a fee may pay an address the rules don't name on a tx
+// where a fee allows referrers, up to what those fees' outputs could come to
 int checkFeeOutputs(std::string &error, const std::vector<npb::FeeOutput> &outputs,
-                    const std::vector<FeeTx> &txs, int64_t cap_bps);
+                    const std::vector<FeeTx> &txs, int64_t cap_bps, bool referred = false);
 
 } // namespace bsx

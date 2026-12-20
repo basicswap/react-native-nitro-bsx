@@ -49,6 +49,7 @@ class SwapRequestInfo {
     int64_t m_min_amount_to{0};
     bool m_spend_all{false};
     int64_t m_fee_rate_from{0};
+    std::string m_referrer;
 };
 
 // A pay-in: an address on the module's deposit chain that funds a request.
@@ -67,6 +68,7 @@ class DepositInfo {
     int m_coin_to{0};
     int64_t m_min_amount_to{0};
     std::string m_address_to;
+    std::string m_referrer;
     RequestId m_request_id;
     std::vector<unsigned char> m_sweep_txid;
     std::vector<unsigned char> m_sweep_tx;

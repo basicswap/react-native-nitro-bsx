@@ -144,21 +144,38 @@ void push_parties(std::vector<unsigned char> &out, const std::vector<int> &parti
     }
 }
 
-bool readFeeSpec(Reader &reader, FeeSpec &fee, const FeeRule &rule)
+bool readFeeSpec(Reader &reader, FeeSpec &fee, const FeeRule &rule, int version)
 {
-    return reader.readId(fee.coin, 1) && (fee.coin == rule.coin_a || fee.coin == rule.coin_b) &&
-           reader.readInt(fee.bps) && fee.bps >= 1 && fee.bps <= MAX_FEE_BPS &&
-           reader.readString(fee.desc) && reader.readParties(fee.payer) &&
-           reader.readString(fee.address) && !fee.address.empty() &&
-           reader.readString(fee.view_key) &&
-           (fee.view_key.empty() ||
-            (fee.view_key.size() == 64 &&
-             std::all_of(fee.view_key.begin(), fee.view_key.end(),
-                         [](unsigned char c) { return std::isxdigit(c); }))) &&
-           reader.readId(fee.tx, 0) && fee.tx <= FEE_LOCK_B_SPEND;
+    if (!(reader.readId(fee.coin, 1) && (fee.coin == rule.coin_a || fee.coin == rule.coin_b) &&
+          reader.readInt(fee.bps) && fee.bps >= 1 && fee.bps <= MAX_FEE_BPS &&
+          reader.readString(fee.desc) && reader.readParties(fee.payer) &&
+          reader.readString(fee.address) && !fee.address.empty())) {
+        return false;
+    }
+    fee.view_key.clear();
+    if (version < SETTINGS_VERSION_REFERRERS &&
+        !(reader.readString(fee.view_key) &&
+          (fee.view_key.empty() ||
+           (fee.view_key.size() == 64 && std::all_of(
+                                             fee.view_key.begin(), fee.view_key.end(),
+                                             [](unsigned char c) { return std::isxdigit(c); }))))) {
+        return false;
+    }
+    if (!reader.readId(fee.tx, 0) || fee.tx > FEE_LOCK_B_SPEND) {
+        return false;
+    }
+    if (version < SETTINGS_VERSION_REFERRERS) {
+        return true;
+    }
+    int64_t referrers;
+    if (!reader.readInt(referrers) || (referrers != 0 && referrers != 1)) {
+        return false;
+    }
+    fee.referrers = referrers == 1;
+    return true;
 }
 
-bool readFeeRule(Reader &reader, FeeRule &rule)
+bool readFeeRule(Reader &reader, FeeRule &rule, int version)
 {
     int64_t collapse, n;
     if (!reader.readId(rule.coin_a, 0) || !reader.readId(rule.coin_b, 0) ||
@@ -171,7 +188,7 @@ bool readFeeRule(Reader &reader, FeeRule &rule)
     rule.collapse = collapse == 1;
     for (int64_t i = 0; i < n; i++) {
         FeeSpec fee;
-        if (!readFeeSpec(reader, fee, rule)) {
+        if (!readFeeSpec(reader, fee, rule, version)) {
             return false;
         }
         rule.fees.push_back(std::move(fee));
@@ -179,6 +196,14 @@ bool readFeeRule(Reader &reader, FeeRule &rule)
     return reader.done();
 }
 } // namespace
+
+bool validReferrer(const std::string &referrer)
+{
+    return referrer.size() <= MAX_REFERRER_BYTES &&
+           std::all_of(referrer.begin(), referrer.end(), [](unsigned char c) {
+               return c < 0x80 && (std::isalnum(c) || c == '.' || c == '_' || c == '-');
+           });
+}
 
 int packFeeOutputs(std::vector<unsigned char> &out, const std::vector<FeeOutput> &outputs)
 {
@@ -248,7 +273,7 @@ int unpackCoreTokenFees(std::vector<CoreTokenFee> &out, const std::vector<unsign
 int ServerSettings::packFeeRules(std::vector<unsigned char> &out, const std::vector<FeeRule> &rules,
                                  int version)
 {
-    if (version != SETTINGS_VERSION_FEE_TX) {
+    if (version != SETTINGS_VERSION_FEE_TX && version != SETTINGS_VERSION_REFERRERS) {
         return 1;
     }
     std::vector<std::vector<unsigned char>> bodies;
@@ -267,8 +292,14 @@ int ServerSettings::packFeeRules(std::vector<unsigned char> &out, const std::vec
             push_string(body, fee.desc);
             push_parties(body, fee.payer);
             push_string(body, fee.address);
-            push_string(body, fee.view_key);
+            // Layout 4 goes to apps, which leave the XMR lock-B fee checks to the glue
+            if (version < SETTINGS_VERSION_REFERRERS) {
+                push_string(body, fee.view_key);
+            }
             push_varint(body, fee.tx);
+            if (version >= SETTINGS_VERSION_REFERRERS) {
+                push_varint(body, fee.referrers ? 1 : 0);
+            }
         }
         bodies.push_back(std::move(body));
     }
@@ -284,7 +315,7 @@ int ServerSettings::packFeeRules(std::vector<unsigned char> &out, const std::vec
 int ServerSettings::unpackFeeRules(std::vector<FeeRule> &out) const
 {
     out.clear();
-    if (version != SETTINGS_VERSION_FEE_TX) {
+    if (version != SETTINGS_VERSION_FEE_TX && version != SETTINGS_VERSION_REFERRERS) {
         LOGE("ServerSettings: unknown version %d.", version);
         return 1;
     }
@@ -292,7 +323,7 @@ int ServerSettings::unpackFeeRules(std::vector<FeeRule> &out) const
     while (!outer.done()) {
         Reader body(nullptr, 0);
         FeeRule rule;
-        if (!outer.readBody(body) || !readFeeRule(body, rule)) {
+        if (!outer.readBody(body) || !readFeeRule(body, rule, version)) {
             LOGE("ServerSettings: malformed fee rules.");
             return 1;
         }

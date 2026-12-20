@@ -395,6 +395,111 @@ MunitResult test_fee_outputs_check(const MunitParameter params[], void *data)
     return MUNIT_OK;
 }
 
+MunitResult test_fee_outputs_referrer(const MunitParameter params[], void *data)
+{
+    const Interfaces cis;
+    std::vector<unsigned char> script{0x00, 20};
+    script.resize(22, 0x11);
+    FeeSpec web;
+    web.coin = LTC;
+    web.bps = 100;
+    web.payer = {APP};
+    munit_assert_int(0, ==, cis[LTC].getAddressForScript(web.address, script));
+    web.referrers = true;
+    FeeRule group;
+    group.coin_a = LTC;
+    group.coin_b = BTC;
+    group.fees = {web};
+    std::vector<bsx::AppFee> app_fees;
+    FeeRule rule;
+    munit_assert_int(0, ==, bsx::appFees(app_fees, rule, cis[LTC], {group}, LTC, A));
+    munit_assert_size(app_fees.size(), ==, 1);
+    munit_assert(app_fees[0].referrers);
+
+    std::vector<bsx::AppFee> allows(1), plain(1), plain_btc(1);
+    allows[0].bps = 100;
+    allows[0].address = "ltc1qweb";
+    allows[0].referrers = true;
+    plain[0].address = "ltc1qweb";
+    plain_btc[0].address = "bc1qweb";
+    auto output = [](int lock, int coin, const char *address, int64_t amount) {
+        FeeOutput out;
+        out.payer = APP;
+        out.lock = lock;
+        out.coin = coin;
+        out.address = address;
+        out.amount = amount;
+        return out;
+    };
+    std::string error;
+    auto check = [&](const std::vector<bsx::FeeTx> &txs, const std::vector<FeeOutput> &outputs,
+                     bool referred) {
+        error.clear();
+        return bsx::checkFeeOutputs(error, outputs, txs, 500, referred);
+    };
+    const std::vector<bsx::FeeTx> one{feeTx(A, LTC, 1000000, allows, 100)};
+    const std::vector<FeeOutput> split{output(A, LTC, "ltc1qweb", 5000),
+                                       output(A, LTC, "ltc1qalice", 5000)};
+    munit_assert_int(0, ==, check(one, split, true));
+    munit_assert_int(0, ==, check(one, {output(A, LTC, "ltc1qalice", 10000)}, true));
+
+    munit_assert_int(0, !=, check(one, split, false));
+    munit_assert_string_equal(error.c_str(),
+                              "A fee pays an address the server's rules do not name");
+    munit_assert_int(0, !=, check({feeTx(A, LTC, 1000000, plain, 100)}, split, true));
+    munit_assert_string_equal(error.c_str(),
+                              "A fee pays an address the server's rules do not name");
+    munit_assert_int(
+        0, !=,
+        check(one, {output(A, LTC, "ltc1qweb", 5000), output(A, LTC, "ltc1qalice", 5001)}, true));
+    munit_assert_string_equal(error.c_str(), "The fees exceed the server's announced rules");
+
+    const std::vector<bsx::FeeTx> two{feeTx(A, LTC, 1000000, allows, 100),
+                                      feeTx(B, BTC, 1000000, plain_btc, 100)};
+    munit_assert_int(
+        0, ==,
+        check(two, {output(A, LTC, "ltc1qalice", 10000), output(B, BTC, "bc1qweb", 10000)}, true));
+    munit_assert_int(0, !=, check(two, {output(B, BTC, "bc1qalice", 10000)}, true));
+    munit_assert_string_equal(error.c_str(),
+                              "A fee pays an address the server's rules do not name");
+
+    // A partner fee on the same tx keeps its address; a referrer takes at most its fee
+    std::vector<bsx::AppFee> with_partner(2);
+    with_partner[0] = allows[0];
+    with_partner[0].bps = 50;
+    with_partner[1].bps = 50;
+    with_partner[1].address = "ltc1qpartner";
+    const std::vector<bsx::FeeTx> shared{feeTx(A, LTC, 1000000, with_partner, 100)};
+    munit_assert_int(0, ==,
+                     check(shared,
+                           {output(A, LTC, "ltc1qweb", 2500), output(A, LTC, "ltc1qalice", 2500),
+                            output(A, LTC, "ltc1qpartner", 5000)},
+                           true));
+    munit_assert_int(0, !=,
+                     check(shared,
+                           {output(A, LTC, "ltc1qweb", 2500), output(A, LTC, "ltc1qalice", 2500),
+                            output(A, LTC, "ltc1qmallory", 5000)},
+                           true));
+    munit_assert_string_equal(
+        error.c_str(), "Fees to addresses the server's rules do not name exceed its referrer fees");
+    munit_assert_int(
+        0, !=,
+        check(shared, {output(A, LTC, "ltc1qalice", 5001), output(A, LTC, "ltc1qpartner", 4999)},
+              true));
+    // A small fee raised to clear its address's dust may go wholly to the referrer
+    with_partner[0].dust = 7000;
+    const std::vector<bsx::FeeTx> raised{feeTx(A, LTC, 1000000, with_partner, 200)};
+    munit_assert_int(
+        0, ==,
+        check(raised, {output(A, LTC, "ltc1qalice", 7000), output(A, LTC, "ltc1qpartner", 5000)},
+              true));
+    munit_assert_int(
+        0, !=,
+        check(raised, {output(A, LTC, "ltc1qalice", 7001), output(A, LTC, "ltc1qpartner", 5000)},
+              true));
+    return MUNIT_OK;
+}
+
 MunitResult test_fee_on_the_lock_a_spend(const MunitParameter params[], void *data)
 {
     const Interfaces cis;
@@ -444,6 +549,8 @@ static MunitTest tests[] = {
     {(char *)"fee_vector_minimums", test_fee_vector_minimums, NULL, NULL, MUNIT_TEST_OPTION_NONE,
      NULL},
     {(char *)"fee_outputs_check", test_fee_outputs_check, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"fee_outputs_referrer", test_fee_outputs_referrer, NULL, NULL, MUNIT_TEST_OPTION_NONE,
+     NULL},
     {(char *)"fee_on_the_lock_a_spend", test_fee_on_the_lock_a_spend, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {NULL, NULL, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL}};

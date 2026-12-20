@@ -3527,9 +3527,11 @@ MunitResult test_wallet_deposit_refund_address_open(const MunitParameter params[
     munit_assert(0 ==
                  ci->getScriptForPubkeyHash(refund_script, std::vector<unsigned char>(20, 0x11)));
     munit_assert(0 == ci->getAddressForScript(refund, refund_script));
-    const auto add = [&](unsigned char marker, int state, int swap_state) {
+    const auto add = [&](unsigned char marker, int state, int swap_state,
+                         const std::string &referrer = "") {
         bsx::DepositInfo deposit;
         deposit.m_deposit_id.assign(20, marker);
+        deposit.m_referrer = referrer;
         munit_assert(0 == ci->getScriptForPubkeyHash(deposit.m_script, deposit.m_deposit_id));
         deposit.m_coin_type = bsx::Coins::LTC;
         deposit.m_state = state;
@@ -3560,6 +3562,9 @@ MunitResult test_wallet_deposit_refund_address_open(const MunitParameter params[
     munit_assert(listedDeposit(running)["refund_address_open"] == true);
     munit_assert(listedDeposit(finished)["refund_address_open"] == false);
     munit_assert(listedDeposit(recovered)["refund_address_open"] == true);
+    const auto referred = add(0x34, bsx::DepositStates::RECOVERED, 0, "alice");
+    munit_assert(loadDeposit(referred).m_referrer == "alice");
+    munit_assert(loadDeposit(running).m_referrer.empty());
 
     nlohmann::json jr;
     munit_assert_int(1, ==, module.setDepositRefundAddress(jr, finished, refund));
@@ -3641,6 +3646,11 @@ MunitResult test_wallet_deposit_watch(const MunitParameter params[], void *data)
     nlohmann::json jsmall;
     munit_assert(0 != module.createDeposit(jsmall, small));
     munit_assert(jsmall["error"].get<std::string>().find("send at least") != std::string::npos);
+    bsx::DepositOptions bad_referrer = options;
+    bad_referrer.m_referrer = "a b";
+    nlohmann::json jreferrer;
+    munit_assert(0 != module.createDeposit(jreferrer, bad_referrer));
+    munit_assert(jreferrer["error"] == "Invalid referrer");
 
     munit_assert(!activeSwaps());
     munit_assert(0 == create(expiring, options));

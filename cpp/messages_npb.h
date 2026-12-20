@@ -69,6 +69,12 @@ enum MessageTypes {
 };
 
 constexpr int SETTINGS_VERSION_FEE_TX = 3;
+// Each fee also says whether a request's referrer may take a share of it
+constexpr int SETTINGS_VERSION_REFERRERS = 4;
+constexpr int PROTOCOL_REFERRER = 15;
+constexpr size_t MAX_REFERRER_BYTES = 64;
+// Empty, or letters, digits and ._- as a client name
+bool validReferrer(const std::string &referrer);
 
 constexpr size_t MAX_CLIENT_NAME_BYTES = 64;
 
@@ -269,6 +275,7 @@ class FeeSpec {
     // A view-key coin's address: its view key as the coin's wallets show it, empty otherwise
     std::string view_key;
     int tx{0}; // a FeeLock, or 0 for the lock in coin
+    bool referrers{false};
 };
 
 class FeeRule {
@@ -350,6 +357,7 @@ class SwapRequest : public NonProtobuf {
     int64_t fee_rate_from{0};
     // A view-key chain's: the address ownership_proof's reserve proof is for
     std::vector<unsigned char> address_from;
+    std::string referrer;
 
     int ownershipCommitment(unsigned char *out,
                             const std::vector<unsigned char> &server_pubkey) const;
@@ -366,6 +374,7 @@ const static std::vector<Field> SwapRequest_map = {
     {Field(9, (void *NonProtobuf::*)&SwapRequest::spend_all, NPB_INT, 0)},
     {Field(10, (void *NonProtobuf::*)&SwapRequest::fee_rate_from, NPB_INT, NPB_INT64)},
     {Field(11, (void *NonProtobuf::*)&SwapRequest::address_from, NPB_BYTES, 0)},
+    {Field(12, (void *NonProtobuf::*)&SwapRequest::referrer, NPB_BYTES, NPB_STR)},
 };
 
 class SwapSetup : public NonProtobuf {
