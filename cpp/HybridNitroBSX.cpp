@@ -18,6 +18,9 @@
 #include <future>
 #include <secp256k1.h>
 #include <stdexcept>
+#ifdef __APPLE__
+#include <sys/stat.h>
+#endif
 #include <string>
 
 namespace margelo::nitro::nitrobsx {
@@ -528,6 +531,8 @@ double HybridNitroBSX::setDataDir(const std::string &datadir_path)
     // iOS sends stdout nowhere, so the log goes to a file the host reads for
     // its debug report. Reopened on every call, as the host may have deleted the
     // directory since. A failure keeps the previous stream.
+    // initialise makes the directory too, but after this on a first launch.
+    mkdir(datadir_path.c_str(), S_IRWXU);
     bsx::SetLogUtcTimes(true);
     if (0 != bsx::SetLogFile(datadir_path + "/debug.log", 4 * 1024 * 1024, 2)) {
         LOGE("setDataDir: cannot open %s/debug.log", datadir_path.c_str());
