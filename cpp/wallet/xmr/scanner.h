@@ -147,6 +147,8 @@ class Scanner {
     // Blocks a /getblocks.bin request asks for, and how many such requests go at once.
     static constexpr uint64_t BATCH_BLOCKS = 100;
     static constexpr size_t BATCHES_IN_FLIGHT = 2;
+    // The block ids kept behind the scan, far past any reorg
+    uint64_t m_keep_block_ids{1000};
 
   private:
     enum class Requests { TIP, BLOCKS, AGREEMENT, ANCHOR };
@@ -198,6 +200,7 @@ class Scanner {
     void resetScan();
     void commitBlocks();
     void commitBlock(const CurrentBlock &block);
+    void dropBlockId(uint64_t height);
     void onTip(const DaemonResponse &response, int64_t now);
     void onBlocks(const DaemonResponse &response, uint64_t start, bool pruned);
     bool scanTx(CurrentBlock &block, const Tx &tx, const std::array<unsigned char, 32> &txid,

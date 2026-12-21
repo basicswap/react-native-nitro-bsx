@@ -641,6 +641,26 @@ void Scanner::commitBlock(const CurrentBlock &block)
         }
     }
     m_next_height = block.m_height + 1;
+    if (block.m_height >= m_keep_block_ids) {
+        dropBlockId(block.m_height - m_keep_block_ids);
+    }
+}
+
+void Scanner::dropBlockId(uint64_t height)
+{
+    // A rescan passes below ids the scan's top still needs
+    const auto known = m_block_ids.find(height);
+    if (known == m_block_ids.end() || height + m_keep_block_ids > m_block_ids.rbegin()->first) {
+        return;
+    }
+    // A lock's depth is counted from this block for as long as it's watched
+    for (const auto &[watch_id, watch] : m_watches) {
+        const ScannedOutput *lock = watch.m_lock_depth > 0 ? lockOutput(watch) : nullptr;
+        if (lock && height == lock->m_height + watch.m_lock_depth - 1) {
+            return;
+        }
+    }
+    m_block_ids.erase(known);
 }
 
 const ScannedOutput *Scanner::lockOutput(const ScanWatch &watch) const

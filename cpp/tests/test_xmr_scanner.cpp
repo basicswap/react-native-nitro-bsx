@@ -1169,7 +1169,46 @@ MunitResult test_xmr_scanner_keys_added_ahead_of_the_scan(const MunitParameter p
     return MUNIT_OK;
 }
 
+// The ids behind the scan are dropped, but for the one a lock's depth is counted from
+MunitResult test_xmr_scanner_drops_old_block_ids(const MunitParameter params[], void *data)
+{
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet lock = testWallet(ci), miner = testWallet(ci);
+    auto chain = std::make_shared<FakeChain>(ci, miner, 200);
+    chain->addBlock();
+    const uint64_t lock_height =
+        chain->addBlock({sendTx({toDest(lock.std_dest, LOCK_AMOUNT)}, false)});
+    uint64_t top = 0;
+    for (int i = 0; i < 150; ++i) {
+        top = chain->addBlock();
+    }
+    FakeDaemon daemon(chain);
+    bsx::xmr::Scanner scanner(ci, {daemon.m_client});
+    scanner.m_keep_block_ids = 20;
+    bsx::xmr::ScanWatch watch = lockWatch(lock, 1, 200, LOCK_AMOUNT);
+    scanner.addWatch(watch);
+    Pump pump(scanner, {daemon.m_client});
+    munit_assert_true(pump.until([&] { return scanner.atTip(); }));
+    munit_assert_true(
+        pump.until([&] { return scanner.lockB(1).m_state == bsx::xmr::LockBStates::CONFIRMED; }));
+
+    const uint64_t depth_height = lock_height + watch.m_lock_depth - 1;
+    munit_assert_uint64(scanner.savedAnchor(1, 201)->m_height, ==, depth_height);
+    munit_assert_uint64(scanner.savedAnchor(1, depth_height + 2)->m_height, ==, top - 19);
+
+    // A later watch passes the dropped heights again
+    const TestWallet other = testWallet(ci);
+    scanner.addWatch(lockWatch(other, 2, 200, LOCK_AMOUNT));
+    munit_assert_true(pump.until([&] { return scanner.atTip(2); }));
+    munit_assert_true(scanner.lockB(1).m_state == bsx::xmr::LockBStates::CONFIRMED);
+    munit_assert_uint64(scanner.savedAnchor(1, depth_height + 2)->m_height, ==, top - 19);
+    return MUNIT_OK;
+}
+
 static MunitTest tests[] = {
+    {(char *)"xmr_scanner_drops_old_block_ids", test_xmr_scanner_drops_old_block_ids, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_scanner_keys_added_ahead_of_the_scan",
      test_xmr_scanner_keys_added_ahead_of_the_scan, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_scanner_wallet_keys_scan_ahead", test_xmr_scanner_wallet_keys_scan_ahead, NULL,
