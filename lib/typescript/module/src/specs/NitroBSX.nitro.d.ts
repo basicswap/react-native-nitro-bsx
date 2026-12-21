@@ -210,7 +210,8 @@ export interface NitroBSX extends HybridObject<{
      * of it, and sweeps it back to refund_address when no swap takes it.
      *
      * data: coin_from, amount_from, coin_to, min_amount_to, refund_address,
-     * address_to.
+     * address_to, and optionally referrer: who sent the user, "" for none;
+     * letters, digits and ._-, at most 64 bytes.
      */
     createDeposit(data: AnyMap): AnyMap;
     listDeposits(): AnyMap;
@@ -241,6 +242,7 @@ export interface NitroBSX extends HybridObject<{
     requestSwapRecovery(): AnyMap;
     /** Lets blocks refused for a fault in the block itself become best again, and verifies them anew. */
     clearFailedBlocks(coin: string): AnyMap;
+    /** data may name a referrer, as createDeposit's does; it is sent from protocol 15. */
     requestSwap(data: AnyMap): Promise<AnyMap>;
     /**
      * Accept one of the offers listed in getRequestInfo, private or bridged. This
