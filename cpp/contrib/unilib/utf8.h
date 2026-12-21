@@ -18,8 +18,8 @@
 #include <string>
 #include "support/allocators/secure.h"
 
-typedef SecureString String;
-typedef SecureU32String U32String;
+typedef bsx::SecureString String;
+typedef bsx::SecureU32String U32String;
 
 //typedef std::string String;
 //typedef std::u32string U32String;

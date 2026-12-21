@@ -4179,7 +4179,7 @@ MunitResult test_xmr_module_wallet_keys(const MunitParameter params[], void *dat
     }
 
     bsx::BSXModule m;
-    const SecureString password = "a password";
+    const bsx::SecureString password = "a password";
     munit_assert_int(0, ==, m.setMainKeyPassword(std::string(password.begin(), password.end())));
     // A restore keeps the stored key in use; the helper's other path swaps in a host's
     initialiseXmrModule(m, "/tmp/mbsx_unittests_xmr_wallet_keys", {"http://127.0.0.1:1"},

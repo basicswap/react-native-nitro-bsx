@@ -1,0 +1,15 @@
+# The core's names the pod's own sources use. build-ios.sh makes every other name
+# local, so a vendored library's name can't meet another library's in the app; a
+# name the pod starts using goes here, or its link fails.
+__ZN3bsx*
+__ZNK3bsx*
+# Static variables inside inline functions, and their guards, so the pod and the core
+# share one
+__ZZN3bsx*
+__ZZNK3bsx*
+__ZGVZN3bsx*
+__ZGVZNK3bsx*
+# Type info only of the classes the pod's own classes derive from: on arm64 clang hides
+# the type info of a class without a key function, which ld won't export, and the pod
+# makes its own copy of those.
+__ZTIN3bsx9BSXModuleE

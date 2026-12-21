@@ -16,7 +16,6 @@
 #include <chrono>
 #include <cmath>
 #include <future>
-#include <secp256k1.h>
 #include <stdexcept>
 #ifdef __APPLE__
 #include <sys/stat.h>
@@ -473,16 +472,9 @@ std::string HybridNitroBSX::getPubkey(const std::string &vk)
         throw std::runtime_error("Invalid key size");
     }
 
-    std::vector<unsigned char> pk_data(33);
-    secp256k1_pubkey pubkey;
-    size_t outlen = 33;
-    if (1 != secp256k1_ec_pubkey_create(m_ctx, &pubkey, key_data.data())) {
-        throw std::runtime_error("secp256k1_ec_pubkey_create failed");
-    }
-    if (1 != secp256k1_ec_pubkey_serialize(m_ctx, &pk_data[0], &outlen, &pubkey,
-                                           SECP256K1_EC_COMPRESSED) ||
-        outlen != 33) {
-        throw std::runtime_error("secp256k1_ec_pubkey_serialize failed");
+    std::vector<unsigned char> pk_data;
+    if (0 != this->BSXContext::getPubkey(pk_data, key_data)) {
+        throw std::runtime_error("Pubkey from key failed");
     }
     std::string pk_out;
     if (0 != bsx::encode_hex(pk_out, pk_data)) {
@@ -577,10 +569,11 @@ double HybridNitroBSX::setRestoreMnemonic(const std::string &mnemonic, const std
                                           std::optional<bool> store_passphrase)
 {
     refuseWhileStarting("setRestoreMnemonic");
-    const SecureString extra =
-        passphrase ? SecureString(passphrase->begin(), passphrase->end()) : SecureString();
+    const bsx::SecureString extra = passphrase
+                                        ? bsx::SecureString(passphrase->begin(), passphrase->end())
+                                        : bsx::SecureString();
     const int rv =
-        this->BSXModule::setRestoreMnemonic(SecureString(mnemonic.begin(), mnemonic.end()),
+        this->BSXModule::setRestoreMnemonic(bsx::SecureString(mnemonic.begin(), mnemonic.end()),
                                             birthday, extra, store_passphrase.value_or(false));
     if (1 == rv) {
         throw std::runtime_error("setRestoreMnemonic: not a valid BIP39 phrase");
@@ -632,10 +625,10 @@ double HybridNitroBSX::setRestoreRefundAddress(const std::string &coin, const st
 std::shared_ptr<AnyMap> HybridNitroBSX::getMnemonic(const std::string &password)
 {
     return guarded("getMnemonic", [&](const std::shared_ptr<AnyMap> &rvo) {
-        SecureString mnemonic, passphrase;
+        bsx::SecureString mnemonic, passphrase;
         std::string birthday;
         const int rv = BSXModule::getMnemonic(mnemonic, passphrase, birthday,
-                                              SecureString(password.begin(), password.end()));
+                                              bsx::SecureString(password.begin(), password.end()));
         if (2 == rv) {
             throw std::runtime_error("No phrase is stored");
         }
@@ -655,9 +648,9 @@ std::shared_ptr<AnyMap> HybridNitroBSX::changeMainKeyPassword(const std::string 
                                                               const std::string &password)
 {
     return guarded("changeMainKeyPassword", [&](const std::shared_ptr<AnyMap> &rvo) {
-        const int rv =
-            BSXModule::changeMainKeyPassword(SecureString(old_password.begin(), old_password.end()),
-                                             SecureString(password.begin(), password.end()));
+        const int rv = BSXModule::changeMainKeyPassword(
+            bsx::SecureString(old_password.begin(), old_password.end()),
+            bsx::SecureString(password.begin(), password.end()));
         if (2 == rv) {
             throw std::runtime_error("The host supplies the key, so there is no stored one to "
                                      "re-seal");

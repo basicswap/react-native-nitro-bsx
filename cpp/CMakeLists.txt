@@ -466,5 +466,9 @@ else()
     # The react-native and nitro links are added by the generated
     # NitroBSX+autolinking.cmake, which android/CMakeLists.txt includes.
     target_link_libraries(NitroBSX secp256k1 mbedtls ${log-lib})
+    target_link_options(NitroBSX PRIVATE
+        "LINKER:--version-script=${CMAKE_CURRENT_SOURCE_DIR}/android_exports.map")
+    set_property(TARGET NitroBSX APPEND PROPERTY LINK_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/android_exports.map")
 endif()
 

@@ -23,7 +23,7 @@
 namespace mn = bsx::mnemonic;
 
 using json = nlohmann::json;
-using secure_bytes = std::vector<uint8_t, secure_allocator<uint8_t>>;
+using secure_bytes = std::vector<uint8_t, bsx::secure_allocator<uint8_t>>;
 
 static int decode_hex_secure(secure_bytes &out, const std::string &str)
 {
@@ -90,7 +90,7 @@ MunitResult test_mnemonic_vectors(const MunitParameter params[], void *data)
         secure_bytes entropy;
         munit_assert(0 == decode_hex_secure(entropy, v.entropy));
 
-        SecureString words;
+        bsx::SecureString words;
         std::string error;
         munit_assert(0 == mn::Encode(mn::WLL_ENGLISH, entropy, words, error));
         munit_assert(words == v.words);
@@ -125,33 +125,33 @@ static json load_vectors(const char *name)
     return json::parse(file);
 }
 
-static SecureString secure_of(const json &value)
+static bsx::SecureString secure_of(const json &value)
 {
     const std::string &s = value.get_ref<const std::string &>();
-    return SecureString(s.begin(), s.end());
+    return bsx::SecureString(s.begin(), s.end());
 }
 
-static SecureString nfkd_of(const SecureString &in)
+static bsx::SecureString nfkd_of(const bsx::SecureString &in)
 {
-    SecureU32String u32;
+    bsx::SecureU32String u32;
     ufal::unilib::utf8::decode(in, u32);
     ufal::unilib::uninorms::nfkd(u32);
-    SecureString out;
+    bsx::SecureString out;
     ufal::unilib::utf8::encode(u32, out);
     return out;
 }
 
 static void check_upstream_vector(const bsx::BSXContext &ctx, int language, const json &entropy_hex,
                                   const json &words_json, bool composed_words,
-                                  const SecureString &passphrase, const json &seed_hex,
+                                  const bsx::SecureString &passphrase, const json &seed_hex,
                                   const json &xprv)
 {
-    const SecureString words = secure_of(words_json);
+    const bsx::SecureString words = secure_of(words_json);
 
     secure_bytes entropy;
     munit_assert(0 == decode_hex_secure(entropy, entropy_hex.get<std::string>()));
 
-    SecureString encoded;
+    bsx::SecureString encoded;
     std::string error;
     munit_assert(0 == mn::Encode(language, entropy, encoded, error));
     if (composed_words) {
@@ -271,7 +271,7 @@ MunitResult test_mnemonic_reject(const MunitParameter params[], void *data)
     munit_assert(!error.empty());
 
     // Entropy must be a whole number of bytes divisible by 4.
-    SecureString words;
+    bsx::SecureString words;
     secure_bytes bad_entropy(3, 0);
     munit_assert(0 != mn::Encode(mn::WLL_ENGLISH, bad_entropy, words, error) || words.empty());
 
@@ -289,14 +289,14 @@ MunitResult test_mnemonic_reject(const MunitParameter params[], void *data)
 // decomposed form has to reach the same seed.
 MunitResult test_mnemonic_normalise(const MunitParameter params[], void *data)
 {
-    const SecureString words =
+    const bsx::SecureString words =
         "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon "
         "about";
     const std::string expected = "f37f8652bf7004d4bd4ba7702e70e647f54965758656423dde58d64fa725c1e8"
                                  "be1b0416864e10f714c0730e46f9676079b4fd4f72fcf0c09a120ae65589c091";
 
-    const SecureString composed = "\xc3\xa9";    // U+00E9
-    const SecureString decomposed = "e\xcc\x81"; // U+0065 U+0301
+    const bsx::SecureString composed = "\xc3\xa9";    // U+00E9
+    const bsx::SecureString decomposed = "e\xcc\x81"; // U+0065 U+0301
 
     secure_bytes seed_composed, seed_decomposed;
     munit_assert(0 == mn::ToSeed(words, composed, seed_composed));
@@ -307,7 +307,7 @@ MunitResult test_mnemonic_normalise(const MunitParameter params[], void *data)
     // Surrounding whitespace must not change the seed either.
     secure_bytes seed_plain, seed_padded;
     munit_assert(0 == mn::ToSeed(words, "", seed_plain));
-    munit_assert(0 == mn::ToSeed(SecureString("  ") + words + "  ", "", seed_padded));
+    munit_assert(0 == mn::ToSeed(bsx::SecureString("  ") + words + "  ", "", seed_padded));
     munit_assert(hex_of(seed_plain) ==
                  "5eb00bbddcf069084889a8ab9155568165f5c453ccb85e70811aaed6f6da5fc1"
                  "9a5ac40b389cd370d086206dec8aa6c43daea6690f20ad3d8d48b2d2ce9e38e4");
@@ -333,7 +333,7 @@ MunitResult test_mnemonic_language(const MunitParameter params[], void *data)
     munit_assert(mn::GetLanguage(mn::WLL_JAPANESE) == "Japanese");
     munit_assert(mn::GetLanguage(mn::WLL_KOREAN) == "Unknown");
 
-    SecureString word;
+    bsx::SecureString word;
     std::string error;
     munit_assert(0 == mn::GetWord(mn::WLL_ENGLISH, 0, word, error));
     munit_assert(word == "abandon");

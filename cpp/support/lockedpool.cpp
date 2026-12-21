@@ -20,6 +20,8 @@
 #include <limits>
 #include <stdexcept>
 #include <utility>
+
+namespace bsx {
 #ifdef ARENA_DEBUG
 #endif
 
@@ -404,3 +406,5 @@ void LockedPoolManager::CreateInstance()
     static LockedPoolManager instance(std::move(allocator));
     LockedPoolManager::_instance = &instance;
 }
+
+} // namespace bsx

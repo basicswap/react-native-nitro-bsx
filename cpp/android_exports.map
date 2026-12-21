@@ -1,0 +1,6 @@
+/* JNI_OnLoad loads the library; every other name stays local, so a vendored
+   library's name can't meet another library's in the app. */
+{
+  global: JNI_OnLoad;
+  local: *;
+};

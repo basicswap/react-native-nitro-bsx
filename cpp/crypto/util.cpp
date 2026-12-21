@@ -58,14 +58,6 @@ int memcmp_nta(const void *cs, const void *ct, size_t count)
     return rv;
 }
 
-void memory_cleanse(void *ptr, size_t len)
-{
-    if (!ptr || len == 0) {
-        return;
-    }
-    ::memory_cleanse(ptr, len);
-}
-
 void memcpy_reverse(void *d, const void *s, size_t count)
 {
     unsigned char *ud = (unsigned char *)d;

@@ -200,10 +200,10 @@ MunitResult test_wallet_main_extkey(const MunitParameter params[], void *data)
 
 MunitResult test_wallet_mnemonic_restore(const MunitParameter params[], void *data)
 {
-    SecureString stored_passphrase;
+    bsx::SecureString stored_passphrase;
     const std::string db_path = "/tmp/mbsx_unittests/wallet/db.sqlite";
-    const SecureString password(bsx::BSXModule::SEED_PASSWORD);
-    SecureString phrase, phrase_2;
+    const bsx::SecureString password(bsx::BSXModule::SEED_PASSWORD);
+    bsx::SecureString phrase, phrase_2;
     std::string birthday, birthday_2;
     munit_assert_int(2, ==, module.getMnemonic(phrase, stored_passphrase, birthday, password));
 
@@ -218,7 +218,7 @@ MunitResult test_wallet_mnemonic_restore(const MunitParameter params[], void *da
     std::vector<unsigned char> identity_pubkey, identity_pubkey_2;
     munit_assert(0 == module.getIdentityPubkey(identity_pubkey));
 
-    SecureString typed = "\n " + phrase + "  ";
+    bsx::SecureString typed = "\n " + phrase + "  ";
     std::replace(typed.begin(), typed.end(), ' ', '\t');
     std::transform(typed.begin(), typed.end(), typed.begin(), ::toupper);
     module.finalise();
@@ -242,7 +242,7 @@ MunitResult test_wallet_mnemonic_restore(const MunitParameter params[], void *da
     munit_assert(0 != module.initialise(false));
     module.finalise();
 
-    SecureString bad_checksum = "abandon";
+    bsx::SecureString bad_checksum = "abandon";
     for (int i = 1; i < 24; ++i) {
         bad_checksum += " abandon";
     }
@@ -260,12 +260,12 @@ MunitResult test_wallet_mnemonic_restore(const MunitParameter params[], void *da
 
 MunitResult test_wallet_new_mnemonic(const MunitParameter params[], void *data)
 {
-    SecureString stored_passphrase;
+    bsx::SecureString stored_passphrase;
     const std::string db_path = "/tmp/mbsx_unittests/wallet/db.sqlite";
-    const SecureString password(bsx::BSXModule::SEED_PASSWORD);
-    const SecureString passphrase = "an extra word";
+    const bsx::SecureString password(bsx::BSXModule::SEED_PASSWORD);
+    const bsx::SecureString passphrase = "an extra word";
     const std::string birthday = bsx::unix_to_iso_date(module.getTime());
-    SecureString phrase, phrase_2, stored;
+    bsx::SecureString phrase, phrase_2, stored;
     std::string stored_birthday;
     std::vector<unsigned char> plain, with_passphrase, made, again;
     auto restart = [&]() {
@@ -334,7 +334,7 @@ MunitResult test_wallet_new_mnemonic(const MunitParameter params[], void *data)
     munit_assert(0 == module.initialise(false));
     module.finalise();
 
-    SecureString bad_checksum = "abandon";
+    bsx::SecureString bad_checksum = "abandon";
     for (int i = 1; i < 24; ++i) {
         bad_checksum += " abandon";
     }
@@ -342,7 +342,7 @@ MunitResult test_wallet_new_mnemonic(const MunitParameter params[], void *data)
 
     bsx::secure_bytes entropy(16);
     munit_rand_memory(entropy.size(), entropy.data());
-    SecureString twelve;
+    bsx::SecureString twelve;
     std::string str_error;
     munit_assert(0 ==
                  bsx::mnemonic::Encode(bsx::mnemonic::WLL_ENGLISH, entropy, twelve, str_error));
@@ -362,20 +362,20 @@ MunitResult test_wallet_new_mnemonic(const MunitParameter params[], void *data)
 
 MunitResult test_wallet_mnemonic_japanese(const MunitParameter params[], void *data)
 {
-    SecureString stored_passphrase;
+    bsx::SecureString stored_passphrase;
     const std::string db_path = "/tmp/mbsx_unittests/wallet/db.sqlite";
-    const SecureString password(bsx::BSXModule::SEED_PASSWORD);
+    const bsx::SecureString password(bsx::BSXModule::SEED_PASSWORD);
     const std::string birthday = bsx::unix_to_iso_date(module.getTime());
-    const SecureString extra = "パスフレーズ";
-    SecureString phrase, stored;
+    const bsx::SecureString extra = "パスフレーズ";
+    bsx::SecureString phrase, stored;
     std::string stored_birthday;
     std::vector<unsigned char> made, again;
     auto restart = [&]() {
         module.finalise();
         fs::remove(db_path);
     };
-    auto recode = [](const SecureString &in, bool composed, char32_t separator) {
-        SecureU32String u32;
+    auto recode = [](const bsx::SecureString &in, bool composed, char32_t separator) {
+        bsx::SecureU32String u32;
         ufal::unilib::utf8::decode(in, u32);
         if (composed) {
             ufal::unilib::uninorms::nfc(u32);
@@ -383,13 +383,13 @@ MunitResult test_wallet_mnemonic_japanese(const MunitParameter params[], void *d
             ufal::unilib::uninorms::nfd(u32);
         }
         std::replace(u32.begin(), u32.end(), separator == U' ' ? U'\u3000' : U' ', separator);
-        SecureString out;
+        bsx::SecureString out;
         ufal::unilib::utf8::encode(u32, out);
         return out;
     };
 
     munit_assert(0 == bsx::BSXModule::newMnemonic(phrase, bsx::mnemonic::WLL_JAPANESE));
-    SecureU32String words;
+    bsx::SecureU32String words;
     ufal::unilib::utf8::decode(phrase, words);
     munit_assert_size(std::count(words.begin(), words.end(), U'\u3000'), ==, 23);
     int language{-1};
@@ -407,7 +407,7 @@ MunitResult test_wallet_mnemonic_japanese(const MunitParameter params[], void *d
                      module.getMnemonic(stored, stored_passphrase, stored_birthday, password));
     munit_assert(stored == phrase);
 
-    const SecureString written = recode(phrase, true, U'\u3000');
+    const bsx::SecureString written = recode(phrase, true, U'\u3000');
     munit_assert(written != phrase);
     restart();
     munit_assert(
@@ -438,10 +438,10 @@ MunitResult test_wallet_mnemonic_japanese(const MunitParameter params[], void *d
 MunitResult test_wallet_mnemonic_store_passphrase(const MunitParameter params[], void *data)
 {
     const std::string db_path = "/tmp/mbsx_unittests/wallet/db.sqlite";
-    const SecureString password(bsx::BSXModule::SEED_PASSWORD);
-    const SecureString passphrase = "an extra word";
+    const bsx::SecureString password(bsx::BSXModule::SEED_PASSWORD);
+    const bsx::SecureString passphrase = "an extra word";
     const std::string birthday = bsx::unix_to_iso_date(module.getTime());
-    SecureString phrase, stored, stored_passphrase;
+    bsx::SecureString phrase, stored, stored_passphrase;
     std::string stored_birthday;
     std::vector<unsigned char> made, again;
     auto restart = [&]() {
@@ -461,7 +461,7 @@ MunitResult test_wallet_mnemonic_store_passphrase(const MunitParameter params[],
     munit_assert(stored_passphrase == passphrase);
     munit_assert(0 == module.getIdentityPubkey(made));
 
-    const SecureString new_password = "another password";
+    const bsx::SecureString new_password = "another password";
     munit_assert_int(0, ==, module.changeMainKeyPassword(password, new_password));
     munit_assert_int(0, ==,
                      module.getMnemonic(stored, stored_passphrase, stored_birthday, new_password));
@@ -522,7 +522,7 @@ static uint32_t stored_iterations(bool mnemonic)
 
 MunitResult test_wallet_main_key_password(const MunitParameter params[], void *data)
 {
-    SecureString stored_passphrase;
+    bsx::SecureString stored_passphrase;
     const std::string db_path = "/tmp/mbsx_unittests/wallet/db.sqlite";
     munit_assert_uint32(stored_iterations(false), ==, bsx::BSXModule::SEED_ITERATIONS);
 
@@ -530,7 +530,7 @@ MunitResult test_wallet_main_key_password(const MunitParameter params[], void *d
     fs::remove(db_path);
     munit_assert(0 == bsx::db::check_db(db_path));
     module.m_settings.m_store_mnemonic = true;
-    const SecureString password = "a host password";
+    const bsx::SecureString password = "a host password";
     munit_assert(0 == module.loadOrCreateMainExtkey(password, bsx::BSXModule::SEED_ITERATIONS));
     std::vector<unsigned char> identity_pubkey, identity_pubkey_2;
     munit_assert(0 == module.getIdentityPubkey(identity_pubkey));
@@ -543,10 +543,10 @@ MunitResult test_wallet_main_key_password(const MunitParameter params[], void *d
     munit_assert_uint32(stored_iterations(false), ==, bsx::encrypted_seed::DEFAULT_ITERATIONS);
     munit_assert_uint32(stored_iterations(true), ==, bsx::encrypted_seed::DEFAULT_ITERATIONS);
 
-    SecureString phrase, phrase_2;
+    bsx::SecureString phrase, phrase_2;
     std::string birthday;
     munit_assert_int(0, ==, module.getMnemonic(phrase, stored_passphrase, birthday, password));
-    const SecureString new_password = "another host password";
+    const bsx::SecureString new_password = "another host password";
     munit_assert_int(0, ==, module.checkMainKeyPassword(password));
     munit_assert_int(3, ==, module.checkMainKeyPassword("wrong"));
     munit_assert_int(3, ==, module.changeMainKeyPassword("wrong", new_password));
@@ -579,7 +579,7 @@ static bool db_is_plain(const std::string &path)
     return 0 == memcmp(header, "SQLite format 3", sizeof(header));
 }
 
-static int start_with(const SecureString &password)
+static int start_with(const bsx::SecureString &password)
 {
     module.finalise();
     if (0 != module.setMainKeyPassword(std::string(password.begin(), password.end()))) {
@@ -599,8 +599,8 @@ static bool have_pending_key()
 }
 
 // The state a password change leaves when cut short before its rekey, or after it
-static void interrupt_password_change(const SecureString &old_password,
-                                      const SecureString &password, bool rekeyed)
+static void interrupt_password_change(const bsx::SecureString &old_password,
+                                      const bsx::SecureString &password, bool rekeyed)
 {
     BSX_SCOPED_LOCK lock(module.m_mtx_db);
     munit_assert(0 == module.openDB());
@@ -626,9 +626,9 @@ static void interrupt_password_change(const SecureString &old_password,
 MunitResult test_wallet_encrypted_db(const MunitParameter params[], void *data)
 {
     const std::string db_path = "/tmp/mbsx_unittests/wallet/db.sqlite";
-    const SecureString password = "a host password";
-    const SecureString new_password = "another host password";
-    const SecureString third_password = "a third host password";
+    const bsx::SecureString password = "a host password";
+    const bsx::SecureString new_password = "another host password";
+    const bsx::SecureString third_password = "a third host password";
     module.finalise();
     fs::remove(db_path);
     configure("{\"encrypt_db\":true}");

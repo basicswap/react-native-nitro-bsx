@@ -4619,7 +4619,7 @@ static std::shared_ptr<bsx::NodeClient> nodeFor(std::shared_ptr<bsx::CoinInterfa
 {
     auto node = std::make_shared<bsx::NodeClient>(std::make_shared<bsx::TimeKeeper>());
     munit_assert_int(0, ==, node->initialise(url, c_i.get(), id, ""));
-    node->setLogin("user", SecureString("password"));
+    node->setLogin("user", bsx::SecureString("password"));
     c_i->setNodeClient(node);
     c_i->setVerifyStake(false);
     return node;
@@ -4772,7 +4772,7 @@ MunitResult test_node_tip_extends_the_chain(const MunitParameter params[], void 
     });
     bsx::NodeClient client(std::make_shared<bsx::TimeKeeper>());
     munit_assert_int(0, ==, client.initialise(node.url(), c_i.get(), 9, ""));
-    client.setLogin("user", SecureString("password"));
+    client.setLogin("user", bsx::SecureString("password"));
     munit_assert_int(0, ==, client.start(0));
     bsx::BlockIndex *extended = nullptr;
     for (int i = 0; i < 400 && !extended; ++i) {

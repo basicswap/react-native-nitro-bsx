@@ -30,7 +30,7 @@ static std::vector<unsigned char> seed_of(size_t len, unsigned char first = 0)
 
 MunitResult test_encrypted_seed_roundtrip(const MunitParameter params[], void *data)
 {
-    const SecureString password = "correct horse battery staple";
+    const bsx::SecureString password = "correct horse battery staple";
 
     for (size_t len : {1, 16, 32, 63, 64, 65, 128, 512}) {
         std::vector<unsigned char> seed = seed_of(len);
@@ -56,7 +56,7 @@ MunitResult test_encrypted_seed_roundtrip(const MunitParameter params[], void *d
 
 MunitResult test_encrypted_seed_reject(const MunitParameter params[], void *data)
 {
-    const SecureString password = "correct horse battery staple";
+    const bsx::SecureString password = "correct horse battery staple";
     std::vector<unsigned char> seed = seed_of(64);
     std::vector<unsigned char> envelope;
     munit_assert(0 == es::encrypt(envelope, seed.data(), seed.size(), password, TEST_ITERATIONS));
@@ -103,7 +103,7 @@ MunitResult test_encrypted_seed_reject(const MunitParameter params[], void *data
 
 MunitResult test_encrypted_seed_salt(const MunitParameter params[], void *data)
 {
-    const SecureString password = "correct horse battery staple";
+    const bsx::SecureString password = "correct horse battery staple";
     std::vector<unsigned char> seed = seed_of(64);
 
     // Same seed and password twice must not produce the same envelope, or the
@@ -128,7 +128,7 @@ MunitResult test_encrypted_seed_salt(const MunitParameter params[], void *data)
 
 MunitResult test_encrypted_seed_default_iterations(const MunitParameter params[], void *data)
 {
-    const SecureString password = "correct horse battery staple";
+    const bsx::SecureString password = "correct horse battery staple";
     std::vector<unsigned char> seed = seed_of(64);
 
     std::vector<unsigned char> envelope;

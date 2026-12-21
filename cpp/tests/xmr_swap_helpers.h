@@ -58,7 +58,7 @@ inline void initialiseXmrModule(bsx::BSXModule &m, const std::string &dir,
     if (!restore_birthday.empty()) {
         bsx::secure_bytes entropy(32);
         munit_assert_int(0, ==, bsx::get_strong_random_bytes(entropy.data(), entropy.size()));
-        SecureString phrase;
+        bsx::SecureString phrase;
         std::string error;
         munit_assert_int(0, ==,
                          bsx::mnemonic::Encode(bsx::mnemonic::WLL_ENGLISH, entropy, phrase, error));

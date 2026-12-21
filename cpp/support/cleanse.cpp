@@ -11,8 +11,13 @@
 #include <Windows.h> // For SecureZeroMemory.
 #endif
 
+namespace bsx {
+
 void memory_cleanse(void *ptr, size_t len)
 {
+    if (!ptr || len == 0) {
+        return;
+    }
 #if defined(_MSC_VER)
     /* SecureZeroMemory is guaranteed not to be optimized out by MSVC. */
     SecureZeroMemory(ptr, len);
@@ -33,3 +38,5 @@ void memory_cleanse(void *ptr, size_t len)
     __asm__ __volatile__("" : : "r"(ptr) : "memory");
 #endif
 }
+
+} // namespace bsx

@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "support/cleanse.h"
+
 #include <cstddef>
 
 namespace bsx {
@@ -14,7 +16,6 @@ int get_pubkeyid(unsigned char *out /* 20 bytes */,
                  const unsigned char *pubkey_data /* 33 bytes */);
 int memcmp_nta(const void *cs, const void *ct, size_t count);
 void memcpy_reverse(void *d, const void *s, size_t count);
-void memory_cleanse(void *ptr, size_t len);
 
 // Wipes a stack buffer on every exit path, which matters in functions that
 // return from a dozen places after deriving key material.

@@ -232,7 +232,7 @@ struct Rig {
         }
         client = std::make_unique<bsx::NodeClient>(std::make_shared<bsx::TimeKeeper>());
         munit_assert_int(0, ==, client->initialise(server->url(), ci.get(), 4, cookie_path));
-        client->setLogin(user, SecureString(password.begin(), password.end()));
+        client->setLogin(user, bsx::SecureString(password.begin(), password.end()));
         client->m_poll_seconds = 1;
     }
     ~Rig()

@@ -84,14 +84,14 @@ int main(int argc, char **argv)
         }
         std::string line;
         const bool read = (bool)std::getline(std::cin, line);
-        const SecureString mnemonic(line.begin(), line.end());
+        const bsx::SecureString mnemonic(line.begin(), line.end());
         bsx::memory_cleanse(line.data(), line.size());
         if (!read) {
             LOGE("No mnemonic on stdin.");
             return 1;
         }
         const int rv_restore =
-            module.setRestoreMnemonic(mnemonic, restore_date, SecureString(), false);
+            module.setRestoreMnemonic(mnemonic, restore_date, bsx::SecureString(), false);
         if (rv_restore != 0) {
             LOGE("%s", rv_restore == 1   ? "The mnemonic does not decode."
                        : rv_restore == 2 ? "The restore date is not a UTC yyyy-mm-dd up to today."

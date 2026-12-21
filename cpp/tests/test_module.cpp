@@ -1157,8 +1157,8 @@ MunitResult test_node_rpc_entry(const MunitParameter params[], void *data)
         if (run == 0) {
             munit_assert(
                 waitFor([&] { return client->lastError() == "The node refused the RPC login"; }));
-            munit_assert_int(0, ==,
-                             m.setNodeLogin(bsx::Coins::PART, "alice", SecureString("secret")));
+            munit_assert_int(
+                0, ==, m.setNodeLogin(bsx::Coins::PART, "alice", bsx::SecureString("secret")));
         }
         munit_assert(waitFor([&] { return client->live(client->getTime()); }));
         nlohmann::json info;
@@ -1167,7 +1167,7 @@ MunitResult test_node_rpc_entry(const MunitParameter params[], void *data)
         const std::string info_url = info["coins"]["PART"]["node"]["url"].get<std::string>();
         munit_assert_string_equal(info_url.c_str(), url.c_str());
         if (run == 1) {
-            munit_assert_int(0, ==, m.setNodeLogin(bsx::Coins::PART, "", SecureString()));
+            munit_assert_int(0, ==, m.setNodeLogin(bsx::Coins::PART, "", bsx::SecureString()));
             munit_assert(
                 waitFor([&] { return client->lastError() == "The node refused the RPC login"; }));
         }

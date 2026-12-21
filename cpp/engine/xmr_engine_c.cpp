@@ -50,7 +50,7 @@ int xe_open(xe_engine **out, const char *config_json, const char *password, size
         if (config.is_discarded()) {
             return fail(error, "The config is not json");
         }
-        const SecureString pw(password ? password : "", password ? password_len : 0);
+        const bsx::SecureString pw(password ? password : "", password ? password_len : 0);
         auto handle = std::make_unique<xe_engine>();
         std::string message;
         if (0 != bsx::XmrEngine::open(handle->m_engine, config, pw, message)) {
@@ -515,7 +515,7 @@ int xe_status(xe_engine *engine, char **json)
 int xe_rekey(xe_engine *engine, const char *password, size_t password_len, char **error)
 {
     try {
-        const SecureString pw(password ? password : "", password ? password_len : 0);
+        const bsx::SecureString pw(password ? password : "", password ? password_len : 0);
         std::string message;
         if (0 != engine->m_engine->rekey(pw, message)) {
             return fail(error, message);

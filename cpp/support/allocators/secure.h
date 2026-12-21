@@ -12,6 +12,8 @@
 #include <memory>
 #include <string>
 
+namespace bsx {
+
 //
 // Allocator that locks its contents from being paged
 // out of memory and clears its contents before deletion.
@@ -81,5 +83,7 @@ secure_unique_ptr<T> make_secure_unique(Args&&... as)
         throw;
     }
 }
+
+} // namespace bsx
 
 #endif // BITCOIN_SUPPORT_ALLOCATORS_SECURE_H

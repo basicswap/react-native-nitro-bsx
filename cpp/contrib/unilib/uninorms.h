@@ -16,7 +16,7 @@
 #include <string>
 #include "support/allocators/secure.h"
 
-typedef SecureU32String U32String;
+typedef bsx::SecureU32String U32String;
 
 namespace ufal {
 namespace unilib {

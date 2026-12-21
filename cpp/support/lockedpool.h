@@ -12,6 +12,8 @@
 #include <mutex>
 #include <unordered_map>
 
+namespace bsx {
+
 /**
  * OS-dependent allocation and deallocation of locked/pinned memory pages.
  * Abstract base class.
@@ -236,5 +238,7 @@ private:
 
     static LockedPoolManager* _instance;
 };
+
+} // namespace bsx
 
 #endif // BITCOIN_SUPPORT_LOCKEDPOOL_H
