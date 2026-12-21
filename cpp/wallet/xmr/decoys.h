@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <random>
+#include <span>
 #include <vector>
 
 namespace bsx {
@@ -16,7 +17,9 @@ namespace xmr {
 // wallet2's gamma_picker, over the cumulative RingCT output counts per block from height 0.
 class GammaPicker {
   public:
+    // Refers to rct_offsets, which must outlive the picks
     int init(const std::vector<uint64_t> &rct_offsets);
+    int init(std::vector<uint64_t> &&) = delete;
     // An unusable pick is UINT64_MAX, as in wallet2.
     uint64_t pick();
     uint64_t numRctOuts() const { return m_num_rct_outputs; }
@@ -30,7 +33,7 @@ class GammaPicker {
     };
     Engine m_engine;
     std::gamma_distribution<double> m_gamma;
-    std::vector<uint64_t> m_rct_offsets;
+    std::span<const uint64_t> m_rct_offsets;
     size_t m_end{0};
     uint64_t m_num_rct_outputs{0};
     double m_average_output_time{0};

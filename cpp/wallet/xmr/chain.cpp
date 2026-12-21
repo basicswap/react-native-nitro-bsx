@@ -1471,10 +1471,14 @@ void Chain::onDistribution(const DaemonResponse &response)
         }
         return;
     }
-    if (!appends) {
+    if (appends) {
+        // Exactly, as the insert would double a list of millions
+        m_rct_offsets.reserve(m_rct_offsets.size() + offsets.size());
+        m_rct_offsets.insert(m_rct_offsets.end(), offsets.begin(), offsets.end());
+    } else {
         m_rct_start = start;
+        m_rct_offsets = std::move(offsets);
     }
-    m_rct_offsets.insert(m_rct_offsets.end(), offsets.begin(), offsets.end());
     const uint64_t top = m_rct_start + m_rct_offsets.size() - 1;
     m_distribution_fresh_to = top;
     const size_t keep =

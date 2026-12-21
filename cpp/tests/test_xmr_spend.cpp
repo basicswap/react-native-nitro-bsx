@@ -182,10 +182,12 @@ MunitResult test_xmr_fee_rules(const MunitParameter params[], void *data)
 MunitResult test_xmr_gamma_picker(const MunitParameter params[], void *data)
 {
     bsx::xmr::GammaPicker picker;
-    munit_assert_int(0, !=, picker.init(uniformOffsets(10, 4)));
+    const std::vector<uint64_t> offsets_1 = uniformOffsets(10, 4);
+    munit_assert_int(0, !=, picker.init(offsets_1));
     // Four years, so the gamma's tail beyond the oldest output is ~0.7% of picks
     const size_t blocks = 4 * 262800;
-    munit_assert_int(0, ==, picker.init(uniformOffsets(blocks, 4)));
+    const std::vector<uint64_t> offsets_2 = uniformOffsets(blocks, 4);
+    munit_assert_int(0, ==, picker.init(offsets_2));
     const uint64_t num_outs = picker.numRctOuts();
     munit_assert_uint64(num_outs, ==, (blocks - 9) * 4);
 
@@ -215,7 +217,8 @@ MunitResult test_xmr_gamma_picker(const MunitParameter params[], void *data)
 MunitResult test_xmr_ring_building(const MunitParameter params[], void *data)
 {
     bsx::xmr::GammaPicker picker;
-    munit_assert_int(0, ==, picker.init(uniformOffsets(2000, 4)));
+    const std::vector<uint64_t> offsets_3 = uniformOffsets(2000, 4);
+    munit_assert_int(0, ==, picker.init(offsets_3));
     const uint64_t real_index = 5000;
     std::vector<uint64_t> request, order;
     munit_assert_int(0, ==, bsx::xmr::pickRingCandidates(request, order, picker, real_index));
@@ -311,7 +314,8 @@ MunitResult test_xmr_ring_building(const MunitParameter params[], void *data)
     munit_assert_int(0, !=, bsx::xmr::buildRing(ring, position, request, short_outs, order, real));
 
     bsx::xmr::GammaPicker small;
-    munit_assert_int(0, ==, small.init(uniformOffsets(20, 2)));
+    const std::vector<uint64_t> offsets_4 = uniformOffsets(20, 2);
+    munit_assert_int(0, ==, small.init(offsets_4));
     munit_assert_uint64(small.numRctOuts(), ==, 22);
     munit_assert_int(0, ==, bsx::xmr::pickRingCandidates(request, order, small, 7));
     munit_assert_size(request.size(), ==, 75);
@@ -333,7 +337,8 @@ MunitResult test_xmr_ring_building(const MunitParameter params[], void *data)
     munit_assert_size(order.size(), ==, 0);
 
     bsx::xmr::GammaPicker tiny;
-    munit_assert_int(0, ==, tiny.init(uniformOffsets(21, 1)));
+    const std::vector<uint64_t> offsets_5 = uniformOffsets(21, 1);
+    munit_assert_int(0, ==, tiny.init(offsets_5));
     munit_assert_uint64(tiny.numRctOuts(), ==, 12);
     munit_assert_int(0, ==, bsx::xmr::pickRingCandidates(request, order, tiny, 3));
     std::map<uint64_t, bsx::xmr::OutsEntry> tiny_chain;

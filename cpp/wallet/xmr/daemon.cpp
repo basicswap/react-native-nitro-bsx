@@ -519,12 +519,15 @@ int parseDistribution(std::vector<uint64_t> &rct_offsets, const nlohmann::json &
         return 1;
     }
     std::vector<unsigned char> counts;
-    if (0 != decode_hex(counts, values->get<std::string>())) {
+    if (0 != decode_hex(counts, values->get_ref<const std::string &>())) {
         return 1;
     }
     if (start_height) {
         *start_height = start->get<uint64_t>();
     }
+    const size_t entries =
+        std::count_if(counts.begin(), counts.end(), [](unsigned char b) { return !(b & 0x80); });
+    rct_offsets.reserve(std::min(entries, max_entries));
     uint64_t total = base->get<uint64_t>();
     for (size_t o = 0; o < counts.size();) {
         uint64_t count = 0;
