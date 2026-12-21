@@ -78,6 +78,10 @@ Patched to take boost, libsodium and cryptonote_basic out:
 Patched for libc++, which deprecates std::is_pod from C++20:
 - memwipe.h: std::is_trivial and std::is_standard_layout, which are what
   std::is_pod means.
+Patched for C Tor, which react-native-nitro-tor links into the same iOS app with
+a memwipe(void *, uint8_t, size_t) of its own:
+- memwipe.h: memwipe is a macro for bsx_memwipe, so the definition and every
+  caller, all of which include it, use that name.
 Patched for UBSan, since a left shift of a negative value is undefined in C:
 - crypto-ops.c: each left shift of a signed value (the carries, limbs and
   signum terms) is a multiplication by the same power of two.  fe_tobytes

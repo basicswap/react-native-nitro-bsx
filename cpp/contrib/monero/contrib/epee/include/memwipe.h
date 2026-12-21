@@ -30,6 +30,10 @@
 
 #pragma once
 
+// Tor, which react-native-nitro-tor links into the same iOS app, has its own
+// memwipe(void *, uint8_t, size_t)
+#define memwipe bsx_memwipe
+
 #ifdef __cplusplus
 #include <array>
 #include <cstddef>
