@@ -1282,7 +1282,63 @@ MunitResult test_xmr_scanner_out_of_memory(const MunitParameter params[], void *
     return MUNIT_OK;
 }
 
+// Blocks only a removed watch needed aren't scanned for the watches left, or for a later one
+MunitResult test_xmr_scanner_skips_unwatched(const MunitParameter params[], void *data)
+{
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet removed = testWallet(ci), kept = testWallet(ci), miner = testWallet(ci);
+    auto chain = std::make_shared<FakeChain>(ci, miner, 200);
+    while (chain->addBlock() < 204) {
+    }
+    chain->addBlock({sendTx({toDest(removed.std_dest, LOCK_AMOUNT)}, false)});
+    while (chain->addBlock() < 999) {
+    }
+    const uint64_t paid = chain->addBlock({sendTx({toDest(kept.std_dest, LOCK_AMOUNT)}, false)});
+    while (chain->addBlock() < 1010) {
+    }
+    for (int i = 0; i < 4; ++i) {
+        const bool added_later = i & 1, held = i & 2;
+        FakeDaemon daemon(chain);
+        bsx::xmr::Scanner scanner(ci, {daemon.m_client});
+        scanner.m_keep_block_ids = 20;
+        Pump pump(scanner, {daemon.m_client});
+        const auto watch = lockWatch(kept, 2, paid - 5, LOCK_AMOUNT);
+        if (!added_later) {
+            scanner.addWatch(watch);
+        }
+        auto removed_watch = lockWatch(removed, 1, 200, LOCK_AMOUNT);
+        removed_watch.m_hold = held;
+        scanner.addWatch(removed_watch);
+        munit_assert_true(
+            pump.until([&] { return scanner.scannedHeight() >= (held ? 205 : 250); }));
+        if (held) {
+            pump.steps(20);
+            munit_assert_int64(scanner.scannedHeight(), ==, 205);
+        }
+        scanner.removeWatch(1);
+        if (added_later) {
+            scanner.addWatch(watch);
+        }
+        munit_assert_int64(scanner.scannedHeight(), ==, (int64_t)paid - 6);
+        munit_assert_true(pump.until([&] { return scanner.atTip(); }));
+        munit_assert_size(scanner.outputs(2).size(), ==, 1);
+        munit_assert_uint64(scanner.outputs(2)[0].m_height, ==, paid);
+
+        munit_assert_uint64(scanner.savedAnchor(2, 201)->m_height, ==, watch.m_start_height);
+
+        // One from below is still scanned from its own start
+        scanner.addWatch(lockWatch(removed, 3, paid - 20, LOCK_AMOUNT));
+        munit_assert_int64(scanner.scannedHeight(), ==, (int64_t)paid - 21);
+        munit_assert_true(pump.until([&] { return scanner.atTip(3); }));
+        munit_assert_size(scanner.outputs(2).size(), ==, 1);
+    }
+    return MUNIT_OK;
+}
+
 static MunitTest tests[] = {
+    {(char *)"xmr_scanner_skips_unwatched", test_xmr_scanner_skips_unwatched, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_scanner_drops_old_block_ids", test_xmr_scanner_drops_old_block_ids, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_scanner_out_of_memory", test_xmr_scanner_out_of_memory, NULL, NULL,

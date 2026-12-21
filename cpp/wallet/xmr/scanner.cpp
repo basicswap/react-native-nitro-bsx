@@ -55,6 +55,7 @@ void Scanner::addWatch(const ScanWatch &watch)
     } else {
         // Blocks fetched ahead were scanned without this watch
         resetScan();
+        skipUnwatched();
     }
     m_base_height =
         m_base_height ? std::min(*m_base_height, watch.m_start_height) : watch.m_start_height;
@@ -185,6 +186,7 @@ void Scanner::removeWatch(int64_t watch_id)
                                [](const auto &w) { return w.second.m_hold; })) {
         releaseHold();
     }
+    skipUnwatched();
 }
 
 void Scanner::releaseHold()
@@ -376,6 +378,28 @@ void Scanner::resetScan()
     m_ahead.clear();
     m_batches.clear();
     m_scan_epoch++;
+}
+
+void Scanner::skipUnwatched()
+{
+    if (!m_next_height || m_watch_next.empty()) {
+        return;
+    }
+    uint64_t lowest = UINT64_MAX;
+    for (const auto &[watch_id, next] : m_watch_next) {
+        lowest = std::min(lowest, next);
+    }
+    if (lowest <= *m_next_height) {
+        return;
+    }
+    LOGI("Scanner: no watch needs the blocks from %llu, continuing at %llu",
+         (unsigned long long)*m_next_height, (unsigned long long)lowest);
+    resetScan();
+    m_next_height = lowest;
+    for (auto it = m_block_ids.begin();
+         it != m_block_ids.end() && it->first + m_keep_block_ids < lowest;) {
+        dropBlockId((it++)->first);
+    }
 }
 
 void Scanner::rewind(uint64_t height)

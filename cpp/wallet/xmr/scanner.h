@@ -121,7 +121,7 @@ class Scanner {
     bool m_rescan_only{false};
     std::optional<uint64_t> m_stop_height;
     LockBStatus lockB(int64_t watch_id) const;
-    // The highest block verified so far, or -1 before the first.
+    // Every watch is scanned up to here, or starts above it; -1 before the first.
     int64_t scannedHeight() const;
     // The highest block verified for the watch, contiguously from its start, or -1.
     int64_t scannedHeight(int64_t watch_id) const;
@@ -202,6 +202,7 @@ class Scanner {
     void scanBackTo(uint64_t height);
     uint64_t watchNext(int64_t watch_id) const;
     void resetScan();
+    void skipUnwatched();
     void commitBlocks();
     void commitBlock(const CurrentBlock &block);
     void dropBlockId(uint64_t height);
