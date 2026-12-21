@@ -311,7 +311,24 @@ void DaemonClient::worker()
             request = m_requests.front();
             m_requests.pop_front();
         }
-        DaemonResponse response = call(request);
+        DaemonResponse response;
+        try {
+            response = call(request);
+        } catch (const std::bad_alloc &) {
+            LOGE("DaemonClient %d: out of memory reading a reply", m_client_id);
+            // What is left of the reply would be read as the next one
+            if (m_transport) {
+                m_transport->close();
+                m_transport.reset();
+            }
+            response = DaemonResponse();
+            response.m_request_id = request.m_id;
+            response.m_request = request.m_request;
+            response.m_watched_id = request.m_watched_id;
+            response.m_client_id = m_client_id;
+            response.m_error = "out of memory";
+            response.m_out_of_memory = true;
+        }
         {
             BSX_SCOPED_LOCK lock(m_mtx_responses);
             m_responses.push_back(std::move(response));

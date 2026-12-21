@@ -145,11 +145,16 @@ void Bridge::listener()
         if (res != RecvResult::OK) {
             continue;
         }
-        if (0 != m_assembler.feed(buffer, len)) {
-            LOGW("Bridge: %s bad frame", m_host.c_str());
-            break;
-        }
-        if (0 != drainAssembler()) {
+        try {
+            if (0 != m_assembler.feed(buffer, len)) {
+                LOGW("Bridge: %s bad frame", m_host.c_str());
+                break;
+            }
+            if (0 != drainAssembler()) {
+                break;
+            }
+        } catch (const std::bad_alloc &) {
+            LOGE("Bridge: %s out of memory reading a message", m_host.c_str());
             break;
         }
     }

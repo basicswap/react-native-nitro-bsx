@@ -189,55 +189,65 @@ void ElectrumClient::tcpListener()
         size_t buf_size = BUF_SIZE;
         RecvResult res = transport->tryRecv(buffer, &buf_size, 1000 /* timeout */);
         if (res == RecvResult::OK) {
-            // m_host.c_str());
-            response_buffer.reserve(std::min(response_buffer.size() + buf_size, max_response_size));
-            for (size_t i = 0; i < buf_size; ++i) {
-                if (buffer[i] == '\n') {
-                    if (dropping_line) {
-                        dropping_line = false;
+            try {
+                response_buffer.reserve(
+                    std::min(response_buffer.size() + buf_size, max_response_size));
+                for (size_t i = 0; i < buf_size; ++i) {
+                    if (buffer[i] == '\n') {
+                        if (dropping_line) {
+                            dropping_line = false;
+                            continue;
+                        }
+                        json jbody;
+                        try {
+                            std::string str_error;
+                            const int rv_parse =
+                                parse_json(jbody,
+                                           std::string_view((const char *)response_buffer.data(),
+                                                            response_buffer.size()),
+                                           str_error);
+                            if (rv_parse == 0) {
+                                processMessage(jbody);
+                            } else {
+                                LOGW("Electrum %s %s: JSON parse error: %s", m_ci->coinTicker(),
+                                     m_host.c_str(), str_error.c_str());
+                                if (rv_parse == 2) {
+                                    BSX_SCOPED_LOCK lock(m_mtx_req);
+                                    noteBadReply();
+                                } else {
+                                    response_buffer.resize(
+                                        std::min<size_t>(response_buffer.size(), 256));
+                                    LOGW("response_buffer: %s",
+                                         bsx::hex_str(response_buffer).c_str());
+                                }
+                            }
+                        } catch (std::exception &ex) {
+                            LOGW("Electrum %s %s: listener error: %s", m_ci->coinTicker(),
+                                 m_host.c_str(), ex.what());
+                        }
+                        response_buffer.resize(0);
+                        // num_responses++;
                         continue;
                     }
-                    json jbody;
-                    try {
-                        std::string str_error;
-                        const int rv_parse =
-                            parse_json(jbody,
-                                       std::string_view((const char *)response_buffer.data(),
-                                                        response_buffer.size()),
-                                       str_error);
-                        if (rv_parse == 0) {
-                            processMessage(jbody);
-                        } else {
-                            LOGW("Electrum %s %s: JSON parse error: %s", m_ci->coinTicker(),
-                                 m_host.c_str(), str_error.c_str());
-                            if (rv_parse == 2) {
-                                BSX_SCOPED_LOCK lock(m_mtx_req);
-                                noteBadReply();
-                            } else {
-                                LOGW("response_buffer: %s", bsx::hex_str(response_buffer).c_str());
-                            }
-                        }
-                    } catch (std::exception &ex) {
-                        LOGW("Electrum %s %s: listener error: %s", m_ci->coinTicker(),
-                             m_host.c_str(), ex.what());
+                    if (dropping_line) {
+                        continue;
                     }
-                    response_buffer.resize(0);
-                    // num_responses++;
-                    continue;
+                    if (response_buffer.size() >= max_response_size) {
+                        LOGW("Electrum %s %s: Dropping response bytes: %zu", m_ci->coinTicker(),
+                             m_host.c_str(), response_buffer.size());
+                        response_buffer.resize(0);
+                        dropping_line = true;
+                        continue;
+                    }
+                    response_buffer.push_back(buffer[i]);
                 }
-                if (dropping_line) {
-                    continue;
-                }
-                if (response_buffer.size() >= max_response_size) {
-                    LOGW("Electrum %s %s: Dropping response bytes: %zu", m_ci->coinTicker(),
-                         m_host.c_str(), response_buffer.size());
-                    response_buffer.resize(0);
-                    dropping_line = true;
-                    continue;
-                }
-                response_buffer.push_back(buffer[i]);
-            }
 
+            } catch (const std::bad_alloc &) {
+                LOGE("Electrum %s %s: out of memory reading a reply, reconnecting",
+                     m_ci->coinTicker(), m_host.c_str());
+                transport->close();
+                break;
+            }
         } else if (res == RecvResult::FAILED) {
             if (!m_running) {
                 break; // stop() shut the socket down to wake the read

@@ -1378,7 +1378,16 @@ bool Chain::handleJob(const DaemonResponse &response, int64_t now)
     m_jobs.erase(it);
     if (kind == Jobs::DISTRIBUTION) {
         m_distribution_pending = false;
-        onDistribution(response);
+        try {
+            onDistribution(response);
+        } catch (const std::bad_alloc &) {
+            LOGE("Chain: out of memory reading the output distribution");
+            DaemonResponse failed;
+            failed.m_client_id = response.m_client_id;
+            failed.m_error = "out of memory";
+            failed.m_out_of_memory = true;
+            onDistribution(failed);
+        }
         return true;
     }
     if (kind == Jobs::SEND || kind == Jobs::TX) {
@@ -1462,7 +1471,9 @@ void Chain::onDistribution(const DaemonResponse &response)
         return;
     }
     if (!error.empty()) {
-        m_daemon = (m_daemon + 1) % m_daemons.size();
+        if (!response.m_out_of_memory) {
+            m_daemon = (m_daemon + 1) % m_daemons.size();
+        }
         for (auto &[id, sweep] : m_sweeps) {
             if (sweep.m_result.m_state == ViewKeySweepStates::BUILDING &&
                 sweep.m_stage == Sweep::Stages::DISTRIBUTION) {

@@ -50,6 +50,7 @@ struct DaemonResponse {
     std::string m_error;
     int m_rpc_error_code{0};
     nlohmann::json m_result;
+    bool m_out_of_memory{false}; // This device's failure, not the daemon's
 };
 
 class DaemonClient {

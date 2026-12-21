@@ -147,6 +147,10 @@ class Scanner {
     // Blocks a /getblocks.bin request asks for, and how many such requests go at once.
     static constexpr uint64_t BATCH_BLOCKS = 100;
     static constexpr size_t BATCHES_IN_FLIGHT = 2;
+    static constexpr uint64_t MIN_BATCH_BLOCKS = 5;
+    static constexpr int64_t MEMORY_RETRY_SECONDS = 10;
+    // The batches that must fit before a halved batch size is doubled
+    int m_grow_after_batches{100};
     // The block ids kept behind the scan, far past any reorg
     uint64_t m_keep_block_ids{1000};
 
@@ -201,6 +205,8 @@ class Scanner {
     void commitBlocks();
     void commitBlock(const CurrentBlock &block);
     void dropBlockId(uint64_t height);
+    void outOfMemory(int64_t now);
+    void batchFitted();
     void onTip(const DaemonResponse &response, int64_t now);
     void onBlocks(const DaemonResponse &response, uint64_t start, bool pruned);
     bool scanTx(CurrentBlock &block, const Tx &tx, const std::array<unsigned char, 32> &txid,
@@ -241,6 +247,10 @@ class Scanner {
     };
     // A /getblocks.bin request's start height, to the height after the last it asked for
     std::map<uint64_t, Batch> m_batches;
+    // Halved each time a batch doesn't fit in memory
+    uint64_t m_batch_blocks{BATCH_BLOCKS};
+    int m_batches_fitted{0};
+    int64_t m_memory_retry_at{0};
     bool m_held{false};
     // Bumped when the scan restarts, so answers to its dropped requests are ignored
     uint64_t m_scan_epoch{0};

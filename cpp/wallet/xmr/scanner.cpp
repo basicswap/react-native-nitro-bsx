@@ -220,7 +220,7 @@ void Scanner::update(int64_t now)
             return;
         }
     }
-    if (m_tip && m_next_height) {
+    if (m_tip && m_next_height && now >= m_memory_retry_at) {
         // At 0 monerod reads block ids instead of the height, and the genesis block pays no watch
         if (*m_next_height == 0) {
             m_next_height = 1;
@@ -238,7 +238,7 @@ void Scanner::update(int64_t now)
         const uint64_t last = m_stop_height ? std::min(*m_tip, *m_stop_height) : *m_tip;
         uint64_t height = *m_next_height;
         while (m_batches.size() < BATCHES_IN_FLIGHT && height <= last &&
-               height < *m_next_height + BATCHES_IN_FLIGHT * BATCH_BLOCKS) {
+               height < *m_next_height + BATCHES_IN_FLIGHT * m_batch_blocks) {
             const auto batch = std::find_if(m_batches.begin(), m_batches.end(), [&](const auto &b) {
                 return b.first <= height && height < b.second.m_end;
             });
@@ -250,7 +250,7 @@ void Scanner::update(int64_t now)
                 ++height;
                 continue;
             }
-            uint64_t count = std::min(BATCH_BLOCKS, last - height + 1);
+            uint64_t count = std::min(m_batch_blocks, last - height + 1);
             const bool pruned = height < checked_from;
             if (pruned) {
                 count = std::min(count, checked_from - height);
@@ -310,8 +310,17 @@ bool Scanner::handleResponse(const DaemonResponse &response, int64_t now)
                         (long long)ms, response.m_error.empty() ? "" : ", ",
                         response.m_error.c_str());
                     m_batches.erase(batch);
-                    if (from_primary) {
-                        onBlocks(response, pending.m_height, pruned);
+                    if (response.m_out_of_memory) {
+                        outOfMemory(now);
+                    } else if (from_primary) {
+                        try {
+                            onBlocks(response, pending.m_height, pruned);
+                            if (pending.m_scan_epoch == m_scan_epoch) {
+                                batchFitted();
+                            }
+                        } catch (const std::bad_alloc &) {
+                            outOfMemory(now);
+                        }
                     }
                 }
             }
@@ -332,6 +341,30 @@ void Scanner::failPrimary(const char *reason)
     resetScan();
     m_tip.reset();
     m_primary = (m_primary + 1) % m_daemons.size();
+}
+
+void Scanner::outOfMemory(int64_t now)
+{
+    // First, as it frees the blocks fetched ahead
+    const bool held = m_held;
+    scanBackTo(*m_next_height);
+    m_held = held;
+    m_batch_blocks = std::max(MIN_BATCH_BLOCKS, m_batch_blocks / 2);
+    m_batches_fitted = 0;
+    m_memory_retry_at = now + MEMORY_RETRY_SECONDS;
+    LOGE("Scanner: out of memory at block %llu, asking for %llu blocks at a time in %d s",
+         (unsigned long long)*m_next_height, (unsigned long long)m_batch_blocks,
+         (int)MEMORY_RETRY_SECONDS);
+}
+
+void Scanner::batchFitted()
+{
+    if (m_batch_blocks == BATCH_BLOCKS || ++m_batches_fitted < m_grow_after_batches) {
+        return;
+    }
+    m_batches_fitted = 0;
+    m_batch_blocks = std::min(BATCH_BLOCKS, m_batch_blocks * 2);
+    LOGI("Scanner: asking for %llu blocks at a time again", (unsigned long long)m_batch_blocks);
 }
 
 void Scanner::resetScan()
@@ -380,6 +413,9 @@ uint64_t Scanner::watchNext(int64_t watch_id) const
 
 void Scanner::onTip(const DaemonResponse &response, int64_t now)
 {
+    if (response.m_out_of_memory) {
+        return;
+    }
     const auto height = response.m_result.find("height");
     if (!response.m_error.empty() || height == response.m_result.end() ||
         !height->is_number_unsigned() || height->get<uint64_t>() == 0) {
@@ -648,9 +684,8 @@ void Scanner::commitBlock(const CurrentBlock &block)
 
 void Scanner::dropBlockId(uint64_t height)
 {
-    // A rescan passes below ids the scan's top still needs
     const auto known = m_block_ids.find(height);
-    if (known == m_block_ids.end() || height + m_keep_block_ids > m_block_ids.rbegin()->first) {
+    if (known == m_block_ids.end()) {
         return;
     }
     // A lock's depth is counted from this block for as long as it's watched

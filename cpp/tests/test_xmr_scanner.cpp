@@ -1206,8 +1206,86 @@ MunitResult test_xmr_scanner_drops_old_block_ids(const MunitParameter params[], 
     return MUNIT_OK;
 }
 
+// A batch too large for this device's memory is asked for again, smaller, from the same daemon
+MunitResult test_xmr_scanner_out_of_memory(const MunitParameter params[], void *data)
+{
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet lock = testWallet(ci), miner = testWallet(ci);
+    auto chain = std::make_shared<FakeChain>(ci, miner, 200);
+    chain->addBlock();
+    chain->addBlock({sendTx({toDest(lock.std_dest, LOCK_AMOUNT)}, false)});
+    while (chain->addBlock() < 700) {
+    }
+    FakeDaemon first(chain), second(chain);
+    bsx::xmr::Scanner scanner(ci, {first.m_client, second.m_client});
+    scanner.m_grow_after_batches = 4;
+    scanner.addWatch(lockWatch(lock, 1, 200, LOCK_AMOUNT));
+
+    int64_t now = 1000;
+    scanner.update(now);
+    for (const auto &response : takeResponses(*first.m_client, 1)) {
+        scanner.handleResponse(response, now);
+    }
+    scanner.update(now);
+    auto batches = takeResponses(*first.m_client, bsx::xmr::Scanner::BATCHES_IN_FLIGHT);
+    for (auto &response : batches) {
+        response.m_result = nlohmann::json::object();
+        response.m_error = "out of memory";
+        response.m_out_of_memory = true;
+        munit_assert_true(scanner.handleResponse(response, now));
+    }
+    munit_assert_int64(scanner.scannedHeight(), ==, 199);
+
+    const uint64_t asked = chain->m_get_block_requests;
+    now += bsx::xmr::Scanner::MEMORY_RETRY_SECONDS - 1;
+    scanner.m_tip_refresh_seconds = 1000;
+    scanner.update(now);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    munit_assert_uint64(chain->m_get_block_requests, ==, asked);
+
+    scanner.update(++now);
+    batches = takeResponses(*first.m_client, bsx::xmr::Scanner::BATCHES_IN_FLIGHT);
+    munit_assert_size(batches[0].m_result["blocks"].size(), ==,
+                      bsx::xmr::Scanner::BATCH_BLOCKS / 2);
+    for (const auto &response : batches) {
+        scanner.handleResponse(response, now);
+    }
+    munit_assert_int64(scanner.scannedHeight(), ==, 199 + (int64_t)bsx::xmr::Scanner::BATCH_BLOCKS);
+    munit_assert_size(scanner.outputs(1).size(), ==, 1);
+
+    // Nor is a tip that didn't fit the daemon's fault. The lock's block is asked for here too.
+    now += scanner.m_tip_refresh_seconds;
+    scanner.update(now);
+    for (auto &response :
+         takeResponses(*first.m_client, 2 + bsx::xmr::Scanner::BATCHES_IN_FLIGHT)) {
+        if (response.m_request == bsx::xmr::DaemonRequests::GET_INFO) {
+            response.m_result = nlohmann::json::object();
+            response.m_error = "out of memory";
+            response.m_out_of_memory = true;
+        } else if (response.m_request == bsx::xmr::DaemonRequests::GET_BLOCKS_BIN) {
+            munit_assert_size(response.m_result["blocks"].size(), ==,
+                              bsx::xmr::Scanner::BATCH_BLOCKS / 2);
+        }
+        scanner.handleResponse(response, now);
+    }
+    munit_assert_int64(scanner.scannedHeight(), ==,
+                       199 + 2 * (int64_t)bsx::xmr::Scanner::BATCH_BLOCKS);
+
+    // Enough batches have fitted to ask for full ones again
+    scanner.update(++now);
+    batches = takeResponses(*first.m_client, 1 + bsx::xmr::Scanner::BATCHES_IN_FLIGHT);
+    munit_assert_true(std::any_of(batches.begin(), batches.end(), [](const auto &response) {
+        return response.m_request == bsx::xmr::DaemonRequests::GET_BLOCKS_BIN &&
+               response.m_result["blocks"].size() == bsx::xmr::Scanner::BATCH_BLOCKS;
+    }));
+    return MUNIT_OK;
+}
+
 static MunitTest tests[] = {
     {(char *)"xmr_scanner_drops_old_block_ids", test_xmr_scanner_drops_old_block_ids, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"xmr_scanner_out_of_memory", test_xmr_scanner_out_of_memory, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_scanner_keys_added_ahead_of_the_scan",
      test_xmr_scanner_keys_added_ahead_of_the_scan, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},

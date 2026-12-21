@@ -176,11 +176,16 @@ void Relay::listener()
         if (res != RecvResult::OK) {
             continue;
         }
-        if (0 != m_assembler.feed(buffer, len)) {
-            LOGW("Nostr relay %s: bad frame", m_url.c_str());
-            break;
-        }
-        if (0 != drainAssembler()) {
+        try {
+            if (0 != m_assembler.feed(buffer, len)) {
+                LOGW("Nostr relay %s: bad frame", m_url.c_str());
+                break;
+            }
+            if (0 != drainAssembler()) {
+                break;
+            }
+        } catch (const std::bad_alloc &) {
+            LOGE("Nostr relay %s: out of memory reading a message", m_url.c_str());
             break;
         }
     }
