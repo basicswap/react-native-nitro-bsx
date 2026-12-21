@@ -390,7 +390,8 @@ DaemonResponse DaemonClient::call(const Request &request)
             const auto &text = status->get_binary();
             *status = std::string(text.begin(), text.end());
         }
-        return checkStatus(response);
+        checkStatus(response);
+        return response;
     }
     nlohmann::json j;
     const int rv_parse = parse_json(j, http.body, str_error);
@@ -414,14 +415,15 @@ DaemonResponse DaemonClient::call(const Request &request)
             response.m_error = "no result";
             return response;
         }
-        response.m_result = j["result"];
+        response.m_result = std::move(j["result"]);
     } else {
-        response.m_result = j;
+        response.m_result = std::move(j);
     }
-    return checkStatus(response);
+    checkStatus(response);
+    return response;
 }
 
-DaemonResponse &DaemonClient::checkStatus(DaemonResponse &response)
+void DaemonClient::checkStatus(DaemonResponse &response)
 {
     const auto status = response.m_result.find("status");
     if (status == response.m_result.end() || !status->is_string()) {
@@ -429,7 +431,6 @@ DaemonResponse &DaemonClient::checkStatus(DaemonResponse &response)
     } else if (*status != "OK") {
         response.m_error = "status " + status->get<std::string>();
     }
-    return response;
 }
 
 bool hexField(std::vector<unsigned char> &out, const nlohmann::json &j, const char *name,

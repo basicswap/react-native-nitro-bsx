@@ -122,6 +122,22 @@ class Reader {
         return true;
     }
 
+    // As read, but hands over the buffer itself: a body may be tens of MB, too large to copy
+    bool take(std::string &out, size_t size)
+    {
+        m_in.reserve(m_pos + size);
+        if (!fill(m_pos + size)) {
+            return false;
+        }
+        std::string rest = m_in.substr(m_pos + size);
+        m_in.resize(m_pos + size);
+        m_in.erase(0, m_pos);
+        out = std::move(m_in);
+        m_in = std::move(rest);
+        m_pos = 0;
+        return true;
+    }
+
     bool drained() const { return m_pos == m_in.size(); }
 
   private:
@@ -245,7 +261,7 @@ int httpRequest(HttpResponse &response, Transport &transport, const std::string 
             str_error = "response too large";
             return 1;
         }
-        if (!reader.read(response.body, content_length)) {
+        if (!reader.take(response.body, content_length)) {
             return 1;
         }
     } else {

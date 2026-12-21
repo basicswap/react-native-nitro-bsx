@@ -114,7 +114,7 @@ class DaemonClient {
     size_t queue(Request request);
     void worker();
     DaemonResponse call(const Request &request);
-    static DaemonResponse &checkStatus(DaemonResponse &response);
+    static void checkStatus(DaemonResponse &response);
 
     std::string m_protocol;
     std::string m_host;

@@ -868,7 +868,7 @@ int ElectrumClient::processMessage(nlohmann::json &jbody)
         electrum_response->m_time = getTime();
         electrum_response->m_request_id = it->first;
         electrum_response->m_request = it->second;
-        electrum_response->m_jdata = jbody;
+        electrum_response->m_jdata = std::move(jbody);
         m_request_map.erase(it);
     }
     {
