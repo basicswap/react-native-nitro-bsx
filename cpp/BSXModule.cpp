@@ -1437,6 +1437,19 @@ int BSXModule::lockBSweepKeys(secure_bytes &spend_key, std::vector<unsigned char
     return 0;
 }
 
+static constexpr int MAX_QUICK_TRIES = 60;
+// A tx the daemons haven't answered for yet isn't sent again before this
+static constexpr int64_t SEND_ANSWER_SECONDS = 30;
+
+int64_t BSXModule::viewKeyStepInterval(ViewKeySwap &swap, int action_type)
+{
+    if (swap.m_quick_tries >= MAX_QUICK_TRIES) {
+        return getActionInterval(action_type);
+    }
+    ++swap.m_quick_tries;
+    return m_random_context.randomInt64(1, 4);
+}
+
 int BSXModule::sendLockBSweepTx(Action &action, int tx_type)
 {
     const auto &swap_id = action.m_linked_id;
@@ -1466,14 +1479,19 @@ int BSXModule::sendLockBSweepTx(Action &action, int tx_type)
             return 0;
         });
         swap.m_sent_at = now;
+        swap.m_quick_tries = 0;
     };
-    const auto again = [&]() {
+    const auto retryAfter = [&](int64_t seconds) {
         action.m_num_tries++;
-        action.m_trigger_at = now + getActionInterval(action.m_action_type);
+        action.m_trigger_at = now + seconds;
         std::vector<std::string> fields = {"num_tries", "trigger_at"};
         updateAction(action, &fields);
         closeDB();
         return ReturnTypes::SUCCESS;
+    };
+    const auto again = [&]() { return retryAfter(getActionInterval(action.m_action_type)); };
+    const auto soon = [&]() REQUIRES(m_mtx_swap_state) {
+        return retryAfter(viewKeyStepInterval(swap, action.m_action_type));
     };
 
     SwapTx stx;
@@ -1622,10 +1640,14 @@ int BSXModule::sendLockBSweepTx(Action &action, int tx_type)
                 return again();
             }
         }
+        const bool unanswered = !status.m_accepted && status.m_error.empty() && !status.m_missing;
+        if (unanswered && now - swap.m_sent_at < SEND_ANSWER_SECONDS) {
+            return soon();
+        }
         if (!status.m_accepted || now - swap.m_sent_at >= m_settings.m_retry_submit_delay) {
             send(stx);
         }
-        return again();
+        return unanswered ? soon() : again();
     }
 
     if (sweep.m_state == ViewKeySweepStates::BUILT) {
@@ -1645,10 +1667,10 @@ int BSXModule::sendLockBSweepTx(Action &action, int tx_type)
         logEvent(swap_id, Concepts::SWAP_TX, built.m_txid, EventLogTypes::TX_STATE_CHANGED,
                  TxStates::CREATED, tx_type);
         send(built);
-        return again();
+        return soon();
     }
     if (sweep.m_state == ViewKeySweepStates::BUILDING) {
-        return again();
+        return soon();
     }
     if (sweep.m_state == ViewKeySweepStates::FAILED && sweep.m_error != swap.m_sweep_error) {
         swap.m_sweep_error = sweep.m_error;
@@ -1679,9 +1701,15 @@ int BSXModule::sendLockBSweepTx(Action &action, int tx_type)
             return ReturnTypes::RETRY;
         }
     }
-    withViewKeyChain(
+    const int started = withViewKeyChain(
         coin_type, [&](ViewKeyChain &chain) { return chain.startLockSweep(id, spend_key, dest); });
-    return again();
+    if (sweep.m_state == ViewKeySweepStates::FAILED) {
+        return again();
+    }
+    if (started == 0) {
+        swap.m_quick_tries = 0;
+    }
+    return soon();
 }
 
 static void appendOutpoint(std::vector<unsigned char> &out, const unsigned char *txid, int vout);
@@ -1742,13 +1770,18 @@ int BSXModule::sendViewKeyLockB(Action &action, const SwapInfo &swap_info,
             return 0;
         });
         swap.m_sent_at = now;
+        swap.m_quick_tries = 0;
     };
-    const auto again = [&]() {
+    const auto retryAfter = [&](int64_t seconds) {
         action.m_num_tries++;
-        action.m_trigger_at = now + getActionInterval(action.m_action_type);
+        action.m_trigger_at = now + seconds;
         std::vector<std::string> fields = {"num_tries", "trigger_at"};
         updateAction(action, &fields);
         return ReturnTypes::SUCCESS;
+    };
+    const auto again = [&]() { return retryAfter(getActionInterval(action.m_action_type)); };
+    const auto soon = [&]() REQUIRES(m_mtx_swap_state) {
+        return retryAfter(viewKeyStepInterval(swap, action.m_action_type));
     };
 
     SwapTx stx;
@@ -1790,11 +1823,15 @@ int BSXModule::sendViewKeyLockB(Action &action, const SwapInfo &swap_info,
             std::string msg = "Lock tx b refused: " + status.m_error;
             logEvent(swap_id, EventLogTypes::ERROR, msg);
         }
+        const bool unanswered = !status.m_accepted && status.m_error.empty() && !status.m_missing;
+        if (unanswered && now - swap.m_sent_at < SEND_ANSWER_SECONDS) {
+            return soon();
+        }
         if (resend &&
             (!status.m_accepted || now - swap.m_sent_at >= m_settings.m_retry_submit_delay)) {
             send(stx);
         }
-        return again();
+        return unanswered && resend ? soon() : again();
     }
 
     DepositInfo deposit;
@@ -1864,7 +1901,10 @@ int BSXModule::sendViewKeyLockB(Action &action, const SwapInfo &swap_info,
             return ReturnTypes::RETRY;
         }
         send(stx);
-        return again();
+        return soon();
+    }
+    if (built.m_state == ViewKeySweepStates::BUILDING) {
+        return soon();
     }
     if (built.m_state == ViewKeySweepStates::FAILED && built.m_error != swap.m_sweep_error) {
         swap.m_sweep_error = built.m_error;

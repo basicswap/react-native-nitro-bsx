@@ -1448,6 +1448,8 @@ class BSXModule : public BSXContext, public BSXDB {
         int64_t m_saved_resume{-1};
         std::string m_sweep_error;
         int64_t m_sent_at{0};
+        // Quick tries since the module last took a step for the lock or its sweep
+        int m_quick_tries{0};
         bool m_checking_spent{false};
         // The chain height lock tx b was first found spent at; a check a confirmation depth on ends it
         int64_t m_spent_at{-1};
@@ -1458,6 +1460,8 @@ class BSXModule : public BSXContext, public BSXDB {
     };
     std::map<int64_t, ViewKeySwap> m_view_key_swaps GUARDED_BY(m_mtx_swap_state);
     int64_t m_next_view_key_id GUARDED_BY(m_mtx_swap_state){1};
+    // Until the next try of an action waiting on the module's own scan, build or send
+    int64_t viewKeyStepInterval(ViewKeySwap &swap, int action_type) REQUIRES(m_mtx_swap_state);
     LockedSecret<std::array<unsigned char, 32>> m_key;
     // Empty until the main key is set
     std::span<const unsigned char> identityKey() const

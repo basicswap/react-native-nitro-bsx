@@ -1057,6 +1057,77 @@ MunitResult test_xmr_module_lock_b(const MunitParameter params[], void *data)
     return MUNIT_OK;
 }
 
+// Waiting on its own scan, build and send, the module tries a claim again within seconds
+MunitResult test_xmr_module_claim_waits(const MunitParameter params[], void *data)
+{
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet miner = testWallet(ci), user = testWallet(ci);
+    constexpr uint64_t base = 20000;
+    constexpr int64_t amount_to = 1500000000000;
+    auto fake = std::make_shared<FakeChain>(ci, miner, base, 200000);
+    for (int i = 0; i < 12; ++i) {
+        fake->addBlock();
+    }
+    FakeDaemon first(fake), second(fake);
+    const std::string dir = "/tmp/mbsx_unittests_xmr_claim_waits";
+    bsx::BSXModule m;
+    initialiseXmrModule(m, dir, {first.m_server.url(), second.m_server.url()});
+    tuneChain(m);
+    int64_t now = 1000;
+    const auto pump = [&](const std::function<bool()> &done) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (std::chrono::steady_clock::now() < deadline) {
+            pumpChain(m, now);
+            checkViewKeyLocks(m);
+            if (done()) {
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return false;
+    };
+    munit_assert_true(pump([&] { return m.viewKeyChainHeight(bsx::Coins::XMR) == base + 11; }));
+    LeadingSwap s = saveLeadingSwap(m, ci, base + 11, amount_to, user.std_dest);
+    const bsx::SwapId &swap_id = s.info.m_swap_id;
+    fake->addBlock({sendTx({toDest(s.lock_dest, amount_to)}, false)});
+    for (int i = 0; i < 11; ++i) {
+        fake->addBlock();
+    }
+    munit_assert_true(pump([&] {
+        return loadSwap(m, swap_id).m_state == bsx::SwapStates::NOSCRIPT_COIN_LOCKED &&
+               scannedHeight(m) == (int64_t)base + 23;
+    }));
+
+    bsx::Action action = recoverKbsf(m, s, bsx::SwapStates::NOSCRIPT_COIN_LOCK_RELEASED,
+                                     bsx::ActionTypes::SEND_LOCK_TXB_SPEND_TX);
+    // One try, and what the module does until the next. Returns the seconds between them
+    const auto tryOnce = [&] {
+        const int64_t at = m.getTime();
+        munit_assert_int(m.sendSwapLockBSpendTx(action), ==, bsx::ReturnTypes::SUCCESS);
+        for (int step = 0; step < 50; ++step) {
+            pumpChain(m, now);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        const int64_t wait = action.m_trigger_at - at;
+        m.m_time->m_offset += wait;
+        return wait;
+    };
+    int64_t waited{0};
+    int tries{0};
+    while (loadSwap(m, swap_id).m_state != bsx::SwapStates::NOSCRIPT_TX_REDEEMED) {
+        munit_assert_int(++tries, <=, 10);
+        const int64_t wait = tryOnce();
+        waited += loadSwap(m, swap_id).m_state == bsx::SwapStates::NOSCRIPT_TX_REDEEMED ? 0 : wait;
+    }
+    munit_assert_int64(waited, <=, 30);
+    // Only blocks are waited for now
+    munit_assert_int64(tryOnce(), >, 30);
+    m.finalise();
+    std::filesystem::remove_all(dir);
+    return MUNIT_OK;
+}
+
 static std::vector<bsx::SwapTx> lockBSpends(bsx::BSXModule &m,
                                             const bsx::SwapId &swap_id) NO_THREAD_SAFETY_ANALYSIS;
 
@@ -5009,6 +5080,8 @@ static MunitTest tests[] = {
     {(char *)"xmr_module_claim_spent_deposit", test_xmr_module_claim_spent_deposit, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_module_deposit_scan_resumes", test_xmr_module_deposit_scan_resumes, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"xmr_module_claim_waits", test_xmr_module_claim_waits, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_module_follower", test_xmr_module_follower, NULL, NULL, MUNIT_TEST_OPTION_NONE,
      NULL},
