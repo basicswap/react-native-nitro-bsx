@@ -1172,7 +1172,149 @@ MunitResult test_xmr_chain_wallet_catch_up(const MunitParameter params[], void *
     return MUNIT_OK;
 }
 
+// A payment that left the pool counts until the scan is past the blocks it can be in
+MunitResult test_xmr_chain_pool_payment_leaves(const MunitParameter params[], void *data)
+{
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet miner = testWallet(ci), lock = testWallet(ci), other = testWallet(ci);
+    auto fake = std::make_shared<FakeChain>(ci, miner, BASE_HEIGHT, PREFIX_OUTPUTS);
+    const auto paid = payLock(*fake, ci, lock, LOCK_AMOUNT);
+    std::mutex mtx;
+    nlohmann::json pooled = {{"status", "OK"}, {"tx_hashes", {bsx::hex_str(paid.data(), 32)}}};
+    // A tx the daemon sends unasked, beside what it was asked for or in its place
+    const auto unasked = payLock(*fake, ci, other, LOCK_AMOUNT);
+    enum class Sends { ASKED, MORE, INSTEAD } sends{Sends::ASKED};
+    FakeHttpServer server([&](const Received &request) {
+        std::lock_guard<std::mutex> lock(mtx);
+        if (request.path != "/get_transaction_pool_hashes") {
+            Received altered = request;
+            nlohmann::json body = nlohmann::json::parse(request.body);
+            if (sends == Sends::INSTEAD) {
+                body["txs_hashes"] = nlohmann::json::array();
+            }
+            if (sends != Sends::ASKED) {
+                body["txs_hashes"].push_back(bsx::hex_str(unasked.data(), 32));
+            }
+            altered.body = body.dump();
+            return fake->handle(altered);
+        }
+        return reply(pooled.dump());
+    });
+    auto daemon = std::make_shared<bsx::xmr::DaemonClient>();
+    munit_assert_int(0, ==, daemon->initialise(server.url(), 1));
+    munit_assert_int(0, ==, daemon->start());
+    bsx::xmr::Pool pool(ci, {daemon});
+    int64_t now{1000}, tip{100}, scanned{100};
+    const auto paidTo = [&](const TestWallet &w, int64_t id) {
+        uint64_t total{0};
+        for (const auto &o : pool.payments(id, w.a, w.spend_pubkeys, scanned)) {
+            munit_assert_memory_equal(32, o.m_txid.data(), paid.data());
+            total += o.m_amount;
+        }
+        return total;
+    };
+    const auto read = [&] {
+        const uint64_t reads = pool.reads();
+        pool.refresh();
+        for (int i = 0; i < 2000 && pool.reads() == reads; ++i) {
+            pool.update(now, tip, scanned);
+            for (const auto &response : daemon->takeResponses()) {
+                pool.handleResponse(response, now, tip);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        munit_assert_uint64(pool.reads(), >, reads);
+        ++now;
+    };
+    munit_assert_uint64(paidTo(lock, 1), ==, 0);
+    for (const Sends bad : {Sends::MORE, Sends::INSTEAD}) {
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            sends = bad;
+        }
+        const size_t asked = server.received().size();
+        pool.refresh();
+        for (int i = 0; i < 100; ++i) {
+            pool.update(now, tip, scanned);
+            for (const auto &response : daemon->takeResponses()) {
+                pool.handleResponse(response, now, tip);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        munit_assert_size(server.received().size(), ==, asked + 2);
+        munit_assert_uint64(pool.reads(), ==, 0);
+        munit_assert_uint64(paidTo(other, 2), ==, 0);
+        ++now;
+    }
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        sends = Sends::ASKED;
+    }
+    read();
+    munit_assert_uint64(paidTo(lock, 1), ==, LOCK_AMOUNT);
+    munit_assert_uint64(paidTo(other, 2), ==, 0);
+
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        pooled.erase("tx_hashes");
+    }
+    read();
+    munit_assert_uint64(paidTo(lock, 1), ==, LOCK_AMOUNT);
+    tip = 101;
+    read();
+    munit_assert_uint64(paidTo(lock, 1), ==, LOCK_AMOUNT);
+    // Its daemon can be two blocks ahead of the height it was missed at
+    scanned = 102;
+    munit_assert_uint64(paidTo(lock, 1), ==, LOCK_AMOUNT);
+    scanned = 103;
+    munit_assert_uint64(paidTo(lock, 1), ==, 0);
+
+    // Back in the pool, as after a reorg, it counts again
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        pooled["tx_hashes"] = {bsx::hex_str(paid.data(), 32)};
+    }
+    read();
+    munit_assert_uint64(paidTo(lock, 1), ==, LOCK_AMOUNT);
+
+    // With more in the pool than it keeps, what it knows stays, and the reading isn't a whole one
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        pooled["tx_hashes"] = nlohmann::json::array();
+        for (int i = 0; i < 5; ++i) {
+            pooled["tx_hashes"].push_back(std::string(62, '0') + "0" + std::to_string(i));
+        }
+        pooled["tx_hashes"].push_back(bsx::hex_str(paid.data(), 32));
+    }
+    pool.m_max_txs = 3;
+    const uint64_t reads = pool.reads();
+    const size_t asked = server.received().size();
+    pool.refresh();
+    for (int i = 0; i < 2000 && server.received().size() < asked + 2; ++i) {
+        pool.update(now, tip, scanned);
+        for (const auto &response : daemon->takeResponses()) {
+            pool.handleResponse(response, now, tip);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    munit_assert_size(server.received().size(), ==, asked + 2);
+    for (int i = 0; i < 20; ++i) {
+        for (const auto &response : daemon->takeResponses()) {
+            pool.handleResponse(response, now, tip);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    munit_assert_uint64(pool.reads(), ==, reads);
+    scanned = 200;
+    munit_assert_uint64(paidTo(lock, 1), ==, LOCK_AMOUNT);
+    daemon->stop();
+    return MUNIT_OK;
+}
+
 static MunitTest tests[] = {
+    {(char *)"xmr_chain_pool_payment_leaves", test_xmr_chain_pool_payment_leaves, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_chain_wallet_catch_up", test_xmr_chain_wallet_catch_up, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_chain_wallet", test_xmr_chain_wallet, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},

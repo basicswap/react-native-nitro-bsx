@@ -48,6 +48,14 @@ def loadLibrary(lib_path: str | None = None) -> ctypes.CDLL:
         ],
         "xe_remove_watch": [handle, ctypes.c_char_p, ctypes.c_size_t, out],
         "xe_watch_outputs": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
+        "xe_watch_pool": [
+            handle,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_int,
+            out,
+            out,
+        ],
         "xe_set_lock_spend_key": [
             handle,
             ctypes.c_char_p,
@@ -261,6 +269,17 @@ class XmrEngine:
     def watchOutputs(self, key: bytes) -> dict:
         return json.loads(
             self._call("xe_watch_outputs", self._handle, key, len(key), result=True)
+        )
+
+    def watchPool(self, key: bytes, refresh: bool = False) -> dict:
+        """What txs still in a daemon's pool pay the watch: "payments", each txid, index,
+        amount and unlock_time, and "reads", how often the whole pool was read, 0 until
+        it was. With refresh the pool is read anew: what is in it now is in the payments
+        once reads has gone up."""
+        return json.loads(
+            self._call(
+                "xe_watch_pool", self._handle, key, len(key), int(refresh), result=True
+            )
         )
 
     def setLockSpendKey(self, key: bytes, spend_key: bytes) -> None:

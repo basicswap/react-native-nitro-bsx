@@ -357,6 +357,13 @@ void AccountWallet::balance(WalletBalance &balance) const
     }
 }
 
+bool AccountWallet::isOwnSend(const std::vector<unsigned char> &txid) const
+{
+    return m_sent.count(txid) > 0 ||
+           std::any_of(m_outputs.begin(), m_outputs.end(),
+                       [&](const XmrWalletOutput &o) { return o.m_spend_txid == txid; });
+}
+
 int AccountWallet::addressOf(std::string &address, uint32_t minor) const
 {
     std::vector<unsigned char> B, dest;

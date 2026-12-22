@@ -221,7 +221,7 @@ if(BSX_COIN_XMR)
     list(APPEND cpp_source_files ${monero_cpp_files} ${xmr_cpp_files})
     if(BSX_WALLET_XMR)
         list(APPEND cpp_source_files wallet/xmr/account_wallet.cpp
-             wallet/xmr/daemon.cpp wallet/xmr/epee.cpp wallet/xmr/scanner.cpp)
+             wallet/xmr/daemon.cpp wallet/xmr/epee.cpp wallet/xmr/pool.cpp wallet/xmr/scanner.cpp)
         set(xmr_wallet_monero_files wallet/xmr/builder.cpp wallet/xmr/chain.cpp wallet/xmr/decoys.cpp wallet/xmr/fee.cpp wallet/xmr/reserve_proof.cpp)
         set_source_files_properties(${xmr_wallet_monero_files} PROPERTIES INCLUDE_DIRECTORIES "${monero_include_dirs}")
         list(APPEND cpp_source_files ${xmr_wallet_monero_files})

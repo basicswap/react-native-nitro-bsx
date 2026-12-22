@@ -37,6 +37,7 @@ enum class DaemonRequests {
     IS_KEY_IMAGE_SPENT,
     SEND_RAW_TRANSACTION,
     GET_TXPOOL_BACKLOG,
+    GET_TRANSACTION_POOL_HASHES,
     GET_BLOCKS_BIN,
 };
 
@@ -97,6 +98,7 @@ class DaemonClient {
     size_t sendRawTransaction(int64_t watched_id, const std::vector<unsigned char> &tx_data);
     // The result's backlog is the hex of monerod's {weight, fee, time_in_pool} entries.
     size_t getTxpoolBacklog(int64_t watched_id);
+    size_t getTransactionPoolHashes(int64_t watched_id);
     // From start_height (0 makes monerod read block ids); a pruned tx's prunable_hash is all zeros
     size_t getBlocksBin(int64_t watched_id, uint64_t start_height, uint64_t max_blocks, bool prune);
 

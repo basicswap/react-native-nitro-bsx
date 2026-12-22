@@ -192,6 +192,112 @@ def test_the_engine_finds_a_payment_to_a_lock(tmp_path, chain):
     engine.close()
 
 
+def test_the_engine_sees_payments_in_the_pool(tmp_path, chain):
+    daemon_port, wallet_port = chain
+
+    def newWallet(name: str) -> tuple[str, bytes, bytes]:
+        rpc(wallet_port, "create_wallet", {"filename": name, "language": "English"})
+        keys = [
+            bytes.fromhex(rpc(wallet_port, "query_key", {"key_type": k})["key"])[::-1]
+            for k in ("view_key", "spend_key")
+        ]
+        return rpc(wallet_port, "get_address")["address"], *keys
+
+    lock_address, lock_view_key, _ = newWallet("lock")
+    main_address, main_view_key, main_spend_key = newWallet("main")
+    funder, _, _ = newWallet("funder")
+
+    def mine(blocks: int) -> None:
+        params = {"amount_of_blocks": blocks, "wallet_address": funder}
+        rpc(daemon_port, "generateblocks", params)
+
+    def pay(address: str, amount: int) -> str:
+        rpc(wallet_port, "refresh")
+        destinations = [{"amount": amount, "address": address}]
+        return rpc(wallet_port, "transfer", {"destinations": destinations})["tx_hash"]
+
+    def wallet2Balance() -> tuple[int, int]:
+        rpc(wallet_port, "open_wallet", {"filename": "main"})
+        rpc(wallet_port, "refresh")
+        rv = rpc(wallet_port, "get_balance")
+        rpc(wallet_port, "open_wallet", {"filename": "funder"})
+        return rv["balance"], rv["unlocked_balance"]
+
+    mine(100)
+    start: int = rpc(daemon_port, "get_info")["height"]
+    engine = XmrEngine(
+        {
+            "network": "regtest",
+            "db_path": str(tmp_path / "xmr_engine.db"),
+            "daemons": [f"http://127.0.0.1:{daemon_port}"],
+        }
+    )
+    engine.addLockWatch(b"bid", lock_view_key, spendPubkey(lock_address), start)
+    wallet = bytes.fromhex(
+        engine.openWallet(main_view_key, main_spend_key, start)["wallet"]
+    )
+
+    def poolRead() -> list[dict]:
+        reads: int = engine.watchPool(b"bid", refresh=True)["reads"]
+        waitFor(lambda: engine.watchPool(b"bid")["reads"] > reads)
+        return engine.watchPool(b"bid")["payments"]
+
+    def engineBalance() -> tuple[int, int]:
+        info = engine.walletInfo(wallet)
+        return info["balance"], info["unlocked_balance"]
+
+    assert poolRead() == []
+    amount: int = 1234567890
+    txid: str = pay(lock_address, amount)
+    (payment,) = poolRead()
+    assert (payment["txid"], payment["amount"], payment["unlock_time"]) == (
+        txid,
+        amount,
+        0,
+    )
+    assert engine.watchOutputs(b"bid")["outputs"] == []
+    assert engine.walletInfo(wallet)["in_pool"] == 0
+
+    # From the pool into a block it is always in one of the two, and never in both
+    mine(1)
+    engine.refreshTip()
+    engine.watchPool(b"bid", refresh=True)
+    end = time.time() + 60
+    while True:
+        pooled = engine.watchPool(b"bid")["payments"]
+        mined = engine.watchOutputs(b"bid")["outputs"]
+        assert len(pooled) + len(mined) >= 1
+        if mined:
+            break
+        assert time.time() < end
+        time.sleep(0.05)
+    assert engine.watchPool(b"bid")["payments"] == []
+
+    # The wallet's balance counts what is in the pool as wallet2's does, its own change once
+    pay(main_address, 5 * 10**12)
+    poolRead()
+    assert engineBalance() == wallet2Balance() == (5 * 10**12, 0)
+    mine(11)
+    engine.refreshTip()
+    waitFor(lambda: engineBalance() == (5 * 10**12, 5 * 10**12))
+    engine.walletSend(wallet, funder, 2 * 10**12)
+    waitFor(lambda: rpc(daemon_port, "get_info")["tx_pool_size"] == 1)
+    poolRead()
+    waitFor(lambda: engineBalance() == wallet2Balance(), 20)
+    assert 2 * 10**12 < engineBalance()[0] < 3 * 10**12
+
+    # A tx dropped from the pool stops counting once the blocks after it don't have it
+    mine(1)
+    dropped: str = pay(lock_address, amount)
+    assert [p["txid"] for p in poolRead()] == [dropped]
+    post(daemon_port, "/json_rpc", {"method": "flush_txpool", "id": "0"})
+    poolRead()
+    mine(3)
+    engine.refreshTip()
+    waitFor(lambda: engine.watchPool(b"bid")["payments"] == [], 20)
+    engine.close()
+
+
 def test_the_engine_wallet_agrees_with_wallet2(tmp_path, chain):
     daemon_port, wallet_port = chain
     rpc(wallet_port, "create_wallet", {"filename": "main", "language": "English"})

@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <chrono>
 #include <ctime>
+#include <limits>
 #include <set>
 
 namespace bsx {
@@ -696,6 +697,29 @@ int XmrEngine::watchOutputs(nlohmann::json &out, const std::vector<unsigned char
     return 0;
 }
 
+int XmrEngine::watchPool(nlohmann::json &out, const std::vector<unsigned char> &key,
+                         bool refresh_pool, std::string &error)
+{
+    BSX_SCOPED_LOCK lk(m_mtx);
+    const int64_t *id = usedWatch(key, error);
+    if (!id) {
+        return 1;
+    }
+    nlohmann::json payments = nlohmann::json::array();
+    for (const auto &o : m_chain->poolPayments(*id)) {
+        payments.push_back({{"txid", hex_str(o.m_txid)},
+                            {"index", o.m_index},
+                            {"amount", o.m_amount},
+                            {"unlock_time", o.m_unlock_time}});
+    }
+    if (refresh_pool) {
+        m_chain->refreshPool();
+        wake();
+    }
+    out = {{"payments", payments}, {"reads", m_chain->poolReads()}};
+    return 0;
+}
+
 const int64_t *XmrEngine::usedWatch(const std::vector<unsigned char> &key, std::string &error)
 {
     const auto it = m_ids.find(key);
@@ -863,11 +887,24 @@ int XmrEngine::walletInfo(nlohmann::json &out, const std::vector<unsigned char> 
     }
     WalletBalance balance;
     account->balance(balance);
-    out = {{"balance",
-            balance.m_confirmed + balance.m_unconfirmed_incoming + balance.m_unconfirmed_change},
+    // A pool payment is one daemon's word, and its amount anything that fits
+    const auto add = [](int64_t a, int64_t b) {
+        return b > std::numeric_limits<int64_t>::max() - a ? std::numeric_limits<int64_t>::max()
+                                                           : a + b;
+    };
+    int64_t in_pool{0};
+    for (const auto &o : m_chain->poolPayments(account->watchId())) {
+        if (!account->isOwnSend(o.m_txid)) {
+            in_pool = add(in_pool, (int64_t)o.m_amount);
+        }
+    }
+    balance.m_unconfirmed_incoming = add(balance.m_unconfirmed_incoming, in_pool);
+    out = {{"balance", add(add(balance.m_confirmed, balance.m_unconfirmed_incoming),
+                           balance.m_unconfirmed_change)},
            {"unlocked_balance", balance.m_confirmed},
            {"unconfirmed_incoming", balance.m_unconfirmed_incoming},
            {"unconfirmed_change", balance.m_unconfirmed_change},
+           {"in_pool", in_pool},
            {"scanned_height", m_chain->scannedHeight(account->watchId())},
            {"chain_height", m_chain->chainHeight()},
            {"start_height", account->startHeight()},

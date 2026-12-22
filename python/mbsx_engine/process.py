@@ -11,6 +11,7 @@ CALLS = (
     "addLockWatch",
     "removeWatch",
     "watchOutputs",
+    "watchPool",
     "setLockSpendKey",
     "startLockSweep",
     "lockSweep",
@@ -159,6 +160,9 @@ class EngineProcess:
 
     def watchOutputs(self, key: bytes) -> dict:
         return self._call("watchOutputs", key)
+
+    def watchPool(self, key: bytes, refresh: bool = False) -> dict:
+        return self._call("watchPool", key, refresh)
 
     def setLockSpendKey(self, key: bytes, spend_key: bytes) -> None:
         self._call("setLockSpendKey", key, spend_key)

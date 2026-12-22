@@ -26,6 +26,8 @@ XE_API int xe_remove_watch(xe_engine *engine, const unsigned char *key, size_t k
                            char **error);
 XE_API int xe_watch_outputs(xe_engine *engine, const unsigned char *key, size_t key_len,
                             char **json, char **error);
+XE_API int xe_watch_pool(xe_engine *engine, const unsigned char *key, size_t key_len,
+                         int refresh_pool, char **json, char **error);
 XE_API int xe_set_lock_spend_key(xe_engine *engine, const unsigned char *key, size_t key_len,
                                  const unsigned char *spend_key, char **error);
 XE_API int xe_start_lock_sweep(xe_engine *engine, const unsigned char *key, size_t key_len,

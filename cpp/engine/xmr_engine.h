@@ -50,6 +50,10 @@ class XmrEngine {
     // spend_key is big endian; the watch rescans from its first start, finding its spends
     int setLockSpendKey(const std::vector<unsigned char> &key, const secure_bytes &spend_key,
                         std::string &error);
+    // What txs still in a daemon's pool pay the watch: "payments", and "reads", how often the whole
+    // pool was read. refresh_pool starts a new reading, so what it finds is in after the next read
+    int watchPool(nlohmann::json &out, const std::vector<unsigned char> &key, bool refresh_pool,
+                  std::string &error);
     int startLockSweep(const std::vector<unsigned char> &key, const std::string &address,
                        uint32_t priority, std::string &error);
     int lockSweep(nlohmann::json &out, const std::vector<unsigned char> &key, std::string &error);

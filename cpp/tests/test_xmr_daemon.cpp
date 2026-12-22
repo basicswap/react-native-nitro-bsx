@@ -4,10 +4,12 @@
 
 #include "munit.h"
 
+#include "BSXContext.h"
 #include "fake_http_server.h"
 #include "util/str.h"
 #include "wallet/xmr/daemon.h"
 #include "wallet/xmr/epee.h"
+#include "wallet/xmr/pool.h"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -613,7 +615,90 @@ MunitResult test_xmr_daemon_login(const MunitParameter params[], void *data)
     return MUNIT_OK;
 }
 
+MunitResult test_xmr_pool_reading(const MunitParameter params[], void *data)
+{
+    std::string body = "{\"status\":\"OK\"}";
+    std::mutex mtx;
+    const auto handler = [&](const Received &request) {
+        munit_assert_string_equal(request.path.c_str(), "/get_transaction_pool_hashes");
+        std::lock_guard<std::mutex> lock(mtx);
+        return httpReply(body);
+    };
+    FakeHttpServer first(handler), second(handler);
+    std::vector<std::shared_ptr<bsx::xmr::DaemonClient>> daemons;
+    for (const auto *server : {&first, &second}) {
+        daemons.push_back(std::make_shared<bsx::xmr::DaemonClient>());
+        munit_assert_int(0, ==, daemons.back()->initialise(server->url(), (int)daemons.size()));
+        munit_assert_int(0, ==, daemons.back()->start());
+    }
+    bsx::BSXContext context;
+    const bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    bsx::xmr::Pool pool(ci, daemons);
+    const auto asked = [&] { return first.received().size() + second.received().size(); };
+    const auto run = [&](int64_t now) {
+        pool.update(now, 100, 100);
+        for (int i = 0; i < 20; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            for (const auto &daemon : daemons) {
+                for (const auto &response : daemon->takeResponses()) {
+                    munit_assert_true(pool.handleResponse(response, now, 100));
+                }
+            }
+        }
+    };
+    const std::vector<unsigned char> view_key(32, 1);
+    const std::vector<std::vector<unsigned char>> pubkeys = {std::vector<unsigned char>(32, 2)};
+
+    // Nothing is read until somebody asks
+    run(1000);
+    munit_assert_size(asked(), ==, 0);
+    munit_assert_uint64(pool.reads(), ==, 0);
+    munit_assert_true(pool.payments(1, view_key, pubkeys, 100).empty());
+    run(1001);
+    munit_assert_size(asked(), ==, 1);
+    munit_assert_uint64(pool.reads(), ==, 1);
+    run(1002);
+    munit_assert_size(asked(), ==, 1);
+    pool.refresh();
+    run(1003);
+    munit_assert_size(asked(), ==, 2);
+    munit_assert_size(second.received().size(), ==, 0);
+
+    // A bad answer isn't a reading, and the next one is asked of the other daemon
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        body = "{\"status\":\"OK\",\"tx_hashes\":[\"abcd\"]}";
+    }
+    pool.refresh();
+    run(1004);
+    munit_assert_uint64(pool.reads(), ==, 2);
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        body = "{\"status\":\"OK\"}";
+    }
+    run(1004 + bsx::xmr::Pool::RETRY_SECONDS);
+    munit_assert_size(second.received().size(), ==, 1);
+    munit_assert_uint64(pool.reads(), ==, 3);
+
+    // It stops some time after the last question, and what it knew goes
+    const int64_t idle = 1001 + bsx::xmr::Pool::WANTED_SECONDS + 60;
+    const size_t before = asked();
+    run(idle);
+    run(idle + 60);
+    munit_assert_size(asked(), ==, before);
+    munit_assert_uint64(pool.reads(), ==, 0);
+    pool.payments(1, view_key, pubkeys, 100);
+    run(idle + 61);
+    munit_assert_size(asked(), ==, before + 1);
+    munit_assert_uint64(pool.reads(), ==, 1);
+    for (const auto &daemon : daemons) {
+        daemon->stop();
+    }
+    return MUNIT_OK;
+}
+
 static MunitTest tests[] = {
+    {(char *)"xmr_pool_reading", test_xmr_pool_reading, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_daemon_login", test_xmr_daemon_login, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_daemon_json_rpc", test_xmr_daemon_json_rpc, NULL, NULL, MUNIT_TEST_OPTION_NONE,
      NULL},

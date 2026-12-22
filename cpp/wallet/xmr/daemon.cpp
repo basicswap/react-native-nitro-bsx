@@ -210,6 +210,12 @@ size_t DaemonClient::getTransactions(int64_t watched_id,
                      {{"txs_hashes", hashes}, {"decode_as_json", false}, {"prune", prune}});
 }
 
+size_t DaemonClient::getTransactionPoolHashes(int64_t watched_id)
+{
+    return queuePath(DaemonRequests::GET_TRANSACTION_POOL_HASHES, watched_id,
+                     "/get_transaction_pool_hashes", nlohmann::json::object());
+}
+
 size_t DaemonClient::getBlocksBin(int64_t watched_id, uint64_t start_height, uint64_t max_blocks,
                                   bool prune)
 {

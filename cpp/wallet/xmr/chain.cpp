@@ -39,7 +39,7 @@ bool sameLock(const ViewKeyLock &a, const ViewKeyLock &b)
 } // namespace
 
 Chain::Chain(const Interface &ci, std::vector<std::shared_ptr<DaemonClient>> daemons)
-    : m_ci(ci), m_daemons(daemons), m_scanner(ci, std::move(daemons))
+    : m_ci(ci), m_daemons(daemons), m_scanner(ci, daemons), m_pool(ci, daemons)
 {
 }
 
@@ -66,6 +66,7 @@ void Chain::stop()
     m_jobs.clear();
     m_queued_responses.clear();
     m_distribution_pending = false;
+    m_pool.refresh();
     for (auto &[id, sent] : m_sent) {
         sent.m_checks_pending = 0;
     }
@@ -269,6 +270,7 @@ void Chain::update(int64_t now)
         m_catch_up->update(now);
     }
     refresh(now);
+    m_pool.update(now, chainHeight(), scannedHeight());
     for (auto &daemon : m_daemons) {
         for (auto &response : daemon->takeResponses()) {
             m_queued_responses.push_back(std::move(response));
@@ -280,7 +282,7 @@ void Chain::update(int64_t now)
         m_queued_responses.pop_front();
         if (!m_scanner.handleResponse(response, now) &&
             !(m_catch_up && m_catch_up->handleResponse(response, now)) &&
-            !handleJob(response, now)) {
+            !m_pool.handleResponse(response, now, chainHeight()) && !handleJob(response, now)) {
             handle(response, now);
         }
         if (std::chrono::steady_clock::now() - started >=
@@ -401,6 +403,26 @@ void Chain::watchLock(int64_t id, const ViewKeyLock &lock)
     m_scanner.addWatch(watch);
 }
 
+std::vector<ViewKeyOutput> Chain::poolPayments(int64_t id)
+{
+    std::vector<ViewKeyOutput> rv;
+    const auto lock = m_locks.find(id);
+    const auto wallet = m_wallets.find(id);
+    if (lock != m_locks.end()) {
+        rv = m_pool.payments(id, lock->second.m_view_key, {lock->second.m_spend_pubkey},
+                             scannedHeight(id));
+    } else if (wallet != m_wallets.end()) {
+        rv = m_pool.payments(id, wallet->second.m_view_key, wallet->second.m_spend_pubkeys,
+                             scannedHeight(id));
+    }
+    std::set<std::vector<unsigned char>> mined;
+    for (const auto &output : outputs(id)) {
+        mined.insert(output.m_txid);
+    }
+    std::erase_if(rv, [&](const ViewKeyOutput &o) { return mined.count(o.m_txid) > 0; });
+    return rv;
+}
+
 void Chain::watchWallet(int64_t id, const ViewKeyWallet &wallet)
 {
     if (wallet.m_spend_keys.size() != wallet.m_spend_pubkeys.size()) {
@@ -508,6 +530,7 @@ void Chain::forget(int64_t id)
     }
     m_locks.erase(id);
     m_wallets.erase(id);
+    m_pool.forget(id);
     m_sweeps.erase(id);
     m_sent.erase(id);
     m_searches.erase(id);

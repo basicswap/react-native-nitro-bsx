@@ -111,6 +111,23 @@ int xe_watch_outputs(xe_engine *engine, const unsigned char *key, size_t key_len
     }
 }
 
+int xe_watch_pool(xe_engine *engine, const unsigned char *key, size_t key_len, int refresh_pool,
+                  char **json, char **error)
+{
+    try {
+        nlohmann::json out;
+        std::string message;
+        if (0 !=
+            engine->m_engine->watchPool(out, bytes(key, key_len), refresh_pool != 0, message)) {
+            return fail(error, message);
+        }
+        *json = copy(out.dump());
+        return 0;
+    } catch (const std::exception &e) {
+        return fail(error, e.what());
+    }
+}
+
 int xe_set_lock_spend_key(xe_engine *engine, const unsigned char *key, size_t key_len,
                           const unsigned char *spend_key, char **error)
 {

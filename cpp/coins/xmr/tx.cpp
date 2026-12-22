@@ -22,6 +22,7 @@
 
 #include <cstring>
 #include <iterator>
+#include <limits>
 #include <sstream>
 
 namespace bsx {
@@ -646,6 +647,10 @@ int Interface::findOwnedOutputs(std::vector<OwnedOutput> &owned, const Tx &tx,
                     break;
                 }
                 found.commitment = tx.commitments[i];
+            }
+            if (found.amount > (uint64_t)std::numeric_limits<int64_t>::max()) {
+                LOGE("findOwnedOutputs: output %zu's amount is too large", i);
+                break;
             }
             owned.push_back(found);
             break;

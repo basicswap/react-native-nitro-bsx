@@ -9,6 +9,7 @@
 #include "wallet/xmr/builder.h"
 #include "wallet/xmr/daemon.h"
 #include "wallet/xmr/fee.h"
+#include "wallet/xmr/pool.h"
 #include "wallet/xmr/reserve_proof.h"
 #include "wallet/xmr/scanner.h"
 
@@ -49,6 +50,11 @@ class Chain : public ViewKeyChain {
     ViewKeyLockStatus lockStatus(int64_t id) const override;
     std::vector<ViewKeyOutput> outputs(int64_t id) const override;
     void watchWallet(int64_t id, const ViewKeyWallet &wallet) override;
+    // What txs in a daemon's pool pay a watched lock or wallet, less those its scan has found in a
+    // block. Asking has the pool read from then on
+    std::vector<ViewKeyOutput> poolPayments(int64_t id);
+    uint64_t poolReads() const { return m_pool.reads(); }
+    void refreshPool() { m_pool.refresh(); }
     std::vector<ViewKeySeenSpend> spends(int64_t id) const override;
     std::string savedOutputs(int64_t id, uint64_t below_height) const override;
     int restoreOutputs(int64_t id, const std::string &saved, uint64_t from_height) override;
@@ -271,6 +277,7 @@ class Chain : public ViewKeyChain {
 
     std::map<int64_t, ViewKeyLock> m_locks;
     std::map<int64_t, ViewKeyWallet> m_wallets;
+    Pool m_pool;
     std::map<int64_t, Sweep> m_sweeps;
     std::map<int64_t, Sent> m_sent;
     std::map<int64_t, Search> m_searches;

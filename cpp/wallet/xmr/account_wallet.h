@@ -55,6 +55,8 @@ class AccountWallet {
     int update(ViewKeyChain &chain, int64_t now) REQUIRES(m_store->m_mtx);
     void balance(WalletBalance &balance) const;
     bool synced() const { return m_synced; }
+    // A tx of its own, whose change balance already counts
+    bool isOwnSend(const std::vector<unsigned char> &txid) const;
     // The first subaddress given out that nothing has paid, or with new_address the next one
     int receiveAddress(std::string &address, bool new_address) REQUIRES(m_store->m_mtx);
     int primaryAddress(std::string &address) const { return addressOf(address, 0); }
