@@ -1099,13 +1099,16 @@ MunitResult test_xmr_module_claim_waits(const MunitParameter params[], void *dat
                scannedHeight(m) == (int64_t)base + 23;
     }));
 
+    // Resent now and then, a tx no daemon answers for ends the quick tries all the same
+    const bool answered = munit_parameters_get(params, "answered") == std::string("yes");
+    fake->m_hold_sends = !answered;
     bsx::Action action = recoverKbsf(m, s, bsx::SwapStates::NOSCRIPT_COIN_LOCK_RELEASED,
                                      bsx::ActionTypes::SEND_LOCK_TXB_SPEND_TX);
     // One try, and what the module does until the next. Returns the seconds between them
     const auto tryOnce = [&] {
         const int64_t at = m.getTime();
         munit_assert_int(m.sendSwapLockBSpendTx(action), ==, bsx::ReturnTypes::SUCCESS);
-        for (int step = 0; step < 50; ++step) {
+        for (int step = 0; step < (answered ? 50 : 10); ++step) {
             pumpChain(m, now);
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
@@ -1115,6 +1118,16 @@ MunitResult test_xmr_module_claim_waits(const MunitParameter params[], void *dat
     };
     int64_t waited{0};
     int tries{0};
+    while (!answered && tryOnce() <= 30) {
+        munit_assert_int(++tries, <=, 80);
+    }
+    if (!answered) {
+        munit_assert_int(tries, >=, 60);
+        fake->m_hold_sends = false;
+        m.finalise();
+        std::filesystem::remove_all(dir);
+        return MUNIT_OK;
+    }
     while (loadSwap(m, swap_id).m_state != bsx::SwapStates::NOSCRIPT_TX_REDEEMED) {
         munit_assert_int(++tries, <=, 10);
         const int64_t wait = tryOnce();
@@ -3106,11 +3119,24 @@ MunitResult test_xmr_module_follower(const MunitParameter params[], void *data)
     }));
     bsx::Action action = savedAction(m, swap_id, bsx::ActionTypes::SEND_LOCK_TXB);
     bsx::SwapTx lock_b;
-    munit_assert_true(pump([&] {
-        m.sendSwapLockBTx(action);
-        return loadSwapTx(lock_b, m, swap_id, bsx::TxTypes::B_LOCK) &&
-               lock_b.m_state == bsx::TxStates::PUBLISHED;
-    }));
+    // Built and sent with only seconds between the module's own steps
+    int64_t waited{0};
+    for (int tries = 1;; ++tries) {
+        munit_assert_int(tries, <=, 10);
+        const int64_t at = m.getTime();
+        munit_assert_int(m.sendSwapLockBTx(action), ==, bsx::ReturnTypes::SUCCESS);
+        if (loadSwapTx(lock_b, m, swap_id, bsx::TxTypes::B_LOCK) &&
+            lock_b.m_state == bsx::TxStates::PUBLISHED) {
+            break;
+        }
+        waited += action.m_trigger_at - at;
+        m.m_time->m_offset += action.m_trigger_at - at;
+        for (int step = 0; step < 50; ++step) {
+            pumpChain(m, now);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+    munit_assert_int64(waited, <=, 30);
     const std::vector<unsigned char> sent = lock_b.m_tx_data;
     munit_assert_size(fake->sent().size(), >, 0);
     munit_assert_true(fake->sent()[0] == sent);
@@ -5025,6 +5051,10 @@ MunitResult test_xmr_module_wallet_send_parts(const MunitParameter params[], voi
     return MUNIT_OK;
 }
 
+static char *answered_values[] = {(char *)"yes", (char *)"no", NULL};
+static MunitParameterEnum claim_waits_params[] = {{(char *)"answered", answered_values},
+                                                  {NULL, NULL}};
+
 static MunitTest tests[] = {
     {(char *)"xmr_module_wallet_send_parts", test_xmr_module_wallet_send_parts, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
@@ -5082,7 +5112,7 @@ static MunitTest tests[] = {
     {(char *)"xmr_module_deposit_scan_resumes", test_xmr_module_deposit_scan_resumes, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_module_claim_waits", test_xmr_module_claim_waits, NULL, NULL,
-     MUNIT_TEST_OPTION_NONE, NULL},
+     MUNIT_TEST_OPTION_NONE, claim_waits_params},
     {(char *)"xmr_module_follower", test_xmr_module_follower, NULL, NULL, MUNIT_TEST_OPTION_NONE,
      NULL},
     {(char *)"xmr_module_swept_lock_b", test_xmr_module_swept_lock_b, NULL, NULL,

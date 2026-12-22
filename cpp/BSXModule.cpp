@@ -1479,7 +1479,6 @@ int BSXModule::sendLockBSweepTx(Action &action, int tx_type)
             return 0;
         });
         swap.m_sent_at = now;
-        swap.m_quick_tries = 0;
     };
     const auto retryAfter = [&](int64_t seconds) {
         action.m_num_tries++;
@@ -1666,6 +1665,7 @@ int BSXModule::sendLockBSweepTx(Action &action, int tx_type)
         }
         logEvent(swap_id, Concepts::SWAP_TX, built.m_txid, EventLogTypes::TX_STATE_CHANGED,
                  TxStates::CREATED, tx_type);
+        swap.m_quick_tries = 0;
         send(built);
         return soon();
     }
@@ -1770,7 +1770,6 @@ int BSXModule::sendViewKeyLockB(Action &action, const SwapInfo &swap_info,
             return 0;
         });
         swap.m_sent_at = now;
-        swap.m_quick_tries = 0;
     };
     const auto retryAfter = [&](int64_t seconds) {
         action.m_num_tries++;
@@ -1900,6 +1899,7 @@ int BSXModule::sendViewKeyLockB(Action &action, const SwapInfo &swap_info,
         if (0 != step.release()) {
             return ReturnTypes::RETRY;
         }
+        swap.m_quick_tries = 0;
         send(stx);
         return soon();
     }
@@ -7242,7 +7242,12 @@ void BSXModule::setBridgeProblem(const char *reason)
         }
         m_bridge_problem = {reason};
     }
-    notifyBridgeState(m_bridge->isConnected());
+    const bool connected = m_bridge->isConnected();
+    notifyBridgeState(connected);
+    // Lost meanwhile, the app heard of that before it was told otherwise here
+    if (connected && !m_bridge->isConnected()) {
+        notifyBridgeState(false);
+    }
 }
 
 BridgeProblem BSXModule::bridgeProblem() const

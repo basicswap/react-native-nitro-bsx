@@ -3027,13 +3027,21 @@ class ProblemModule : public bsx::BSXModule {
   public:
     void notifyBridgeState(bool connected) override
     {
+        if (connected && m_drop) {
+            m_drop = false;
+            m_bridge->finalise();
+        }
         m_told = bridgeProblem().reason;
+        m_told_connected = connected;
         ++m_told_count;
         m_losses += !connected;
     }
     std::string m_told;
     std::atomic<int> m_losses{0};
     std::atomic<int> m_told_count{0};
+    std::atomic<bool> m_told_connected{false};
+    // Loses the connection as the app is told that it's there
+    std::atomic<bool> m_drop{false};
 };
 
 static MunitResult test_connection_problem(const MunitParameter params[], void *data)
@@ -3116,6 +3124,17 @@ static MunitResult test_connection_problem(const MunitParameter params[], void *
          }) {
         munit_assert(closedWith(reason) == nlohmann::json({{"reason", expected}}));
     }
+    // The last the app hears is that the connection is gone
+    munit_assert_false(closedWith("ban").is_null());
+    glue.closeWith("");
+    munit_assert_int(0, ==, m.m_bridge->connect());
+    munit_assert_true(m.m_told_connected);
+    m.m_drop = true;
+    handshake(MBSX_PROTOCOL_VERSION, chain);
+    munit_assert_false(m.m_drop);
+    munit_assert_false(m.m_bridge->isConnected());
+    munit_assert_false(m.m_told_connected);
+
     handshake(MBSX_PROTOCOL_VERSION + 1, chain);
     munit_assert(problem()["reason"] == "version");
     munit_assert(problem()["reason"] == m.m_told);
