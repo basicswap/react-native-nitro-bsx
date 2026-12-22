@@ -21,13 +21,16 @@
 #include "util/log.h"
 #include "util/random.h"
 #include "util/str.h"
+#include "version.h"
 #include "wallet/debug_wallet.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <secp256k1.h>
 #include <string>
 #include <thread>
@@ -3019,6 +3022,111 @@ static int dispatchAsGlue(bsx::BSXModule &m,
     return m.dispatchMessage(std::vector<unsigned char>(28, 1), msg);
 }
 
+// Reads the problem as an app does, when it is told of a change to the connection
+class ProblemModule : public bsx::BSXModule {
+  public:
+    void notifyBridgeState(bool connected) override
+    {
+        m_told = bridgeProblem().reason;
+        ++m_told_count;
+        m_losses += !connected;
+    }
+    std::string m_told;
+    std::atomic<int> m_losses{0};
+    std::atomic<int> m_told_count{0};
+};
+
+static MunitResult test_connection_problem(const MunitParameter params[], void *data)
+{
+    const std::string dir = "/tmp/mbsx_unittests_connection_problem";
+    std::filesystem::remove_all(dir);
+    FakeNostrRelay glue;
+    ProblemModule m;
+    m.m_bridge_enabled = false;
+    std::filesystem::create_directories(dir);
+    m.setDataDir(dir);
+    m.setDataChainType(bsx::ChainParams::REGTEST);
+    writeGlueKey(dir);
+    munit_assert(0 == m.initialise(/* start_thread */ false));
+    wsBridge(m).m_host = "127.0.0.1";
+    wsBridge(m).m_port = glue.port();
+    wsBridge(m).m_use_ssl = false;
+
+    const auto problem = [&] {
+        nlohmann::json info;
+        munit_assert_int(0, ==, m.getInfo(info));
+        return info.value("connection_problem", nlohmann::json());
+    };
+    const auto closedWith = [&](const std::string &reason) {
+        // The close comes with the upgrade response or after it
+        glue.closeWith(reason);
+        const int losses = m.m_losses;
+        m.m_bridge->connect();
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (m.m_losses == losses && std::chrono::steady_clock::now() < end) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        munit_assert_int(m.m_losses, ==, losses + 1);
+        munit_assert_false(m.m_bridge->isConnected());
+        m.m_bridge->finalise();
+        const nlohmann::json now = problem();
+        munit_assert(m.m_told == (now.is_null() ? "" : now["reason"].get<std::string>()));
+        return now;
+    };
+    const auto handshake = [&](int version, int chain) {
+        bsx::npb::Handshake msg;
+        munit_assert_int(0, ==, m.initHandshake(msg));
+        msg.version = version;
+        msg.chain = chain;
+        msg.coins.clear();
+        std::vector<unsigned char> payload = {bsx::npb::GLUE_HANDSHAKE};
+        std::vector<unsigned char> body;
+        munit_assert_int(0, ==, msg.to_bytes(body));
+        payload.insert(payload.end(), body.begin(), body.end());
+        dispatchAsGlue(m, payload);
+    };
+    const int chain = m.m_settings.m_chain_type;
+
+    munit_assert_true(problem().is_null());
+    munit_assert(closedWith("clock 28200") ==
+                 nlohmann::json({{"reason", "clock"}, {"clock_ahead", 28200}, {"banned", false}}));
+    munit_assert(closedWith("ban") ==
+                 nlohmann::json({{"reason", "clock"}, {"clock_ahead", 28200}, {"banned", true}}));
+    munit_assert(closedWith("clock -300")["clock_ahead"] == -300);
+    munit_assert(closedWith("clock 12x")["clock_ahead"] == 0);
+    munit_assert(closedWith("clock")["clock_ahead"] == 0);
+
+    const int told = m.m_told_count;
+    handshake(MBSX_PROTOCOL_VERSION, chain);
+    munit_assert_true(problem().is_null());
+    munit_assert_string_equal(m.m_told.c_str(), "");
+    munit_assert_int(m.m_told_count, ==, told + 1);
+    handshake(MBSX_PROTOCOL_VERSION, chain);
+    munit_assert_int(m.m_told_count, ==, told + 1);
+    munit_assert_true(closedWith("\xff\xfe").is_null());
+
+    for (const auto &[reason, expected] : std::map<std::string, std::string>{
+             {"ban", "banned"},
+             {"misb", "banned"},
+             {"busy", "too_many_connections"},
+             {"badv", "version"},
+             {"badn", "network"},
+             {"dup", "duplicate"},
+             {"Too many clients", "server_full"},
+         }) {
+        munit_assert(closedWith(reason) == nlohmann::json({{"reason", expected}}));
+    }
+    handshake(MBSX_PROTOCOL_VERSION + 1, chain);
+    munit_assert(problem()["reason"] == "version");
+    munit_assert(problem()["reason"] == m.m_told);
+    handshake(MBSX_PROTOCOL_VERSION, chain + 1);
+    munit_assert(problem()["reason"] == "network");
+    munit_assert(problem()["reason"] == m.m_told);
+    m.finalise();
+    std::filesystem::remove_all(dir);
+    return MUNIT_OK;
+}
+
 static MunitResult test_nostr_bridge(const MunitParameter params[], void *data)
 {
     const std::string dir = "/tmp/mbsx_unittests_nostr_bridge";
@@ -3222,6 +3330,8 @@ static MunitTest tests[] = {
      NULL},
     {(char *)"test_chain_work_without_the_glue", test_chain_work_without_the_glue, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"test_connection_problem", test_connection_problem, NULL, NULL, MUNIT_TEST_OPTION_NONE,
+     NULL},
     {(char *)"test_nostr_bridge", test_nostr_bridge, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {NULL, NULL, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL}};
 

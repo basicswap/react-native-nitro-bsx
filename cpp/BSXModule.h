@@ -349,6 +349,13 @@ class BSXSettings {
                                             "wss://nostr.mom"};
 };
 
+// Why the glue won't have this app; the reason is empty once a handshake succeeds
+struct BridgeProblem {
+    std::string reason;
+    int64_t clock_ahead{0}; // Seconds, negative when this device's clock is behind
+    bool banned{false};
+};
+
 class BSXModule : public BSXContext, public BSXDB {
   public:
     BSXModule();
@@ -639,6 +646,7 @@ class BSXModule : public BSXContext, public BSXDB {
     int deriveAcceptKeys(OfferData &offer, bool leads, secure_bytes &key_b, std::string &str_error)
         LOCKS_EXCLUDED(m_mtx_db);
     int sendAccept(const OfferData &offer);
+    BridgeProblem bridgeProblem() const LOCKS_EXCLUDED(m_mtx_bridge_problem);
     int getInfo(nlohmann::json &ji);
     // The connected glue server's last balance and its time; {} before any
     int getCoreTokens(nlohmann::json &jr) LOCKS_EXCLUDED(m_mtx_db);
@@ -1230,6 +1238,8 @@ class BSXModule : public BSXContext, public BSXDB {
 
     virtual void notifyMessage(const char *type, const std::string &message) {};
     virtual void notifySettingsChanged() {};
+    // Called for a change of the connection or of its problem, so connected can repeat.
+    // m_mtx_db can be held: bridgeProblem is safe to call here, getInfo isn't.
     virtual void notifyBridgeState(bool connected) {};
     virtual void notifyStartup(const char *step) {};
     virtual int getNewKey(std::vector<unsigned char> &key) { return 1; };
@@ -1335,6 +1345,8 @@ class BSXModule : public BSXContext, public BSXDB {
         LOCKS_EXCLUDED(m_mtx_view_key_chains);
     // The least a swap may lock of coin_type: 2 when the coin has no fee estimate yet.
     int swapAmountFloor(int64_t &floor, int coin_type) LOCKS_EXCLUDED(m_mtx_view_key_info);
+    void bridgeClosed(const std::string &reason) LOCKS_EXCLUDED(m_mtx_bridge_problem);
+    void setBridgeProblem(const char *reason) LOCKS_EXCLUDED(m_mtx_bridge_problem);
     int checkViewKeyFloor(std::string &str_error, int coin_type, int64_t amount, const char *name)
         LOCKS_EXCLUDED(m_mtx_view_key_chains);
     int requestFromViewKeyDeposit(const DepositInfo &deposit,
@@ -1422,6 +1434,8 @@ class BSXModule : public BSXContext, public BSXDB {
     mutable BSX_MUTEX m_mtx_view_key_info;
     std::map<int, nlohmann::json> m_view_key_info GUARDED_BY(m_mtx_view_key_info);
     std::map<int, uint64_t> m_view_key_sweep_fees GUARDED_BY(m_mtx_view_key_info);
+    mutable BSX_MUTEX m_mtx_bridge_problem;
+    BridgeProblem m_bridge_problem GUARDED_BY(m_mtx_bridge_problem);
     std::map<int, std::array<int64_t, 3>> m_notified_balances;
     struct ViewKeySwap {
         SwapId m_swap_id;

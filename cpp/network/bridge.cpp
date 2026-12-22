@@ -123,7 +123,12 @@ int Bridge::connect()
         BSX_SCOPED_LOCK lock(m_mtx_send);
         m_transport = std::move(transport);
     }
-    drainAssembler();
+    // A glue that refuses the client can send its close along with the upgrade response
+    if (0 != drainAssembler()) {
+        setConnected(true);
+        setConnected(false);
+        return 1;
+    }
 
     m_running = true;
     setConnected(true);
@@ -184,6 +189,10 @@ int Bridge::drainAssembler()
                 break;
             case ws::Opcodes::CLOSE:
                 LOGD("Bridge: %s closed the connection", m_host.c_str());
+                // Two bytes of status come before the reason
+                if (m_on_close && payload.size() > 2) {
+                    m_on_close(std::string(payload.begin() + 2, payload.end()));
+                }
                 return 1;
             default: // TEXT and PONG carry nothing for this protocol
                 break;

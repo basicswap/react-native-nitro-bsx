@@ -71,6 +71,15 @@ class FakeNostrRelay {
         }
     }
 
+    // Each client from now on is sent a close frame with this reason once it has connected
+    void closeWith(const std::string &reason)
+    {
+        std::lock_guard<std::mutex> lock(m_mtx);
+        m_close_reason = reason;
+    }
+
+    int port() const { return m_port; }
+
     void sendRaw(const std::string &text)
     {
         std::lock_guard<std::mutex> lock(m_mtx);
@@ -101,6 +110,16 @@ class FakeNostrRelay {
                 m_clients[fd] = {};
             }
             ++m_connections;
+            std::string reason;
+            {
+                std::lock_guard<std::mutex> lock(m_mtx);
+                reason = m_close_reason;
+            }
+            if (!reason.empty()) {
+                const std::string frame =
+                    std::string("\x88") + (char)(reason.size() + 2) + "\x03\xe8" + reason;
+                ::send(fd, frame.data(), frame.size(), MSG_NOSIGNAL);
+            }
             frames(fd);
         }
         std::lock_guard<std::mutex> lock(m_mtx);
@@ -268,5 +287,6 @@ class FakeNostrRelay {
     std::atomic<int> m_connections{0};
     std::mutex m_mtx;
     std::map<int, Subscriptions> m_clients;
+    std::string m_close_reason;
     std::vector<std::string> m_received;
 };

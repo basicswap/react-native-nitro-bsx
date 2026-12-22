@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace bsx {
@@ -39,12 +40,19 @@ class BridgeLink : public TimeBase {
     // Called on a change only, from whichever thread made it
     void setStateCallback(std::function<void(bool)> cb) { m_on_state = std::move(cb); }
 
+    // Called with the reason a glue gives as it closes the connection, before the state changes
+    void setCloseCallback(std::function<void(const std::string &)> cb)
+    {
+        m_on_close = std::move(cb);
+    }
+
     // The glue protocol's handshake state for this connection; finalise clears both
     std::atomic<int> m_state{0};
     int64_t m_last_handshake{0};
 
   protected:
     std::function<void(bool)> m_on_state;
+    std::function<void(const std::string &)> m_on_close;
 };
 
 } // namespace bsx

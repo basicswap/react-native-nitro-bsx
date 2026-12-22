@@ -28,6 +28,7 @@
 #include "util/platform.h"
 #include "util/random.h"
 #include "util/str.h"
+#include "util/strencodings.h"
 #include "util/thread.h"
 #include "util/time.h"
 #include "util/tinyformat.h"
@@ -990,6 +991,8 @@ int BSXModule::initialiseModule(bool start_thread)
         m_bridge = std::move(link);
     }
     m_bridge->setStateCallback([this](bool connected) { notifyBridgeState(connected); });
+    m_bridge->setCloseCallback([this](const std::string &reason) { bridgeClosed(reason); });
+    setBridgeProblem("");
 
     m_startup_bridge = start_thread && m_bridge_enabled;
     notifyStartup(m_startup_bridge ? "bridge" : "ready");
@@ -3718,6 +3721,7 @@ int BSXModule::processHandshake(const std::vector<unsigned char> &msg_id,
         handshake.version > MBSX_PROTOCOL_VERSION) {
         LOGE("processHandshake: server answered version %d, outside %d to %d", handshake.version,
              MBSX_MIN_PROTOCOL_VERSION, MBSX_PROTOCOL_VERSION);
+        setBridgeProblem("version");
         notifyMessage("error", "The glue server speaks no protocol version this app does");
         m_bridge_enabled = false;
         return 5;
@@ -3727,6 +3731,7 @@ int BSXModule::processHandshake(const std::vector<unsigned char> &msg_id,
     if (handshake.chain != m_settings.m_chain_type) {
         LOGE("processHandshake: server chain %d, this node is on %d", handshake.chain,
              m_settings.m_chain_type);
+        setBridgeProblem("network");
         notifyMessage("error", "The glue server is on a different network");
         m_bridge_enabled = false;
         return 5;
@@ -3831,6 +3836,7 @@ int BSXModule::processHandshake(const std::vector<unsigned char> &msg_id,
     }
     storeCoreTokens(handshake.core_tokens, msg_id);
     m_bridge->m_state = 1;
+    setBridgeProblem("");
 
     return 0;
 }
@@ -7187,9 +7193,68 @@ int BSXModule::getSwapRequestInfo(nlohmann::json &sri, const std::vector<unsigne
     return 0;
 }
 
+void BSXModule::setBridgeProblem(const char *reason)
+{
+    {
+        BSX_SCOPED_LOCK lock(m_mtx_bridge_problem);
+        if (m_bridge_problem.reason == reason) {
+            return;
+        }
+        m_bridge_problem = {reason};
+    }
+    notifyBridgeState(m_bridge->isConnected());
+}
+
+BridgeProblem BSXModule::bridgeProblem() const
+{
+    BSX_SCOPED_LOCK lock(m_mtx_bridge_problem);
+    return m_bridge_problem;
+}
+
+void BSXModule::bridgeClosed(const std::string &reason)
+{
+    static const std::map<std::string, const char *> problems = {
+        {"ban", "banned"},
+        {"misb", "banned"},
+        {"busy", "too_many_connections"},
+        {"badv", "version"},
+        {"badn", "network"},
+        {"dup", "duplicate"},
+        {"Too many clients", "server_full"},
+    };
+    const std::string word = reason.substr(0, reason.find(' '));
+    BSX_SCOPED_LOCK lock(m_mtx_bridge_problem);
+    if (word == "clock") {
+        m_bridge_problem = {"clock"};
+        if (reason.size() > word.size()) {
+            m_bridge_problem.clock_ahead =
+                ToIntegral<int64_t>(reason.substr(word.size() + 1)).value_or(0);
+        }
+        return;
+    }
+    const auto it = problems.find(reason);
+    if (it == problems.end()) {
+        return;
+    }
+    // Handshakes with a wrong clock get the address banned, and the ban alone doesn't say why
+    if (m_bridge_problem.reason == "clock" && std::string("banned") == it->second) {
+        m_bridge_problem.banned = true;
+        return;
+    }
+    m_bridge_problem = {it->second};
+}
+
 int BSXModule::getInfo(nlohmann::json &ji)
 {
     ji["connected"] = m_bridge->isConnected();
+    if (const BridgeProblem problem = bridgeProblem(); !problem.reason.empty()) {
+        nlohmann::json j = {{"reason", problem.reason}};
+        if (problem.reason == "clock") {
+            j["clock_ahead"] = problem.clock_ahead;
+            j["banned"] = problem.banned;
+        }
+        ji["connection_problem"] = std::move(j);
+    }
     ji["protocol_version"] = connectionProtocolVersion();
     std::vector<unsigned char> identity_pubkey;
     if (0 == getIdentityPubkey(identity_pubkey) && identity_pubkey.size() == 33) {
