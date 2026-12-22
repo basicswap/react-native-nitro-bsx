@@ -1848,6 +1848,47 @@ MunitResult test_xmr_module_skips_onion_without_proxy(const MunitParameter param
     return MUNIT_OK;
 }
 
+MunitResult test_xmr_module_daemon_login(const MunitParameter params[], void *data)
+{
+    FakeHttpServer server([](const Received &) {
+        return std::string("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nWWW-authenticate: "
+                           "Digest qop=\"auth\",algorithm=MD5,realm=\"monero-rpc\",nonce=\"n\"\r\n"
+                           "\r\n");
+    });
+    const auto chainWith = [&](const nlohmann::json &daemons,
+                               const std::function<void(bsx::BSXModule &)> &use) {
+        bsx::BSXModule m;
+        initialiseXmrModule(m, "/tmp/mbsx_unittests_xmr_login", {}, {{"monerod", daemons}});
+        use(m);
+        m.finalise();
+    };
+    const nlohmann::json good = {
+        {"url", server.url()}, {"username", "operator"}, {"password", "secret"}};
+    chainWith(nlohmann::json::array({good}), [&](bsx::BSXModule &m) {
+        bool sent = false;
+        int64_t now = 1000;
+        for (int i = 0; i < 1000 && !sent; ++i) {
+            pumpChain(m, now);
+            for (const auto &request : server.received()) {
+                const auto it = request.headers.find("authorization");
+                sent = sent || (it != request.headers.end() &&
+                                it->second.find("username=\"operator\"") != std::string::npos);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        munit_assert_true(sent);
+    });
+    const nlohmann::json bad = {{"url", "http://127.0.0.1:1"}, {"username", "a\"b"}};
+    chainWith(nlohmann::json::array({bad, good}), [&](bsx::BSXModule &m) {
+        m.withViewKeyChain(bsx::Coins::XMR, [&](bsx::ViewKeyChain &chain) {
+            munit_assert_size(dynamic_cast<bsx::xmr::Chain &>(chain).scanner().agreementsNeeded(),
+                              ==, 1);
+            return 0;
+        });
+    });
+    return MUNIT_OK;
+}
+
 static bool savedDepositScanHeight(bsx::BSXModule &m, const std::vector<unsigned char> &deposit_id,
                                    int64_t &height) NO_THREAD_SAFETY_ANALYSIS;
 
@@ -5091,6 +5132,8 @@ static MunitTest tests[] = {
      NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_module_skips_onion_without_proxy", test_xmr_module_skips_onion_without_proxy,
      NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"xmr_module_daemon_login", test_xmr_module_daemon_login, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_module_deposit", test_xmr_module_deposit, NULL, NULL, MUNIT_TEST_OPTION_NONE,
      NULL},
     {(char *)"xmr_module_deposit_scan", test_xmr_module_deposit_scan, NULL, NULL,

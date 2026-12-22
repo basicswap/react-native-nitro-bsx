@@ -85,4 +85,16 @@ int parseUrl(const std::string &url, Url &out, std::string &str_error)
     return parsePort(authority.substr(port_sep + 1), out.port, str_error);
 }
 
+std::string urlWithoutLogin(const std::string &url)
+{
+    const size_t protocol_end = url.find("://");
+    const size_t start = protocol_end == std::string::npos ? 0 : protocol_end + 3;
+    // The last one: a password can hold an @ or a / of its own
+    const size_t at = url.rfind('@');
+    if (at == std::string::npos || at < start) {
+        return url;
+    }
+    return url.substr(0, start) + url.substr(at + 1);
+}
+
 } // namespace bsx

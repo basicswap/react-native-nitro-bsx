@@ -22,4 +22,7 @@ struct Url {
 // the electrum protocols have no port a server can be assumed to be on.
 int parseUrl(const std::string &url, Url &out, std::string &str_error);
 
+// For a log: without the user:password@ it may start with, whether or not it parses
+std::string urlWithoutLogin(const std::string &url);
+
 } // namespace bsx

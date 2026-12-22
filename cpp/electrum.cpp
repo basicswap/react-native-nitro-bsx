@@ -22,7 +22,7 @@ ElectrumClient::~ElectrumClient() { stop(); }
 
 int ElectrumClient::initialise(const std::string &url, CoinInterface *ci, int random_seed, int id)
 {
-    LOGD("ElectrumClient::initialise %s %s", ci->coinTicker(), url.c_str());
+    LOGD("ElectrumClient::initialise %s %s", ci->coinTicker(), urlWithoutLogin(url).c_str());
 
     m_ci = ci;
     m_random_context.initialise(random_seed);
@@ -31,7 +31,7 @@ int ElectrumClient::initialise(const std::string &url, CoinInterface *ci, int ra
     Url parsed;
     std::string str_error;
     if (0 != parseUrl(url, parsed, str_error)) {
-        LOGE("ElectrumClient::initialise %s %s: %s", ci->coinTicker(), url.c_str(),
+        LOGE("ElectrumClient::initialise %s %s: %s", ci->coinTicker(), urlWithoutLogin(url).c_str(),
              str_error.c_str());
         return 1;
     }

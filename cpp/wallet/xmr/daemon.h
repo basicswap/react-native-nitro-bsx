@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "network/http_client.h"
+#include "network/http_digest.h"
 #include "network/transport.h"
 #include "support/coop.h"
 #include "util/mutex.h"
@@ -64,6 +66,11 @@ class DaemonClient {
 
     ~DaemonClient();
     int initialise(const std::string &url, int id);
+    // For a monerod started with --rpc-login. Before start
+    int setLogin(const std::string &username, const SecureString &password)
+    {
+        return m_digest.setLogin(username, password);
+    }
     void setCertVerifier(CertVerifier verifier) { m_cert_verifier = std::move(verifier); }
     void setTlsOptions(const TlsOptions &options) { m_tls_options = options; }
     TlsOptions tlsOptions() const { return m_tls_options; }
@@ -115,6 +122,8 @@ class DaemonClient {
     size_t queue(Request request);
     void worker();
     DaemonResponse call(const Request &request);
+    // 0 with a reply of any status, the transport closed when it can't take another request
+    int post(HttpResponse &http, const Request &request, std::string &str_error);
     static void checkStatus(DaemonResponse &response);
 
     std::string m_protocol;
@@ -133,8 +142,9 @@ class DaemonClient {
     bool m_running{false};
     bsx::CoopThread m_worker;
 
-    // Only the worker touches the transport.
+    // Only the worker touches the transport, and the login once it runs.
     std::unique_ptr<Transport> m_transport;
+    HttpDigest m_digest;
 
     mutable BSX_MUTEX m_mtx_responses;
     std::deque<DaemonResponse> m_responses GUARDED_BY(m_mtx_responses);

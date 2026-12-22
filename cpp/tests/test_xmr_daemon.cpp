@@ -11,6 +11,7 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <psa/crypto.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -507,7 +508,113 @@ MunitResult test_xmr_daemon_blocks_bin(const MunitParameter params[], void *data
     return MUNIT_OK;
 }
 
+static std::string httpReply(const std::string &body)
+{
+    return "HTTP/1.1 200 Ok\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+}
+
+static std::string md5Hex(const std::string &data)
+{
+    unsigned char digest[16];
+    size_t hashed = 0;
+    munit_assert(PSA_SUCCESS == psa_hash_compute(PSA_ALG_MD5, (const unsigned char *)data.data(),
+                                                 data.size(), digest, sizeof(digest), &hashed));
+    return bsx::hex_str(digest, sizeof(digest));
+}
+
+// As monerod: a nonce per connection, and a counter each request has to raise by one
+MunitResult test_xmr_daemon_login(const MunitParameter params[], void *data)
+{
+    int connection{0}, count{0};
+    std::string algorithm = "MD5-sess";
+    bool drop{false};
+    FakeHttpServer *server_ptr{nullptr};
+    const auto param = [](const std::string &header, const std::string &name) {
+        size_t at = header.find(" " + name + "=");
+        munit_assert(at != std::string::npos);
+        at += name.size() + 2;
+        const bool quoted = header[at] == '"';
+        const size_t end = header.find(quoted ? '"' : ',', at + quoted);
+        return header.substr(at + quoted, std::min(end, header.size()) - at - quoted);
+    };
+    FakeHttpServer server([&](const Received &request) -> std::string {
+        if (server_ptr->connections() != connection) {
+            connection = server_ptr->connections();
+            count = 0;
+        }
+        const std::string nonce = "nonce,=" + std::to_string(connection);
+        const auto header = request.headers.find("authorization");
+        if (header != request.headers.end()) {
+            const std::string &auth = header->second;
+            char nc[9];
+            snprintf(nc, sizeof(nc), "%08x", count + 1);
+            std::string a1 = md5Hex("operator:monero-rpc:right");
+            if (algorithm == "MD5-sess") {
+                a1 = md5Hex(a1 + ":" + nonce + ":" + param(auth, "cnonce"));
+            }
+            const std::string expected =
+                md5Hex(a1 + ":" + nonce + ":" + nc + ":" + param(auth, "cnonce") +
+                       ":auth:" + md5Hex("POST:" + request.path));
+            if (param(auth, "nonce") == nonce && param(auth, "nc") == nc &&
+                param(auth, "uri") == request.path && param(auth, "algorithm") == algorithm &&
+                param(auth, "response") == expected) {
+                ++count;
+                if (drop) {
+                    drop = false;
+                    return "";
+                }
+                return httpReply("{\"id\":\"0\",\"jsonrpc\":\"2.0\",\"result\":{\"height\":7,"
+                                 "\"status\":\"OK\"}}");
+            }
+        }
+        return "HTTP/1.1 401 Unauthorized\r\nContent-Length: 4\r\nWWW-authenticate: Digest "
+               "qop=\"auth\",algorithm=" +
+               algorithm + ",realm=\"monero-rpc\",nonce=\"" + nonce + "\",stale=false\r\n\r\nnope";
+    });
+    server_ptr = &server;
+
+    for (const char *offered : {"MD5-sess", "MD5"}) {
+        algorithm = offered;
+        bsx::xmr::DaemonClient client;
+        munit_assert_int(1, ==, client.initialise("http://operator:right@127.0.0.1:1", 1));
+        munit_assert_int(1, ==, client.initialise("http://operator@127.0.0.1:1", 1));
+        munit_assert_int(0, ==, client.initialise(server.url(), 1));
+        munit_assert_int(1, ==, client.setLogin("a\"b", "right"));
+        munit_assert_int(1, ==, client.setLogin("a:b", "right"));
+        munit_assert_int(0, ==, client.setLogin("operator", "right"));
+        munit_assert_int(0, ==, client.start());
+        const size_t before = server.received().size();
+        for (int i = 0; i < 3; ++i) {
+            munit_assert_string_equal(waitFor(client, client.getInfo(1)).m_error.c_str(), "");
+        }
+        // Only the connection's first request is asked for the login
+        munit_assert_size(server.received().size() - before, ==, 4);
+        // A new connection has a new nonce
+        drop = true;
+        munit_assert_string_not_equal(waitFor(client, client.getInfo(1)).m_error.c_str(), "");
+        munit_assert_string_equal(waitFor(client, client.getInfo(1)).m_error.c_str(), "");
+        client.stop();
+    }
+
+    bsx::xmr::DaemonClient wrong;
+    munit_assert_int(0, ==, wrong.initialise(server.url(), 1));
+    munit_assert_int(0, ==, wrong.setLogin("operator", "wrong"));
+    munit_assert_int(0, ==, wrong.start());
+    const size_t before = server.received().size();
+    assertError(wrong, wrong.getInfo(1), "login refused");
+    munit_assert_size(server.received().size() - before, ==, 2);
+    wrong.stop();
+
+    bsx::xmr::DaemonClient without;
+    munit_assert_int(0, ==, without.initialise(server.url(), 1));
+    munit_assert_int(0, ==, without.start());
+    assertError(without, without.getInfo(1), "login needed");
+    without.stop();
+    return MUNIT_OK;
+}
+
 static MunitTest tests[] = {
+    {(char *)"xmr_daemon_login", test_xmr_daemon_login, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_daemon_json_rpc", test_xmr_daemon_json_rpc, NULL, NULL, MUNIT_TEST_OPTION_NONE,
      NULL},
     {(char *)"xmr_daemon_paths", test_xmr_daemon_paths, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},

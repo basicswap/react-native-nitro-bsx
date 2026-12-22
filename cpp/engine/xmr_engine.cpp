@@ -11,6 +11,7 @@
 #include "contrib/sqlite3mc_amalgamation.h"
 #include "crypto/util.h"
 #include "schema.h"
+#include "support/cleanse.h"
 #include "util/log.h"
 #include "util/random.h"
 #include "util/str.h"
@@ -275,6 +276,23 @@ int dbKey(secure_bytes &key, const unsigned char *salt, const SecureString &pass
 
 } // namespace
 
+static int setDaemonTls(xmr::DaemonClient &daemon, const nlohmann::json &config)
+{
+    std::vector<unsigned char> pin;
+    TlsOptions options;
+    options.ca_pem = config.value("ca_pem", "");
+    if (0 != decode_hex(pin, config.value("tls_fingerprint", "")) ||
+        (!pin.empty() && pin.size() != 32) || (pin.empty() && options.ca_pem.empty())) {
+        return 1;
+    }
+    options.mode = pin.empty() ? VerifyCertsMode::STRICT : VerifyCertsMode::PINNED;
+    daemon.setTlsOptions(options);
+    daemon.setCertVerifier(
+        [pin](const std::string &, uint16_t, const std::vector<unsigned char> &fingerprint,
+              bool chain_valid) { return pin.empty() ? chain_valid : fingerprint == pin; });
+    return 0;
+}
+
 int XmrEngine::open(std::unique_ptr<XmrEngine> &out, const nlohmann::json &config,
                     const SecureString &password, std::string &error)
 {
@@ -304,14 +322,40 @@ int XmrEngine::open(std::unique_ptr<XmrEngine> &out, const nlohmann::json &confi
         proxy.port = (uint16_t)config["proxy"].value("port", 0);
     }
     std::vector<std::shared_ptr<xmr::DaemonClient>> daemons;
-    for (const auto &url : config.value("daemons", nlohmann::json::array())) {
-        if (!url.is_string() || url.get<std::string>().rfind("http://", 0) != 0) {
-            error = "Only http:// daemons are supported: " + url.dump();
+    // A url, or an object with "url" and optionally "username", "password", and for https://
+    // "tls_fingerprint", the certificate's sha256, or "ca_pem"
+    const nlohmann::json no_daemons = nlohmann::json::array();
+    const auto found_daemons = config.find("daemons");
+    for (const auto &entry : found_daemons != config.end() ? *found_daemons : no_daemons) {
+        nlohmann::json from_url;
+        if (!entry.is_object()) {
+            from_url = {{"url", entry}};
+        }
+        const nlohmann::json &daemon_config = entry.is_object() ? entry : from_url;
+        const auto url_it = daemon_config.find("url");
+        if (url_it == daemon_config.end() || !url_it->is_string()) {
+            error = "A daemon needs a url";
             return 1;
         }
+        const std::string url = url_it->get<std::string>();
         auto daemon = std::make_shared<xmr::DaemonClient>();
-        if (0 != daemon->initialise(url.get<std::string>(), (int)daemons.size())) {
-            error = "Unable to parse the daemon url " + url.get<std::string>();
+        if (0 != daemon->initialise(url, (int)daemons.size())) {
+            error = "Unable to parse daemon url " + std::to_string(daemons.size() + 1);
+            return 1;
+        }
+        const std::string username = daemon_config.value("username", "");
+        std::string password = daemon_config.value("password", "");
+        const int login_rv =
+            username.empty()
+                ? 0
+                : daemon->setLogin(username, SecureString(password.begin(), password.end()));
+        memory_cleanse(password.data(), password.size());
+        if (0 != login_rv) {
+            error = "The daemon's username has a character it can't have";
+            return 1;
+        }
+        if (daemon->protocol() == "ssl" && 0 != setDaemonTls(*daemon, daemon_config)) {
+            error = "An https:// daemon needs its tls_fingerprint, or a ca_pem";
             return 1;
         }
         daemon->setProxy(proxy);

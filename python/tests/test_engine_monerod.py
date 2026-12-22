@@ -2,10 +2,12 @@
 # Distributed under the MIT software license, see the accompanying
 # file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
+import hashlib
 import json
 import os
 import socket
 import sqlite3
+import ssl
 import subprocess
 import time
 import urllib.request
@@ -17,6 +19,7 @@ from mbsx_engine import EngineError, XmrEngine
 BIN_DIR = os.environ.get("MONERO_BIN_DIR", "")
 pytestmark = pytest.mark.skipif(not BIN_DIR, reason="MONERO_BIN_DIR is not set")
 
+MINER_ADDRESS = "44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A"
 B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 B58_BLOCK_SIZES = [0, 2, 3, 5, 6, 7, 9, 10, 11]
 
@@ -81,7 +84,7 @@ def waitFor(check, timeout: float = 60.0):
             rv = check()
             if rv:
                 return rv
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError, subprocess.CalledProcessError):
             pass
         if time.time() > end:
             raise TimeoutError("timed out")
@@ -807,3 +810,95 @@ def test_the_engine_wallet_proves_its_reserve_to_wallet2(tmp_path, chain):
     rv = checked(both, "both")
     assert (rv["good"], rv["spent"]) == (True, 5 * 10**12)
     engine.close()
+
+
+@pytest.mark.parametrize("https", (False, True))
+def test_the_engine_logs_in_to_the_daemon(tmp_path, https):
+    port, p2p_port = freePorts(2)
+    fingerprint: str = ""
+    tls_args: list[str] = ["--rpc-ssl=disabled"]
+    if https:
+        key, cert = str(tmp_path / "key.pem"), str(tmp_path / "cert.pem")
+        subprocess.check_call(
+            ["openssl", "req", "-x509", "-nodes", "-newkey", "rsa:2048"]
+            + ["-keyout", key, "-out", cert, "-days", "2", "-subj", "/CN=monerod"],
+            stderr=subprocess.DEVNULL,
+        )
+        with open(cert) as fp:
+            fingerprint = hashlib.sha256(
+                ssl.PEM_cert_to_DER_cert(fp.read())
+            ).hexdigest()
+        tls_args = [
+            "--rpc-ssl=enabled",
+            f"--rpc-ssl-private-key={key}",
+            f"--rpc-ssl-certificate={cert}",
+        ]
+    args: list[str] = [
+        os.path.join(BIN_DIR, "monerod"),
+        "--regtest",
+        "--offline",
+        "--fixed-difficulty=1",
+        "--non-interactive",
+        "--no-zmq",
+        f"--data-dir={tmp_path / 'monerod'}",
+        "--rpc-bind-ip=127.0.0.1",
+        f"--rpc-bind-port={port}",
+        f"--p2p-bind-port={p2p_port}",
+    ]
+    daemon = subprocess.Popen(
+        [*args, "--rpc-login=operator:right", *tls_args], stdout=subprocess.DEVNULL
+    )
+
+    def mine() -> bool:
+        url = f"{'https' if https else 'http'}://127.0.0.1:{port}/json_rpc"
+        params = {"amount_of_blocks": 20, "wallet_address": MINER_ADDRESS}
+        body = {"jsonrpc": "2.0", "method": "generateblocks", "params": params}
+        out = subprocess.check_output(
+            ["curl", "-s", "-k", "--digest", "-u", "operator:right", url]
+            + ["-H", "Content-Type: application/json", "-d", json.dumps(body)],
+            stderr=subprocess.DEVNULL,
+        )
+        return "blocks" in json.loads(out)["result"]
+
+    def engineWith(name: str, **daemon_config) -> tuple[XmrEngine, str]:
+        log_file = str(tmp_path / f"{name}.log")
+        url = f"{'https' if https else 'http'}://127.0.0.1:{port}"
+        engine = XmrEngine(
+            {
+                "network": "regtest",
+                "db_path": str(tmp_path / f"{name}.db"),
+                "log_file": log_file,
+                "daemons": [
+                    {"url": url, "tls_fingerprint": fingerprint, **daemon_config}
+                ],
+            }
+        )
+        return engine, log_file
+
+    def refused(name: str, reason: str, **daemon_config) -> None:
+        engine, log_file = engineWith(name, **daemon_config)
+
+        def logged() -> bool:
+            with open(log_file) as fp:
+                return reason in fp.read()
+
+        waitFor(logged)
+        assert engine.status()["chain_height"] < 0
+        engine.close()
+
+    try:
+        waitFor(mine)
+        engine, log_file = engineWith("good", username="operator", password="right")
+        waitFor(lambda: engine.status()["chain_height"] == 20, 20)
+        engine.close()
+        with open(log_file) as fp:
+            assert "right" not in fp.read()
+        refused("wrong", "login refused", username="operator", password="wrong")
+        refused("none", "login needed")
+        if https:
+            refused("other", "certificate refused", tls_fingerprint="ab" * 32)
+            with pytest.raises(EngineError, match="tls_fingerprint"):
+                engineWith("no_pin", tls_fingerprint="")
+    finally:
+        daemon.terminate()
+        daemon.wait()

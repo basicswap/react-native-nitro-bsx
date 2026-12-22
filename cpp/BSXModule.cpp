@@ -105,7 +105,7 @@ static int decodePin(std::vector<unsigned char> &pin, const std::string &hex,
                      const std::string &url)
 {
     if (0 != decode_hex(pin, hex) || pin.size() != 32) {
-        LOGE("cert_sha256 for %s is not 32 bytes of hex", url.c_str());
+        LOGE("cert_sha256 for %s is not 32 bytes of hex", urlWithoutLogin(url).c_str());
         return 1;
     }
     return 0;
@@ -121,7 +121,7 @@ static int pinsFrom(std::vector<std::vector<unsigned char>> &pins, const nlohman
     const auto &field = server["cert_sha256"];
     auto take = [&](const nlohmann::json &one) {
         if (!one.is_string()) {
-            LOGE("cert_sha256 for %s must be hex or a list of hex", url.c_str());
+            LOGE("cert_sha256 for %s must be hex or a list of hex", urlWithoutLogin(url).c_str());
             return 1;
         }
         std::vector<unsigned char> pin;
@@ -135,7 +135,7 @@ static int pinsFrom(std::vector<std::vector<unsigned char>> &pins, const nlohman
         return take(field);
     }
     if (!field.is_array() || field.empty()) {
-        LOGE("cert_sha256 for %s must be hex or a list of hex", url.c_str());
+        LOGE("cert_sha256 for %s must be hex or a list of hex", urlWithoutLogin(url).c_str());
         return 1;
     }
     for (const auto &one : field) {
@@ -153,7 +153,8 @@ static int tlsOptionsFrom(TlsOptions &tls_options, const nlohmann::json &server,
     if (server.contains("verify_certs_mode")) {
         const auto mode_name = server["verify_certs_mode"].get<std::string>();
         if (!verifyCertsModeFromString(mode_name, tls_options.mode)) {
-            LOGE("Unknown verify_certs_mode %s for %s", mode_name.c_str(), url.c_str());
+            LOGE("Unknown verify_certs_mode %s for %s", mode_name.c_str(),
+                 urlWithoutLogin(url).c_str());
             return 1;
         }
     }
@@ -164,7 +165,7 @@ static int tlsOptionsFrom(TlsOptions &tls_options, const nlohmann::json &server,
         return 1;
     }
     if (VerifyCertsMode::NONE == tls_options.mode && ChainParams::REGTEST != chain_type) {
-        LOGE("verify_certs_mode none is refused off regtest: %s", url.c_str());
+        LOGE("verify_certs_mode none is refused off regtest: %s", urlWithoutLogin(url).c_str());
         return 1;
     }
     return 0;
@@ -183,12 +184,12 @@ static int requireServerIdentity(bool required, int chain_type, const std::strin
     const bool tls = scheme == "ssl" || scheme == "https" || scheme == "wss";
     const bool local = loopbackHost(host);
     if (!tls && !(glue && scheme == "ws" && local)) {
-        LOGE("%s is not TLS; mainnet refuses it", url.c_str());
+        LOGE("%s is not TLS; mainnet refuses it", urlWithoutLogin(url).c_str());
         return 1;
     }
     const bool chained = VerifyCertsMode::STRICT == mode || VerifyCertsMode::OPTIONAL == mode;
     if (tls && pins.empty() && !chained) {
-        LOGE("%s needs cert_sha256 or verify_certs_mode strict", url.c_str());
+        LOGE("%s needs cert_sha256 or verify_certs_mode strict", urlWithoutLogin(url).c_str());
         return 1;
     }
     return 0;
@@ -757,7 +758,8 @@ int BSXModule::initialiseModule(bool start_thread)
                         for (const auto &electrum_server : coin_data["electrumx"]) {
                             std::string server_url = electrum_server["url"].get<std::string>();
                             if (electrum_server.value("disabled", false)) {
-                                LOGI("Electrum server %s is disabled", server_url.c_str());
+                                LOGI("Electrum server %s is disabled",
+                                     urlWithoutLogin(server_url).c_str());
                                 continue;
                             }
                             auto client = std::make_shared<ElectrumClient>(m_time);
@@ -765,7 +767,8 @@ int BSXModule::initialiseModule(bool start_thread)
                             if (0 != client->initialise(server_url, ci_add.get(),
                                                         m_random_context.randomInt(),
                                                         m_electrum_client_count++)) {
-                                LOGW("Unable to parse Electrum server URL %s", server_url.c_str());
+                                LOGW("Unable to parse Electrum server URL %s",
+                                     urlWithoutLogin(server_url).c_str());
                                 continue;
                             }
                             client->setCertVerifier(
@@ -1128,22 +1131,37 @@ int BSXModule::addViewKeyChain(CoinInterface &c_i, const nlohmann::json &coin_da
         return 1;
     }
     std::vector<std::shared_ptr<xmr::DaemonClient>> daemons;
-    for (const auto &entry : coin_data.value("monerod", nlohmann::json::array())) {
+    const nlohmann::json no_daemons = nlohmann::json::array();
+    const auto found_daemons = coin_data.find("monerod");
+    for (const auto &entry : found_daemons != coin_data.end() ? *found_daemons : no_daemons) {
         const std::string url = entry["url"].get<std::string>();
+        const std::string shown = urlWithoutLogin(url);
         if (entry.value("disabled", false)) {
-            LOGI("Monero daemon %s is disabled", url.c_str());
+            LOGI("Monero daemon %s is disabled", shown.c_str());
             continue;
         }
         Url parsed;
         std::string parse_error;
         if (!m_settings.m_proxy.inUse() && 0 == parseUrl(url, parsed, parse_error) &&
             parsed.host.ends_with(".onion")) {
-            LOGI("Skipping Monero daemon %s: an onion address needs a proxy", url.c_str());
+            LOGI("Skipping Monero daemon %s: an onion address needs a proxy", shown.c_str());
             continue;
         }
         auto daemon = std::make_shared<xmr::DaemonClient>();
         if (0 != daemon->initialise(url, (int)daemons.size())) {
-            LOGW("Unable to parse monerod URL %s", url.c_str());
+            LOGW("Unable to parse monerod URL %s", shown.c_str());
+            continue;
+        }
+        const std::string username = entry.value("username", "");
+        std::string password = entry.value("password", "");
+        const int login_rv =
+            username.empty()
+                ? 0
+                : daemon->setLogin(username, SecureString(password.begin(), password.end()));
+        memory_cleanse(password.data(), password.size());
+        if (0 != login_rv) {
+            LOGW("Skipping Monero daemon %s: its username has a character it can't have",
+                 shown.c_str());
             continue;
         }
         daemon->setCertVerifier([this](const std::string &host, uint16_t port,

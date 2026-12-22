@@ -116,6 +116,17 @@ MunitResult test_url(const MunitParameter params[], void *data)
     rejected("ssl://[::1:50002");
     rejected("wss://host/ws");
 
+    for (const auto &[url, shown] : std::vector<std::pair<std::string, std::string>>{
+             {"http://host:1/a@b", "http://b"},
+             {"http://host:1/a", "http://host:1/a"},
+             {"http://user:pass@host:1", "http://host:1"},
+             {"http://user:p@s/s@host:1/x", "http://host:1/x"},
+             {"user:pass@host:1", "host:1"},
+             {"http://user:pass@", "http://"},
+             {"", ""},
+         }) {
+        munit_assert_string_equal(bsx::urlWithoutLogin(url).c_str(), shown.c_str());
+    }
     return MUNIT_OK;
 }
 

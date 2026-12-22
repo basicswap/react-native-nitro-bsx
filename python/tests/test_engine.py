@@ -202,7 +202,13 @@ def test_a_plain_db_takes_a_password_later(tmp_path):
     "fields, message",
     [
         ({"network": "nonet"}, "network must be"),
-        ({"daemons": ["https://127.0.0.1:1"]}, "Only http:// daemons"),
+        ({"daemons": ["https://127.0.0.1:1"]}, "needs its tls_fingerprint"),
+        ({"daemons": ["ftp://127.0.0.1:1"]}, "Unable to parse daemon url 1"),
+        ({"daemons": [{"username": "a"}]}, "A daemon needs a url"),
+        (
+            {"daemons": [{"url": "http://127.0.0.1:1", "username": 'a"b'}]},
+            "username has a character",
+        ),
         ({"daemons": []}, "No daemons"),
         ({"db_path": ""}, "No db_path"),
     ],
@@ -210,6 +216,18 @@ def test_a_plain_db_takes_a_password_later(tmp_path):
 def test_a_bad_config_is_refused(tmp_path, fields, message):
     with pytest.raises(EngineError, match=message):
         XmrEngine(config(tmp_path, **fields))
+
+
+def test_a_login_in_a_daemon_url_is_refused_and_not_logged(tmp_path):
+    log_file = str(tmp_path / "engine.log")
+    for url in ("http://operator:secret@127.0.0.1:1", "http://operator:secret@node"):
+        with pytest.raises(EngineError) as e:
+            XmrEngine(config(tmp_path, daemons=[url], log_file=log_file))
+        assert "secret" not in str(e.value)
+    with open(log_file) as fp:
+        log = fp.read()
+    assert "127.0.0.1:1: a daemon URL takes no login" in log
+    assert "secret" not in log
 
 
 def startHeight(engine, wallet: bytes) -> int:

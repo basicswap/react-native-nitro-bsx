@@ -90,10 +90,17 @@ DaemonClient::~DaemonClient() { stop(); }
 
 int DaemonClient::initialise(const std::string &url, int id)
 {
+    const std::string shown = urlWithoutLogin(url);
+    if (shown != url) {
+        LOGE("DaemonClient::initialise %s: a daemon URL takes no login; give its username and"
+             " password",
+             shown.c_str());
+        return 1;
+    }
     Url parsed;
     std::string str_error;
     if (0 != parseUrl(url, parsed, str_error)) {
-        LOGE("DaemonClient::initialise %s: %s", url.c_str(), str_error.c_str());
+        LOGE("DaemonClient::initialise %s: %s", shown.c_str(), str_error.c_str());
         return 1;
     }
     if (parsed.protocol == "http") {
@@ -101,7 +108,7 @@ int DaemonClient::initialise(const std::string &url, int id)
     } else if (parsed.protocol == "https") {
         m_protocol = "ssl";
     } else {
-        LOGE("DaemonClient::initialise %s: protocol not supported", url.c_str());
+        LOGE("DaemonClient::initialise %s: protocol not supported", shown.c_str());
         return 1;
     }
     m_host = parsed.host;
@@ -343,6 +350,39 @@ void DaemonClient::worker()
     }
 }
 
+int DaemonClient::post(HttpResponse &http, const Request &request, std::string &str_error)
+{
+    if (!m_transport || !m_transport->isActive()) {
+        m_transport = makeTransport(m_protocol, m_cert_verifier, m_tls_options, m_proxy);
+        if (!m_transport || !m_transport->setAddress(m_host.c_str(), m_port) ||
+            !m_transport->connect()) {
+            m_transport.reset();
+            str_error = "connect failed";
+            return 1;
+        }
+    }
+    std::string authorization;
+    if (0 != m_digest.authorization(authorization, "POST", request.m_path)) {
+        str_error = "login not computed";
+        return 1;
+    }
+    const std::string host = m_host + ":" + std::to_string(m_port);
+    const auto stopping = [this] {
+        std::lock_guard<std::mutex> lock(m_mtx_requests);
+        return !m_running;
+    };
+    const int rv = httpRequest(http, *m_transport, "POST", host, request.m_path, request.m_body,
+                               m_request_timeout_millis, m_max_response_bytes, str_error, stopping,
+                               authorization);
+    if (rv != 0 || !http.keep_alive) {
+        m_transport->close();
+        m_transport.reset();
+        // The next connection has its own nonce
+        m_digest.forget();
+    }
+    return rv;
+}
+
 DaemonResponse DaemonClient::call(const Request &request)
 {
     DaemonResponse response;
@@ -351,33 +391,21 @@ DaemonResponse DaemonClient::call(const Request &request)
     response.m_watched_id = request.m_watched_id;
     response.m_client_id = m_client_id;
 
-    if (!m_transport || !m_transport->isActive()) {
-        m_transport = makeTransport(m_protocol, m_cert_verifier, m_tls_options, m_proxy);
-        if (!m_transport || !m_transport->setAddress(m_host.c_str(), m_port) ||
-            !m_transport->connect()) {
-            m_transport.reset();
-            response.m_error = "connect failed";
-            return response;
-        }
-    }
-
     HttpResponse http;
     std::string str_error;
-    const std::string host = m_host + ":" + std::to_string(m_port);
-    const auto stopping = [this] {
-        std::lock_guard<std::mutex> lock(m_mtx_requests);
-        return !m_running;
-    };
-    if (0 != httpRequest(http, *m_transport, "POST", host, request.m_path, request.m_body,
-                         m_request_timeout_millis, m_max_response_bytes, str_error, stopping)) {
-        m_transport->close();
-        m_transport.reset();
+    if (0 != post(http, request, str_error)) {
         response.m_error = str_error;
         return response;
     }
-    if (!http.keep_alive) {
-        m_transport->close();
-        m_transport.reset();
+    if (http.status == 401 && m_digest.hasLogin() &&
+        0 == m_digest.challenge(http.headers["www-authenticate"]) &&
+        0 != post(http, request, str_error)) {
+        response.m_error = str_error;
+        return response;
+    }
+    if (http.status == 401) {
+        response.m_error = m_digest.hasLogin() ? "login refused" : "login needed";
+        return response;
     }
     if (http.status != 200) {
         response.m_error = "http status " + std::to_string(http.status);
