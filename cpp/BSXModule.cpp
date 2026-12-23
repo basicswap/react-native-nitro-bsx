@@ -7436,7 +7436,8 @@ static int readProcStatus(nlohmann::json &j)
         if (it == wanted.end()) {
             continue;
         }
-        j[it->second] = (uint64_t)strtoull(line.c_str() + sep + 1, nullptr, 10) * 1024;
+        const std::string_view value = TrimStringView(std::string_view(line).substr(sep + 1));
+        j[it->second] = ToIntegral<uint64_t>(value.substr(0, value.find(' '))).value_or(0) * 1024;
     }
     return 0;
 }

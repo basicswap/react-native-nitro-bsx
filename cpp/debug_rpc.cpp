@@ -26,6 +26,7 @@
 #include "util/rpc.h"
 #endif
 #include "util/str.h"
+#include "util/strencodings.h"
 #include "util/tinyformat.h"
 #include "wallet/base_wallet.h"
 
@@ -584,7 +585,6 @@ int parse_rpc_buffer(std::vector<unsigned char> &rpc_buffer, size_t &bc,
     const char *body_sep = "\r\n\r\n";
 
     size_t data_len = rpc_buffer.size();
-    size_t content_len{0};
     const char *clen_start = bsx::strnistr((char *)rpc_buffer.data() + bc, clen, data_len - bc);
     if (!clen_start) {
         return 1;
@@ -596,24 +596,8 @@ int parse_rpc_buffer(std::vector<unsigned char> &rpc_buffer, size_t &bc,
         return 1;
     }
 
-    size_t header_len = clen_end - clen_start;
-    if (header_len > 15 && header_len < 128) {
-        char header_buf[128];
-        memcpy(header_buf, clen_start, header_len);
-        header_buf[header_len] = '\0';
-        char *p_line = header_buf;
-        for (size_t k = 0; k < header_len - 15; k++) {
-            char lc = *(clen_start + 15 + k);
-            if (lc == '\r') {
-                break;
-            }
-            if (lc != ' ') {
-                *p_line++ = lc;
-            }
-        }
-        *p_line = '\0';
-        content_len = atoi(header_buf);
-    }
+    const std::string_view value(clen_start + 15, clen_end - (clen_start + 15));
+    const size_t content_len = ToIntegral<size_t>(TrimStringView(value)).value_or(0);
 
     size_t content_len_end_index = clen_end - (char *)rpc_buffer.data();
     if (content_len <= 0 || content_len > max_rpc_message_size) {
@@ -628,6 +612,9 @@ int parse_rpc_buffer(std::vector<unsigned char> &rpc_buffer, size_t &bc,
     }
     const char *body_tag_start = bsx::strnstr((char *)rpc_buffer.data() + content_len_end_index,
                                               body_sep, data_len - content_len_end_index);
+    if (!body_tag_start) {
+        return 1;
+    }
     size_t body_start_index = (body_tag_start - (char *)rpc_buffer.data()) + 4;
     if (rpc_buffer.size() - body_start_index < content_len) {
         // Wait for next chunk to be added to rpc_buffer

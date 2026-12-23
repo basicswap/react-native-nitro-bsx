@@ -8,6 +8,7 @@
 #include "util/log.h"
 #include "util/random.h"
 #include "util/str.h"
+#include "util/strencodings.h"
 
 #include <mbedtls/base64.h>
 
@@ -407,9 +408,11 @@ void NostrTransport::notePowInfo(const Event &event)
     }
     int bits = -1;
     for (const auto &tag : event.tags) {
-        if (tag.size() >= 2 && tag[0] == "pow" && !tag[1].empty() && tag[1].size() <= 3 &&
-            tag[1].find_first_not_of("0123456789") == std::string::npos) {
-            bits = std::stoi(tag[1]);
+        if (tag.size() < 2 || tag[0] != "pow") {
+            continue;
+        }
+        if (const auto value = ToIntegral<uint16_t>(tag[1])) {
+            bits = *value;
             break;
         }
     }

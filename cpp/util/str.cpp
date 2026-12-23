@@ -3,6 +3,7 @@
   file LICENSE or http://www.opensource.org/licenses/mit-license.php.*/
 
 #include "str.h"
+#include "strencodings.h"
 #include "tinyformat.h"
 #include <ctime>
 #include <stdint.h>
@@ -124,15 +125,16 @@ int iso_date_to_unix(int64_t &out, const std::string &date)
     if (date.size() != std::size("yyyy-mm-dd") - 1 || date[4] != '-' || date[7] != '-') {
         return 1;
     }
-    for (size_t i = 0; i < date.size(); ++i) {
-        if (i != 4 && i != 7 && (date[i] < '0' || date[i] > '9')) {
-            return 1;
-        }
+    const auto year = ToIntegral<uint16_t>(date.substr(0, 4));
+    const auto month = ToIntegral<uint8_t>(date.substr(5, 2));
+    const auto day = ToIntegral<uint8_t>(date.substr(8, 2));
+    if (!year || !month || !day) {
+        return 1;
     }
     struct tm t{};
-    t.tm_year = std::stoi(date.substr(0, 4)) - 1900;
-    t.tm_mon = std::stoi(date.substr(5, 2)) - 1;
-    t.tm_mday = std::stoi(date.substr(8, 2));
+    t.tm_year = *year - 1900;
+    t.tm_mon = *month - 1;
+    t.tm_mday = *day;
 #ifdef _WIN32
     const time_t value = _mkgmtime(&t);
 #else
@@ -202,8 +204,11 @@ int strnicmp(const char *s1, const char *s2, size_t n)
 char *strnstr(const char *haystack, const char *needle, size_t len)
 {
     size_t i, needle_len;
-    if (0 == (needle_len = strnlen(needle, len))) {
+    if (0 == (needle_len = strlen(needle))) {
         return (char *)haystack;
+    }
+    if (needle_len > len) {
+        return NULL;
     }
 
     for (i = 0; i <= len - needle_len; i++) {
@@ -218,12 +223,15 @@ char *strnstr(const char *haystack, const char *needle, size_t len)
 char *strnistr(const char *haystack, const char *needle, size_t len)
 {
     size_t i, needle_len;
-    if (0 == (needle_len = strnlen(needle, len))) {
+    if (0 == (needle_len = strlen(needle))) {
         return (char *)haystack;
+    }
+    if (needle_len > len) {
+        return NULL;
     }
 
     for (i = 0; i <= len - needle_len; i++) {
-        if ((*haystack == *needle) && (0 == strnicmp(haystack, needle, needle_len))) {
+        if (0 == strnicmp(haystack, needle, needle_len)) {
             return (char *)haystack;
         }
         haystack++;

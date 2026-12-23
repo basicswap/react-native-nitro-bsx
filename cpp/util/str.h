@@ -7,6 +7,7 @@
 #include "crypto/secure_bytes.h"
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 signed char HexDigit(char c);
@@ -24,6 +25,16 @@ signed char HexDigit(char c);
 constexpr inline bool IsSpace(char c) noexcept
 {
     return c == ' ' || c == '\f' || c == '\n' || c == '\r' || c == '\t' || c == '\v';
+}
+[[nodiscard]] inline std::string_view TrimStringView(std::string_view str,
+                                                     std::string_view pattern = " \f\n\r\t\v")
+{
+    std::string::size_type front = str.find_first_not_of(pattern);
+    if (front == std::string::npos) {
+        return {};
+    }
+    std::string::size_type end = str.find_last_not_of(pattern);
+    return str.substr(front, end - front + 1);
 }
 namespace bsx {
 
