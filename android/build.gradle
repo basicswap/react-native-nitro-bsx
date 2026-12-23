@@ -37,7 +37,7 @@ android {
       cmake {
         // Matches the flags the core is built with in cpp/CMakeLists.txt.
         cppFlags "-frtti -fexceptions -std=c++20 -DANDROID"
-        arguments "-DANDROID_STL=c++_shared", "-DBSX_COIN_XMR=ON", "-DBSX_WALLET_XMR=ON"
+        arguments "-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DBSX_COIN_XMR=ON", "-DBSX_WALLET_XMR=ON"
       }
     }
   }
