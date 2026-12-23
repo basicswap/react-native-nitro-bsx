@@ -15,8 +15,10 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 struct sqlite3;
@@ -32,7 +34,9 @@ class Interface;
 
 class XmrEngine {
   public:
-    static constexpr int DB_VERSION = 4;
+    static constexpr int DB_VERSION = 5;
+    // Past any reorg
+    static constexpr int64_t FROZEN_KEEP_BLOCKS = 100;
     static constexpr int64_t SAVE_SECONDS = 10;
 
     // config keys as read in open(); no password: plain db
@@ -70,13 +74,20 @@ class XmrEngine {
     // "outputs": each unspent output, as AccountWallet::unspentOutputs
     int walletOutputs(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                       std::string &error);
+    // request: "outputs", each [txid, index], and "frozen". Frozen, an output stays out of the
+    // wallet's balance, sends and proofs, also after a restart, and only a fundLocks naming it
+    // spends it. All are frozen or none: one that's spent, in a send or frozen already refuses it.
+    // Once its spend is FROZEN_KEEP_BLOCKS deep it's forgotten; a reorg before brings it back frozen
+    int walletFreeze(const std::vector<unsigned char> &wallet, const nlohmann::json &request,
+                     std::string &error);
     int walletHistory(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                       std::string &error);
     // "mine": one of the wallet's subaddresses within its lookahead, the primary address included
     int walletOwnsAddress(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                           const std::string &address, std::string &error);
     // One tx from wallet paying each of request's "locks" its amount and each of its "outputs",
-    // adding each lock's watch. The built tx is stored on its locks before it goes. Funding them
+    // adding each lock's watch. It spends those of "inputs" ([txid hex, index] each) it can, frozen
+    // or not, before any other output. The built tx is stored on its locks before it goes. Funding them
     // again sends that tx again; once that has failed too, a tx spending all its inputs, and
     // more if the fee needs them, replaces it.
     int fundLocks(nlohmann::json &out, const std::vector<unsigned char> &wallet,
@@ -166,8 +177,9 @@ class XmrEngine {
     int replaceFunding(nlohmann::json &out, const std::vector<unsigned char> &wallet,
                        const std::vector<unsigned char> &txid,
                        const std::vector<std::pair<std::string, int64_t>> &payments,
-                       const std::vector<std::vector<unsigned char>> &keys, uint32_t priority,
-                       std::string &error);
+                       const std::vector<std::vector<unsigned char>> &keys,
+                       const std::vector<std::pair<std::vector<unsigned char>, int>> &inputs,
+                       uint32_t priority, std::string &error);
     int resumeWalletFundings(const std::vector<unsigned char> &wallet);
     int storeFunding(Funding &funding, const nlohmann::json &state, std::string &error);
     void stepFundings();
@@ -179,6 +191,13 @@ class XmrEngine {
     void save();
     void wake();
     xmr::AccountWallet *openedWallet(const std::vector<unsigned char> &wallet, std::string &error);
+    int loadFrozen(std::set<std::pair<std::vector<unsigned char>, int>> &outpoints,
+                   const std::vector<unsigned char> &wallet, std::string &error) REQUIRES(m_mtx);
+    int storeFrozen(const std::vector<unsigned char> &wallet,
+                    const std::vector<std::pair<std::vector<unsigned char>, int>> &outpoints,
+                    bool frozen, std::string &error) REQUIRES(m_mtx);
+    void dropSpentFrozen(const std::vector<unsigned char> &wallet, xmr::AccountWallet &account)
+        REQUIRES(m_mtx);
 
     std::string m_db_path;
     sqlite3 *m_db{nullptr};

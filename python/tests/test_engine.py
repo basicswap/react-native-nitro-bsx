@@ -297,7 +297,7 @@ def test_a_version_1_db_gains_the_wallet_tables(tmp_path):
 
     db = sqlite3.connect(tmp_path / "xmr_engine.db")
     assert db.execute("SELECT value FROM kv WHERE name = 'db_version'").fetchall() == [
-        (4,)
+        (5,)
     ]
     assert db.execute(
         "SELECT name, value FROM wallet_kv WHERE wallet = ? AND name = 'issued'",
@@ -323,7 +323,7 @@ def test_a_version_2_db_gains_the_lock_fundings_and_block_times(tmp_path):
     engine.close()
     db = sqlite3.connect(tmp_path / "xmr_engine.db")
     assert db.execute("SELECT value FROM kv WHERE name = 'db_version'").fetchall() == [
-        (4,)
+        (5,)
     ]
     assert db.execute("SELECT funding_txid FROM watches").fetchall() == [(None,)]
     assert db.execute("SELECT count(*) FROM lock_fundings").fetchall() == [(0,)]
@@ -350,9 +350,37 @@ def test_a_version_3_db_gains_the_fee_keys(tmp_path):
     engine.close()
     db = sqlite3.connect(tmp_path / "xmr_engine.db")
     assert db.execute("SELECT value FROM kv WHERE name = 'db_version'").fetchall() == [
-        (4,)
+        (5,)
     ]
     assert db.execute("SELECT address FROM fee_keys").fetchall() == [(address,)]
+    db.close()
+
+
+def test_a_version_4_db_gains_the_frozen_outputs(tmp_path):
+    engine = XmrEngine(config(tmp_path))
+    engine.addLockWatch(b"bid one", VIEW_KEY, SPEND_PUBKEY, 100)
+    engine.close()
+    db = sqlite3.connect(tmp_path / "xmr_engine.db")
+    db.execute("DROP TABLE frozen_outputs")
+    db.execute("UPDATE kv SET value = 4 WHERE name = 'db_version'")
+    db.commit()
+    db.close()
+
+    engine = XmrEngine(config(tmp_path))
+    wallet = bytes.fromhex(engine.openWallet(VIEW_KEY, SPEND_KEY, 5)["wallet"])
+    assert engine.walletInfo(wallet)["frozen"] == 0
+    with pytest.raises(EngineError, match="not the wallet's"):
+        engine.walletFreeze(wallet, [("ab" * 32, 0)])
+    with pytest.raises(EngineError, match="32 bytes of hex"):
+        engine.walletFreeze(wallet, [("abcd", 0)])
+    engine.walletFreeze(wallet, [("ab" * 32, 0)], False)
+    assert engine.watchOutputs(b"bid one")["outputs"] == []
+    engine.close()
+    db = sqlite3.connect(tmp_path / "xmr_engine.db")
+    assert db.execute("SELECT value FROM kv WHERE name = 'db_version'").fetchall() == [
+        (5,)
+    ]
+    assert db.execute("SELECT COUNT(*) FROM frozen_outputs").fetchone() == (0,)
     db.close()
 
 

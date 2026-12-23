@@ -47,16 +47,20 @@ XE_API int xe_wallet_history(xe_engine *engine, const unsigned char *wallet, siz
                              char **json, char **error);
 XE_API int xe_wallet_outputs(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
                              char **json, char **error);
+// request_json: {"outputs": [[txid (hex), index]], "frozen": true to freeze, false to thaw}
+XE_API int xe_wallet_freeze(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
+                            const char *request_json, char **error);
 // request_json: {"locks": [{"key", "view_key", "spend_pubkey" (hex), "start_height", "amount"}],
-// "outputs": [{"address", "amount"}], "priority"}; amounts in atomic units
+// "outputs": [{"address", "amount"}], "inputs": [[txid (hex), index]], "priority"}; amounts in
+// atomic units
 // *json: a new funding's planned "fee", "change" and "amount"; for locks funded before, "txid" (empty
 // while it's built) and, if a replacement started, "replaces". xe_lock_funding follows its progress.
 XE_API int xe_fund_locks(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
                          const char *request_json, char **json, char **error);
-// request_json: {"address", "amount", "subtract_fee", "sweep_all", "priority", "dry_run"}; *json
-// holds "send", for xe_wallet_send_status's "parts" until xe_wallet_drop_send, or a dry run's plan
 XE_API int xe_wallet_owns_address(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
                                   const char *address, char **json, char **error);
+// request_json: {"address", "amount", "subtract_fee", "sweep_all", "priority", "dry_run"}; *json
+// holds "send", for xe_wallet_send_status's "parts" until xe_wallet_drop_send, or a dry run's plan
 XE_API int xe_wallet_send(xe_engine *engine, const unsigned char *wallet, size_t wallet_len,
                           const char *request_json, char **json, char **error);
 XE_API int xe_wallet_lock_estimate(xe_engine *engine, const unsigned char *wallet,

@@ -338,7 +338,7 @@ void AccountWallet::balance(WalletBalance &balance) const
         if (o.m_spend_height == PENDING_HEIGHT && !o.m_spend_txid.empty()) {
             pending[o.m_spend_txid] += o.m_amount;
         }
-        if (!o.m_spend_txid.empty()) {
+        if (!o.m_spend_txid.empty() || m_frozen.count({o.m_txid, o.m_txout_n})) {
             continue;
         }
         if (m_spendable.count({o.m_txid, o.m_txout_n})) {
@@ -436,7 +436,8 @@ void AccountWallet::unspentOutputs(nlohmann::json &outputs) const
                            {"key_image", hex_str(o.m_key_image)},
                            {"global_index", o.m_global_index},
                            {"height", o.m_height},
-                           {"spendable", m_spendable.count({o.m_txid, o.m_txout_n}) > 0}});
+                           {"spendable", m_spendable.count({o.m_txid, o.m_txout_n}) > 0},
+                           {"frozen", m_frozen.count({o.m_txid, o.m_txout_n}) > 0}});
     }
 }
 
@@ -638,7 +639,7 @@ int AccountWallet::send(nlohmann::json &jr, ViewKeyChain &chain, const std::stri
     return 0;
 }
 
-std::set<AccountWallet::OutPoint> AccountWallet::heldOutpoints() const
+std::set<AccountWallet::OutPoint> AccountWallet::heldBySends() const
 {
     std::set<OutPoint> held;
     for (const auto &[key, s] : m_sends) {
@@ -650,6 +651,49 @@ std::set<AccountWallet::OutPoint> AccountWallet::heldOutpoints() const
         }
     }
     return held;
+}
+
+std::set<AccountWallet::OutPoint> AccountWallet::heldOutpoints() const
+{
+    std::set<OutPoint> held = heldBySends();
+    held.insert(m_frozen.begin(), m_frozen.end());
+    return held;
+}
+
+int64_t AccountWallet::frozenAmount() const
+{
+    int64_t amount{0};
+    for (const auto &o : m_outputs) {
+        if (o.m_spend_txid.empty() && m_frozen.count({o.m_txid, o.m_txout_n})) {
+            amount += o.m_amount;
+        }
+    }
+    return amount;
+}
+
+std::vector<AccountWallet::OutPoint> AccountWallet::frozenSpentBy(int64_t height) const
+{
+    std::vector<OutPoint> spent;
+    if (m_frozen.empty()) {
+        return spent;
+    }
+    for (const auto &o : m_outputs) {
+        const OutPoint outpoint{o.m_txid, o.m_txout_n};
+        if (!o.m_spend_txid.empty() && o.m_spend_height != PENDING_HEIGHT &&
+            o.m_spend_height <= height && m_frozen.count(outpoint)) {
+            spent.push_back(outpoint);
+        }
+    }
+    return spent;
+}
+
+bool AccountWallet::isFree(const OutPoint &outpoint) const
+{
+    return heldBySends().count(outpoint) == 0 &&
+           std::any_of(m_outputs.begin(), m_outputs.end(), [&](const XmrWalletOutput &o) {
+               return o.m_spend_txid.empty() && o.m_txid == outpoint.first &&
+                      o.m_txout_n == outpoint.second;
+           });
 }
 
 int AccountWallet::reserveProof(nlohmann::json &jr, int64_t amount, const std::string &message,
@@ -776,7 +820,8 @@ int AccountWallet::unheldOutputs(std::vector<const XmrWalletOutput *> &spendable
 int AccountWallet::planOneTx(std::vector<const XmrWalletOutput *> &inputs, int64_t &fee,
                              std::string &error, ViewKeyChain &chain, int64_t total,
                              size_t n_outputs, uint32_t priority,
-                             const std::vector<OutPoint> &required) const
+                             const std::vector<OutPoint> &required,
+                             const std::vector<OutPoint> &preferred) const
 {
     const auto refuse = [&](const std::string &reason) {
         error = reason;
@@ -786,6 +831,29 @@ int AccountWallet::planOneTx(std::vector<const XmrWalletOutput *> &inputs, int64
     int64_t available{0};
     if (0 != unheldOutputs(spendable, available, chain, priority)) {
         return refuse(strprintf("No %s fee estimate yet", m_ci.coinTicker()));
+    }
+    if (!preferred.empty()) {
+        const std::set<OutPoint> wanted(preferred.begin(), preferred.end());
+        const std::set<OutPoint> held = heldBySends();
+        std::vector<const XmrWalletOutput *> first;
+        for (const auto &o : m_outputs) {
+            const OutPoint outpoint{o.m_txid, o.m_txout_n};
+            if (wanted.count(outpoint) && o.m_spend_txid.empty() && m_spendable.count(outpoint) &&
+                !held.count(outpoint)) {
+                first.push_back(&o);
+                available += m_frozen.count(outpoint) ? o.m_amount : 0;
+            }
+        }
+        std::stable_sort(first.begin(), first.end(),
+                         [](const XmrWalletOutput *a, const XmrWalletOutput *b) {
+                             return a->m_amount > b->m_amount;
+                         });
+        for (const auto *o : spendable) {
+            if (!wanted.count({o->m_txid, o->m_txout_n})) {
+                first.push_back(o);
+            }
+        }
+        spendable = std::move(first);
     }
     // With change. As send's plan: inputs go in until they cover it or the tx reaches the weight
     // target, past which send would start another tx
@@ -889,7 +957,8 @@ int AccountWallet::oneTxEstimate(nlohmann::json &jr, ViewKeyChain &chain, int64_
 
 int AccountWallet::sendOneTx(nlohmann::json &jr, int64_t &key, ViewKeyChain &chain,
                              const std::vector<std::pair<std::string, int64_t>> &payments,
-                             uint32_t priority, const std::vector<OutPoint> &required)
+                             uint32_t priority, const std::vector<OutPoint> &required,
+                             const std::vector<OutPoint> &preferred)
 {
     const auto fail = [&](const std::string &error) {
         jr = {{"error", error}};
@@ -920,7 +989,8 @@ int AccountWallet::sendOneTx(nlohmann::json &jr, int64_t &key, ViewKeyChain &cha
     std::vector<const XmrWalletOutput *> inputs;
     int64_t fee{0};
     std::string error;
-    if (0 != planOneTx(inputs, fee, error, chain, total, dests.size() + 1, priority, required)) {
+    if (0 != planOneTx(inputs, fee, error, chain, total, dests.size() + 1, priority, required,
+                       preferred)) {
         return fail(error);
     }
     int64_t sum{0};

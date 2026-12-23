@@ -20,6 +20,7 @@ CALLS = (
     "walletInfo",
     "walletAddress",
     "walletHistory",
+    "walletFreeze",
     "fundLocks",
     "lockFunding",
     "walletOwnsAddress",
@@ -196,14 +197,20 @@ class EngineProcess:
     def walletOutputs(self, wallet: bytes) -> list:
         return self._call("walletOutputs", wallet)
 
+    def walletFreeze(
+        self, wallet: bytes, outputs: list[tuple[str, int]], frozen: bool = True
+    ) -> None:
+        self._call("walletFreeze", wallet, outputs, frozen)
+
     def fundLocks(
         self,
         wallet: bytes,
         locks: list[dict],
         outputs: list[dict] | None = None,
         priority: int = 0,
+        inputs: list[tuple[str, int]] | None = None,
     ) -> dict:
-        return self._call("fundLocks", wallet, locks, outputs, priority)
+        return self._call("fundLocks", wallet, locks, outputs, priority, inputs)
 
     def lockFunding(self, key: bytes) -> dict:
         return self._call("lockFunding", key)

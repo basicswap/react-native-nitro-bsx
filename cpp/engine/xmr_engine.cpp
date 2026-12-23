@@ -52,6 +52,8 @@ const char *SCHEMA[] = {
     " amount INTEGER NOT NULL, fee INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS fee_keys (spend_pubkey BLOB PRIMARY KEY, view_key BLOB NOT NULL,"
     " address TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS frozen_outputs (wallet BLOB NOT NULL, txid BLOB NOT NULL,"
+    " txout_n INTEGER NOT NULL, PRIMARY KEY (wallet, txid, txout_n))",
 };
 
 // Longer than a lock watch's key, so no lock's can be one
@@ -462,7 +464,7 @@ int XmrEngine::openDb(const std::string &db_path, const SecureString &password, 
         return 1;
     }
     // Version 2 added the wallet tables, which the schema above creates, 3 lock_fundings and
-    // the watches' funding_txid, and 4 fee_keys
+    // the watches' funding_txid, 4 fee_keys and 5 frozen_outputs
     if (found > 0 && found < 3 &&
         0 != exec(m_db, "ALTER TABLE watches ADD COLUMN funding_txid BLOB", error)) {
         return 1;
@@ -848,6 +850,11 @@ int XmrEngine::openWallet(nlohmann::json &out, const secure_bytes &view_key,
             std::make_unique<EngineWalletStore>(m_mtx, m_db, wallet, m_ci->coinType()), *m_ci,
             watch_id, search_id, view_key, spend_key, 0, [this]() { return m_next_id++; });
         account->setRestoreHeight(restore_height);
+        std::set<xmr::AccountWallet::OutPoint> frozen;
+        if (0 != loadFrozen(frozen, wallet, error)) {
+            return 1;
+        }
+        account->setFrozen(std::move(frozen));
         it = m_wallets.emplace(wallet, OpenWallet{std::move(account), view_key}).first;
         if (0 != resumeWalletFundings(wallet)) {
             LOGE("XmrEngine: wallet %s's lock fundings didn't resume", hex_str(wallet).c_str());
@@ -905,6 +912,7 @@ int XmrEngine::walletInfo(nlohmann::json &out, const std::vector<unsigned char> 
            {"unconfirmed_incoming", balance.m_unconfirmed_incoming},
            {"unconfirmed_change", balance.m_unconfirmed_change},
            {"in_pool", in_pool},
+           {"frozen", account->frozenAmount()},
            {"scanned_height", m_chain->scannedHeight(account->watchId())},
            {"chain_height", m_chain->chainHeight()},
            {"start_height", account->startHeight()},
@@ -971,6 +979,132 @@ int XmrEngine::walletOwnsAddress(nlohmann::json &out, const std::vector<unsigned
         return 1;
     }
     out = {{"mine", account->ownsAddress(address)}};
+    return 0;
+}
+
+static std::vector<xmr::AccountWallet::OutPoint> outpointsFrom(const nlohmann::json &entries)
+{
+    std::vector<xmr::AccountWallet::OutPoint> outpoints;
+    for (const auto &entry : entries) {
+        std::vector<unsigned char> txid;
+        if (0 != decode_hex(txid, entry.at(0).get<std::string>()) || txid.size() != 32) {
+            throw std::runtime_error("an output's txid isn't 32 bytes of hex");
+        }
+        outpoints.emplace_back(std::move(txid), entry.at(1).get<int>());
+    }
+    return outpoints;
+}
+
+int XmrEngine::loadFrozen(std::set<xmr::AccountWallet::OutPoint> &outpoints,
+                          const std::vector<unsigned char> &wallet, std::string &error)
+{
+    Statement rows(m_db, "SELECT txid, txout_n FROM frozen_outputs WHERE wallet = ?");
+    if (!rows) {
+        error = sqlite3_errmsg(m_db);
+        return 1;
+    }
+    rows.blob(1, wallet.data(), wallet.size());
+    int rc;
+    while (SQLITE_ROW == (rc = sqlite3_step(rows.m_stmt))) {
+        outpoints.emplace(rows.columnBlob(0), sqlite3_column_int(rows.m_stmt, 1));
+    }
+    if (rc != SQLITE_DONE) {
+        error = "Reading the frozen outputs failed";
+        return 1;
+    }
+    return 0;
+}
+
+int XmrEngine::storeFrozen(const std::vector<unsigned char> &wallet,
+                           const std::vector<xmr::AccountWallet::OutPoint> &outpoints, bool frozen,
+                           std::string &error)
+{
+    if (0 != exec(m_db, "BEGIN IMMEDIATE", error)) {
+        return 1;
+    }
+    bool stored{true};
+    for (const auto &[txid, txout_n] : outpoints) {
+        Statement change(m_db, frozen ? "INSERT INTO frozen_outputs (wallet, txid, txout_n)"
+                                        " VALUES (?, ?, ?)"
+                                      : "DELETE FROM frozen_outputs WHERE wallet = ? AND txid = ?"
+                                        " AND txout_n = ?");
+        if (!change) {
+            stored = false;
+            break;
+        }
+        change.blob(1, wallet.data(), wallet.size());
+        change.blob(2, txid.data(), txid.size());
+        sqlite3_bind_int(change.m_stmt, 3, txout_n);
+        if (SQLITE_DONE != sqlite3_step(change.m_stmt)) {
+            stored = false;
+            break;
+        }
+    }
+    std::string ignored;
+    if (!stored || 0 != exec(m_db, "COMMIT", error)) {
+        exec(m_db, "ROLLBACK", ignored);
+        error = "Storing the frozen outputs failed";
+        return 1;
+    }
+    return 0;
+}
+
+void XmrEngine::dropSpentFrozen(const std::vector<unsigned char> &wallet,
+                                xmr::AccountWallet &account)
+{
+    const auto spent = account.frozenSpentBy(m_chain->scannedHeight() - FROZEN_KEEP_BLOCKS);
+    if (spent.empty()) {
+        return;
+    }
+    std::string error;
+    if (0 != storeFrozen(wallet, spent, false, error)) {
+        LOGE("XmrEngine: dropping spent frozen outputs failed: %s", error.c_str());
+        return;
+    }
+    std::set<xmr::AccountWallet::OutPoint> frozen = account.frozen();
+    for (const auto &outpoint : spent) {
+        frozen.erase(outpoint);
+    }
+    account.setFrozen(std::move(frozen));
+}
+
+int XmrEngine::walletFreeze(const std::vector<unsigned char> &wallet, const nlohmann::json &request,
+                            std::string &error)
+{
+    std::vector<xmr::AccountWallet::OutPoint> outpoints;
+    bool freeze{true};
+    try {
+        outpoints = outpointsFrom(request.at("outputs"));
+        freeze = request.at("frozen").get<bool>();
+    } catch (const std::exception &e) {
+        error = std::string("The request doesn't read: ") + e.what();
+        return 1;
+    }
+    BSX_SCOPED_LOCK lk(m_mtx);
+    xmr::AccountWallet *account = openedWallet(wallet, error);
+    if (!account) {
+        return 1;
+    }
+    std::set<xmr::AccountWallet::OutPoint> frozen = account->frozen();
+    for (const auto &outpoint : outpoints) {
+        if (!freeze) {
+            frozen.erase(outpoint);
+            continue;
+        }
+        const std::string name = hex_str(outpoint.first) + ":" + std::to_string(outpoint.second);
+        if (!account->isFree(outpoint)) {
+            error = "The output is spent, in a send or not the wallet's: " + name;
+            return 1;
+        }
+        if (!frozen.insert(outpoint).second) {
+            error = "The output is frozen already: " + name;
+            return 1;
+        }
+    }
+    if (0 != storeFrozen(wallet, outpoints, freeze, error)) {
+        return 1;
+    }
+    account->setFrozen(std::move(frozen));
     return 0;
 }
 
@@ -1528,6 +1662,7 @@ int XmrEngine::replaceFunding(nlohmann::json &out, const std::vector<unsigned ch
                               const std::vector<unsigned char> &txid,
                               const std::vector<std::pair<std::string, int64_t>> &payments,
                               const std::vector<std::vector<unsigned char>> &keys,
+                              const std::vector<std::pair<std::vector<unsigned char>, int>> &inputs,
                               uint32_t priority, std::string &error)
 {
     StoredFunding old;
@@ -1559,7 +1694,7 @@ int XmrEngine::replaceFunding(nlohmann::json &out, const std::vector<unsigned ch
     account->assertDbLockHeld();
     nlohmann::json jr;
     int64_t send{0};
-    if (0 != account->sendOneTx(jr, send, *m_chain, payments, priority, old.m_inputs)) {
+    if (0 != account->sendOneTx(jr, send, *m_chain, payments, priority, old.m_inputs, inputs)) {
         error = jr.value("error", "The replacement didn't start");
         return 1;
     }
@@ -1589,6 +1724,7 @@ int XmrEngine::fundLocks(nlohmann::json &out, const std::vector<unsigned char> &
     };
     std::vector<Lock> locks;
     std::vector<std::pair<std::string, int64_t>> outputs;
+    std::vector<xmr::AccountWallet::OutPoint> inputs;
     uint32_t priority{0};
     try {
         for (const auto &entry : request.at("locks")) {
@@ -1609,6 +1745,7 @@ int XmrEngine::fundLocks(nlohmann::json &out, const std::vector<unsigned char> &
             outputs.emplace_back(entry.at("address").get<std::string>(),
                                  entry.at("amount").get<int64_t>());
         }
+        inputs = outpointsFrom(request.value("inputs", nlohmann::json::array()));
         priority = request.value("priority", 0u);
     } catch (const std::exception &e) {
         error = std::string("The request doesn't read: ") + e.what();
@@ -1680,7 +1817,7 @@ int XmrEngine::fundLocks(nlohmann::json &out, const std::vector<unsigned char> &
         nlohmann::json state;
         if (sent != 0 && m_fundings[sent].m_resent && 0 == account->sendState(state, sent) &&
             state["state"] == "failed") {
-            return replaceFunding(out, wallet, txid, payments, keys, priority, error);
+            return replaceFunding(out, wallet, txid, payments, keys, inputs, priority, error);
         }
         if (0 != resumeFunding(txid, error)) {
             return 1;
@@ -1691,7 +1828,7 @@ int XmrEngine::fundLocks(nlohmann::json &out, const std::vector<unsigned char> &
     account->assertDbLockHeld();
     nlohmann::json jr;
     int64_t send{0};
-    if (0 != account->sendOneTx(jr, send, *m_chain, payments, priority)) {
+    if (0 != account->sendOneTx(jr, send, *m_chain, payments, priority, {}, inputs)) {
         error = jr.value("error", "The funding didn't start");
         return 1;
     }
@@ -1964,6 +2101,7 @@ void XmrEngine::run()
                 if (0 != open.m_wallet->update(*m_chain, t)) {
                     LOGE("XmrEngine: wallet %s didn't update", hex_str(wallet).c_str());
                 }
+                dropSpentFrozen(wallet, *open.m_wallet);
                 // Its callers read a send's state instead
                 open.m_wallet->takeSendEvents();
             }

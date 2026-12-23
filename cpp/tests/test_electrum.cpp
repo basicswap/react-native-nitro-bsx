@@ -125,7 +125,7 @@ MunitResult test_url(const MunitParameter params[], void *data)
              {"http://user:pass@", "http://"},
              {"", ""},
          }) {
-        munit_assert_string_equal(bsx::urlWithoutLogin(url).c_str(), shown.c_str());
+        munit_assert_true(bsx::urlWithoutLogin(url) == shown);
     }
     return MUNIT_OK;
 }

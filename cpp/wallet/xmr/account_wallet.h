@@ -55,6 +55,15 @@ class AccountWallet {
     int update(ViewKeyChain &chain, int64_t now) REQUIRES(m_store->m_mtx);
     void balance(WalletBalance &balance) const;
     bool synced() const { return m_synced; }
+    // Outputs kept out of the balance, sends, estimates and proofs, as wallet2's frozen ones; only
+    // a sendOneTx given them spends them. The engine stores them, the wallet doesn't
+    void setFrozen(std::set<OutPoint> outpoints) { m_frozen = std::move(outpoints); }
+    const std::set<OutPoint> &frozen() const { return m_frozen; }
+    int64_t frozenAmount() const;
+    // The frozen ones whose spend is mined at height or below
+    std::vector<OutPoint> frozenSpentBy(int64_t height) const;
+    // Unspent, and in no send
+    bool isFree(const OutPoint &outpoint) const;
     // A tx of its own, whose change balance already counts
     bool isOwnSend(const std::vector<unsigned char> &txid) const;
     // The first subaddress given out that nothing has paid, or with new_address the next one
@@ -81,9 +90,11 @@ class AccountWallet {
     // One tx paying each (address, amount), refused if it needs more than one. Once built it waits
     // for releaseSend, so the caller can store it first, and it stays for sendState until dropSend.
     // It spends every one of required, as a tx replacing another must, so only one is ever mined.
+    // Those of preferred, frozen or not, go before the wallet's other outputs.
     int sendOneTx(nlohmann::json &jr, int64_t &key, ViewKeyChain &chain,
                   const std::vector<std::pair<std::string, int64_t>> &payments, uint32_t priority,
-                  const std::vector<OutPoint> &required = {}) REQUIRES(m_store->m_mtx);
+                  const std::vector<OutPoint> &required = {},
+                  const std::vector<OutPoint> &preferred = {}) REQUIRES(m_store->m_mtx);
     // For a sendOneTx of amount over n_payments outputs: its "fee", or "error" where it couldn't be
     // built; and "max_amount", the most one such tx can pay
     int oneTxEstimate(nlohmann::json &jr, ViewKeyChain &chain, int64_t amount, size_t n_payments,
@@ -141,6 +152,8 @@ class AccountWallet {
     int load() REQUIRES(m_store->m_mtx);
     // Unspent outputs no send holds; those worth spending at priority, largest first, in spendable
     // Inputs of sends not yet out, and of kept sends that failed
+    std::set<OutPoint> heldBySends() const;
+    // Those, and the frozen ones
     std::set<OutPoint> heldOutpoints() const;
     int unheldOutputs(std::vector<const XmrWalletOutput *> &spendable, int64_t &available,
                       ViewKeyChain &chain, uint32_t priority) const;
@@ -148,7 +161,8 @@ class AccountWallet {
     // the fee; refused where send would start another tx
     int planOneTx(std::vector<const XmrWalletOutput *> &inputs, int64_t &fee, std::string &error,
                   ViewKeyChain &chain, int64_t total, size_t n_outputs, uint32_t priority,
-                  const std::vector<OutPoint> &required) const;
+                  const std::vector<OutPoint> &required,
+                  const std::vector<OutPoint> &preferred = {}) const;
     int findStart(ViewKeyChain &chain, int64_t now) REQUIRES(m_store->m_mtx);
     int window(ViewKeyWallet &wallet);
     std::string savedBelow(int64_t height) const;
@@ -170,6 +184,7 @@ class AccountWallet {
     int64_t m_restore_height{-1};
     uint32_t m_gap_limit{DEFAULT_GAP_LIMIT};
 
+    std::set<OutPoint> m_frozen;
     bool m_loaded{false};
     bool m_watching{false};
     bool m_synced{false};

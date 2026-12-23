@@ -298,6 +298,141 @@ def test_the_engine_sees_payments_in_the_pool(tmp_path, chain):
     engine.close()
 
 
+def test_the_engine_keeps_frozen_outputs_out(tmp_path, chain):
+    daemon_port, wallet_port = chain
+
+    def newWallet(name: str) -> tuple[str, bytes, bytes]:
+        rpc(wallet_port, "create_wallet", {"filename": name, "language": "English"})
+        keys = [
+            bytes.fromhex(rpc(wallet_port, "query_key", {"key_type": k})["key"])[::-1]
+            for k in ("view_key", "spend_key")
+        ]
+        return rpc(wallet_port, "get_address")["address"], *keys
+
+    lock_address, lock_view_key, _ = newWallet("lock")
+    main_address, main_view_key, main_spend_key = newWallet("main")
+    funder, _, _ = newWallet("funder")
+
+    def mine(blocks: int) -> None:
+        params = {"amount_of_blocks": blocks, "wallet_address": funder}
+        rpc(daemon_port, "generateblocks", params)
+
+    mine(100)
+    rpc(wallet_port, "refresh")
+    start: int = rpc(daemon_port, "get_info")["height"]
+    xmr: int = 10**12
+    destinations = [{"amount": n * xmr, "address": main_address} for n in (1, 2, 3, 4)]
+    rpc(wallet_port, "transfer", {"destinations": destinations})
+    mine(11)
+
+    config = {
+        "network": "regtest",
+        "db_path": str(tmp_path / "xmr_engine.db"),
+        "daemons": [f"http://127.0.0.1:{daemon_port}"],
+    }
+    engine = XmrEngine(config)
+
+    def openMain() -> bytes:
+        opened = engine.openWallet(main_view_key, main_spend_key, start)
+        return bytes.fromhex(opened["wallet"])
+
+    def info() -> tuple[int, int, int]:
+        rv = engine.walletInfo(wallet)
+        return rv["balance"] // xmr, rv["unlocked_balance"] // xmr, rv["frozen"] // xmr
+
+    wallet = openMain()
+    waitFor(lambda: info() == (10, 10, 0))
+    outputs = {o["amount"] // xmr: o for o in engine.walletOutputs(wallet)}
+    points = {n: (o["txid"], o["index"]) for n, o in outputs.items()}
+
+    def frozen() -> set[int]:
+        rows = engine.walletOutputs(wallet)
+        return {o["amount"] // xmr for o in rows if o["frozen"]}
+
+    engine.walletFreeze(wallet, [points[3], points[4]])
+    assert (info(), frozen()) == ((3, 3, 7), {3, 4})
+    # All or none
+    for refused in ([points[1], points[3]], [points[1], ("ab" * 32, 0)]):
+        with pytest.raises(EngineError):
+            engine.walletFreeze(wallet, refused)
+        assert frozen() == {3, 4}
+
+    rpc(wallet_port, "open_wallet", {"filename": "main"})
+    rpc(wallet_port, "refresh")
+    for n in (3, 4):
+        rpc(wallet_port, "freeze", {"key_image": outputs[n]["key_image"]})
+    balance = rpc(wallet_port, "get_balance")
+    assert balance["balance"] == balance["unlocked_balance"] == 3 * xmr
+
+    # Neither a proof, an estimate nor a send takes one
+    with pytest.raises(EngineError, match="Insufficient funds to prove"):
+        engine.walletReserveProof(wallet, 4 * xmr, "message")
+    proof = engine.walletReserveProof(wallet, 3 * xmr, "message")
+    assert proof["total"] == 3 * xmr
+    assert engine.walletLockEstimate(wallet, xmr, 1)["max_amount"] < 3 * xmr
+    with pytest.raises(EngineError, match="nsufficient"):
+        engine.walletSend(wallet, funder, 4 * xmr)
+    plan = engine.walletSend(wallet, funder, sweep_all=True, dry_run=True)
+    assert float(plan["amount"]) < 3
+
+    # They stay frozen over a restart, and one thawed is spendable again
+    engine.close()
+    engine = XmrEngine(config)
+    wallet = openMain()
+    waitFor(lambda: info() == (3, 3, 7))
+    engine.walletFreeze(wallet, [points[4], ("ab" * 32, 0)], False)
+    assert (info(), frozen()) == ((7, 7, 3), {3})
+
+    # A lock spends the frozen output it names first, and leaves the others alone
+    engine.walletFreeze(wallet, [points[4]])
+    lock = {
+        "key": b"bid",
+        "view_key": lock_view_key,
+        "spend_pubkey": spendPubkey(lock_address),
+        "start_height": start,
+        "amount": 2 * xmr,
+    }
+    with pytest.raises(EngineError, match="nsufficient"):
+        engine.fundLocks(wallet, [{**lock, "amount": 5 * xmr}])
+    # Spent or unknown inputs are passed over
+    engine.fundLocks(wallet, [lock], inputs=[points[3], ("ab" * 32, 0)])
+    with pytest.raises(EngineError, match="in a send"):
+        engine.walletFreeze(wallet, [points[3]])
+    waitFor(lambda: engine.lockFunding(b"bid")["state"] in ("sent", "mined"))
+    left = {o["amount"] // xmr for o in engine.walletOutputs(wallet)}
+    assert left == {1, 2, 4}
+    assert frozen() == {4}
+    mine(11)
+    engine.refreshTip()
+    waitFor(lambda: engine.watchOutputs(b"bid")["outputs"])
+    # The 1 and 2, and the change of the 3: under 1
+    waitFor(lambda: info()[1:] == (3, 4))
+
+    # A spent output's row outlasts any reorg, then goes
+    db = sqlite3.connect(tmp_path / "xmr_engine.db")
+
+    def rows() -> set[tuple[str, int]]:
+        found = db.execute("SELECT txid, txout_n FROM frozen_outputs").fetchall()
+        return {(txid.hex(), n) for txid, n in found}
+
+    assert rows() == {points[3], points[4]}
+    mined: int = engine.lockFunding(b"bid")["height"]
+
+    def mineTo(height: int) -> None:
+        mine(height + 1 - rpc(daemon_port, "get_info")["height"])
+        engine.refreshTip()
+        waitFor(lambda: engine.status()["scanned_height"] >= height)
+        time.sleep(3)
+
+    mineTo(mined + 99)
+    assert rows() == {points[3], points[4]}
+    mineTo(mined + 100)
+    waitFor(lambda: rows() == {points[4]})
+    assert frozen() == {4}
+    db.close()
+    engine.close()
+
+
 def test_the_engine_wallet_agrees_with_wallet2(tmp_path, chain):
     daemon_port, wallet_port = chain
     rpc(wallet_port, "create_wallet", {"filename": "main", "language": "English"})

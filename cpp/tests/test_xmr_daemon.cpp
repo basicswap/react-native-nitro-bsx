@@ -587,14 +587,14 @@ MunitResult test_xmr_daemon_login(const MunitParameter params[], void *data)
         munit_assert_int(0, ==, client.start());
         const size_t before = server.received().size();
         for (int i = 0; i < 3; ++i) {
-            munit_assert_string_equal(waitFor(client, client.getInfo(1)).m_error.c_str(), "");
+            munit_assert_true(waitFor(client, client.getInfo(1)).m_error.empty());
         }
         // Only the connection's first request is asked for the login
         munit_assert_size(server.received().size() - before, ==, 4);
         // A new connection has a new nonce
         drop = true;
-        munit_assert_string_not_equal(waitFor(client, client.getInfo(1)).m_error.c_str(), "");
-        munit_assert_string_equal(waitFor(client, client.getInfo(1)).m_error.c_str(), "");
+        munit_assert_false(waitFor(client, client.getInfo(1)).m_error.empty());
+        munit_assert_true(waitFor(client, client.getInfo(1)).m_error.empty());
         client.stop();
     }
 

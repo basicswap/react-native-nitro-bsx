@@ -92,6 +92,13 @@ def loadLibrary(lib_path: str | None = None) -> ctypes.CDLL:
         ],
         "xe_wallet_history": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
         "xe_wallet_outputs": [handle, ctypes.c_char_p, ctypes.c_size_t, out, out],
+        "xe_wallet_freeze": [
+            handle,
+            ctypes.c_char_p,
+            ctypes.c_size_t,
+            ctypes.c_char_p,
+            out,
+        ],
         "xe_fund_locks": [
             handle,
             ctypes.c_char_p,
@@ -351,12 +358,28 @@ class XmrEngine:
 
     def walletOutputs(self, wallet: bytes) -> list:
         """Each unspent output: txid, index, amount, subaddress, key_image,
-        global_index, height, spendable."""
+        global_index, height, spendable, frozen."""
         return json.loads(
             self._call(
                 "xe_wallet_outputs", self._handle, wallet, len(wallet), result=True
             )
         )["outputs"]
+
+    def walletFreeze(
+        self, wallet: bytes, outputs: list[tuple[str, int]], frozen: bool = True
+    ) -> None:
+        """Freezes outputs, each (txid hex, index), or thaws them.  Frozen, they stay out
+        of the wallet's balance, sends, estimates and proofs, after a restart too, until
+        thawed or named in fundLocks' inputs.  Raises having frozen none when one is
+        spent, in a send or frozen already."""
+        request = {"outputs": [list(o) for o in outputs], "frozen": frozen}
+        self._call(
+            "xe_wallet_freeze",
+            self._handle,
+            wallet,
+            len(wallet),
+            json.dumps(request).encode(),
+        )
 
     def fundLocks(
         self,
@@ -364,11 +387,14 @@ class XmrEngine:
         locks: list[dict],
         outputs: list[dict] | None = None,
         priority: int = 0,
+        inputs: list[tuple[str, int]] | None = None,
     ) -> dict:
         """One tx from wallet paying each lock {key, view_key (big endian),
         spend_pubkey, start_height, amount} and each output {address, amount}, in
         atomic units.  Locks funded before get their stored tx sent again; once that
-        fails too, a tx spending all its inputs replaces it.  Returns a new funding's
+        fails too, a tx spending all its inputs replaces it.  A new funding spends
+        inputs, each (txid hex, index) and frozen or not, before any other output, as
+        many as it needs, passing over those it can't spend.  Returns a new funding's
         planned fee, change and amount, else {txid} (empty while it's built) and
         replaces; lockFunding follows its progress."""
         request = {
@@ -383,6 +409,7 @@ class XmrEngine:
                 for lock in locks
             ],
             "outputs": outputs or [],
+            "inputs": [list(i) for i in inputs or []],
             "priority": priority,
         }
         return json.loads(
