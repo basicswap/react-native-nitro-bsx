@@ -732,5 +732,64 @@ int payloadId(std::vector<unsigned char> &out, int msg_type,
     out.insert(out.end(), hash, hash + sizeof(hash));
     return 0;
 }
+const char *to_str(int message_type)
+{
+    switch (message_type) {
+        case GLUE_HANDSHAKE:
+            return "GLUE_HANDSHAKE";
+        case GLUE_DEBUG_DATA:
+            return "GLUE_DEBUG_DATA";
+        case GLUE_SWAP_REQUEST:
+            return "GLUE_SWAP_REQUEST";
+        case GLUE_SWAP_SETUP:
+            return "GLUE_SWAP_SETUP";
+        case GLUE_SWAP_SIGN:
+            return "GLUE_SWAP_SIGN";
+        case GLUE_SWAP_RELEASE:
+            return "GLUE_SWAP_RELEASE";
+        case GLUE_BLOCK_HEADER:
+            return "GLUE_BLOCK_HEADER";
+        case GLUE_ACK:
+            return "GLUE_ACK";
+        case GLUE_COIN_PRICES:
+            return "GLUE_COIN_PRICES";
+        case GLUE_BRIDGED_OFFER:
+            return "GLUE_BRIDGED_OFFER";
+        case GLUE_BRIDGE_ACCEPT:
+            return "GLUE_BRIDGE_ACCEPT";
+        case GLUE_REQUEST_REVOKE:
+            return "GLUE_REQUEST_REVOKE";
+        case GLUE_BRIDGED_OFFER_REVOKE:
+            return "GLUE_BRIDGED_OFFER_REVOKE";
+        case GLUE_HEADER_ROOT_REQUEST:
+            return "GLUE_HEADER_ROOT_REQUEST";
+        case GLUE_HEADER_ROOT:
+            return "GLUE_HEADER_ROOT";
+        case GLUE_PRIVATE_OFFER:
+            return "GLUE_PRIVATE_OFFER";
+        case GLUE_PRIVATE_ACCEPT:
+            return "GLUE_PRIVATE_ACCEPT";
+        case GLUE_SWAP_LOCK_SIGS:
+            return "GLUE_SWAP_LOCK_SIGS";
+        case GLUE_OFFERS_ESTIMATE_REQUEST:
+            return "GLUE_OFFERS_ESTIMATE_REQUEST";
+        case GLUE_OFFERS_ESTIMATE:
+            return "GLUE_OFFERS_ESTIMATE";
+        case GLUE_SWAP_RECOVERY_REQUEST:
+            return "GLUE_SWAP_RECOVERY_REQUEST";
+        case GLUE_SWAP_RECOVERY:
+            return "GLUE_SWAP_RECOVERY";
+        case GLUE_SWAP_ENDED:
+            return "GLUE_SWAP_ENDED";
+        case GLUE_CORE_TOKENS:
+            return "GLUE_CORE_TOKENS";
+        case GLUE_KEEPALIVE:
+            return "GLUE_KEEPALIVE";
+        default:
+            break;
+    }
+    return "Unknown";
+}
+
 } // namespace npb
 } // namespace bsx

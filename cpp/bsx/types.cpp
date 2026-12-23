@@ -189,6 +189,16 @@ bool ended(int swap_state)
     }
     return false;
 }
+
+bool reported(int swap_state)
+{
+    for (const int64_t state : reportedStates()) {
+        if (state == swap_state) {
+            return true;
+        }
+    }
+    return false;
+}
 } // namespace SwapStates
 
 namespace Concepts {
@@ -205,6 +215,8 @@ const char *to_str(int concept_type)
             return "OFFER";
         case DEPOSIT:
             return "DEPOSIT";
+        case MESSAGE:
+            return "MESSAGE";
         default:
             break;
     }

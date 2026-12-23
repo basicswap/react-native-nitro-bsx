@@ -5,6 +5,7 @@
 #include "glue_config.h"
 #include "mock_echo.h"
 #include "munit.h"
+#include "sent_messages.h"
 
 #include "BSXModule.h"
 #include "bsx/types.h"
@@ -4354,10 +4355,23 @@ endedResends(int64_t cutoff) NO_THREAD_SAFETY_ANALYSIS
     return swap_ids;
 }
 
+// Acks the newest SwapEnded sent for the swap, by the smsg id it went out under
 static void ackSwap(const std::vector<unsigned char> &swap_id) NO_THREAD_SAFETY_ANALYSIS
 {
+    std::vector<bsx::Event> sent;
+    {
+        BSX_SCOPED_LOCK lock(module.m_mtx_db);
+        munit_assert(0 == module.openDB());
+        munit_assert(
+            0 ==
+            module.getEvents(sent, {bsx::FilterData("swap_id", swap_id),
+                                    bsx::FilterData("event_type", bsx::EventLogTypes::SENT_MESSAGE),
+                                    bsx::FilterData("event_sub_type", bsx::npb::GLUE_SWAP_ENDED)}));
+        munit_assert(0 == module.closeDB());
+    }
+    munit_assert(!sent.empty());
     bsx::npb::Ack ack;
-    ack.message_id = swap_id;
+    ack.message_id = sent.back().m_linked_id;
     ack.code = bsx::AckCodes::RECEIVED;
     std::vector<unsigned char> data{bsx::npb::GLUE_ACK};
     munit_assert(0 == ack.to_bytes(data, true));
@@ -4415,6 +4429,75 @@ MunitResult test_swap_ended_reported_until_acked(const MunitParameter params[],
 
     ackSwap(bridged.m_swap_id);
     munit_assert_size(endedResends(later).size(), ==, 0);
+    return MUNIT_OK;
+}
+
+static bool endedResending(const bsx::SwapInfo &swap_info, int64_t cutoff)
+{
+    const auto resends = endedResends(cutoff);
+    return std::find(resends.begin(), resends.end(), swap_info.m_swap_id) != resends.end();
+}
+
+static int sentEndedState() NO_THREAD_SAFETY_ANALYSIS
+{
+    munit_assert_size(module.m_sent.size(), ==, 1);
+    munit_assert_int(module.m_sent[0].first, ==, bsx::npb::GLUE_SWAP_ENDED);
+    bsx::npb::SwapEnded sent;
+    munit_assert(0 ==
+                 sent.from_bytes(module.m_sent[0].second.data(), module.m_sent[0].second.size()));
+    return sent.state;
+}
+
+static void ackMessage(const std::vector<unsigned char> &smsg_id) NO_THREAD_SAFETY_ANALYSIS
+{
+    bsx::npb::Ack ack;
+    ack.message_id = smsg_id;
+    ack.code = bsx::AckCodes::RECEIVED;
+    std::vector<unsigned char> data{bsx::npb::GLUE_ACK};
+    munit_assert(0 == ack.to_bytes(data, true));
+    BSX_SCOPED_LOCK lock(module.m_mtx_db);
+    munit_assert(0 == module.processAck({}, data));
+}
+
+MunitResult test_claim_reported_when_accepted(const MunitParameter params[],
+                                              void *data) NO_THREAD_SAFETY_ANALYSIS
+{
+    auto swap = endedSwap(0x74, bsx::OfferKinds::BRIDGED);
+    const auto sign_id = testSmsgId(swap.m_swap_id, bsx::npb::GLUE_SWAP_SIGN);
+    {
+        BSX_SCOPED_LOCK lock(module.m_mtx_db);
+        munit_assert(0 == module.openDB());
+        module.logSentMessage(swap.m_swap_id, bsx::npb::GLUE_SWAP_SIGN, sign_id);
+        munit_assert(0 == module.closeDB());
+    }
+    const int64_t later = module.getTime() + 1;
+
+    setEndedState(swap, bsx::SwapStates::NOSCRIPT_TX_REDEEMED);
+    auto actions = loadActions(swap.m_swap_id);
+    munit_assert_size(actions.size(), ==, 1);
+    munit_assert_int(actions[0].m_action_type, ==, bsx::ActionTypes::SEND_SWAP_ENDED);
+    module.m_sent.clear();
+    munit_assert_int(module.sendSwapEnded(actions[0]), ==, bsx::ReturnTypes::REMOVE);
+    munit_assert_int(sentEndedState(), ==, bsx::SwapStates::NOSCRIPT_TX_REDEEMED);
+    munit_assert(endedResending(swap, later));
+
+    // Neither the SwapSign's ack nor one naming no sent message ends the report
+    ackMessage(sign_id);
+    ackMessage(std::vector<unsigned char>(28, 0x5c));
+    munit_assert(endedResending(swap, later));
+    ackSwap(swap.m_swap_id);
+    munit_assert(!endedResending(swap, later));
+
+    setEndedState(swap, bsx::SwapStates::COMPLETED);
+    actions = loadActions(swap.m_swap_id);
+    munit_assert_int(actions.back().m_action_type, ==, bsx::ActionTypes::SEND_SWAP_ENDED);
+    munit_assert(!endedResending(swap, later));
+    module.m_sent.clear();
+    munit_assert_int(module.sendSwapEnded(actions.back()), ==, bsx::ReturnTypes::REMOVE);
+    munit_assert_int(sentEndedState(), ==, bsx::SwapStates::COMPLETED);
+    munit_assert(endedResending(swap, later));
+    ackSwap(swap.m_swap_id);
+    munit_assert(!endedResending(swap, later));
     return MUNIT_OK;
 }
 
@@ -4957,6 +5040,8 @@ static MunitTest tests[] = {
      teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"swap_ended_reported_until_acked", test_swap_ended_reported_until_acked,
      setup_test_confirm, teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"claim_reported_when_accepted", test_claim_reported_when_accepted, setup_test_confirm,
+     teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"refused_lock_b_spend_is_watched", test_refused_lock_b_spend_is_watched,
      setup_test_confirm, teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"node_tip_extends_the_chain", test_node_tip_extends_the_chain, setup_test_confirm,

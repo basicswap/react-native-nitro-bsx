@@ -67,6 +67,7 @@ enum MessageTypes {
     GLUE_CORE_TOKENS = 124,             // server -> node
     GLUE_KEEPALIVE = 125,               // node <-> server
 };
+const char *to_str(int message_type);
 
 constexpr int SETTINGS_VERSION_FEE_TX = 3;
 // Each fee also says whether a request's referrer may take a share of it

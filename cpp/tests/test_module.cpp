@@ -4,6 +4,7 @@
 
 #include "glue_config.h"
 #include "munit.h"
+#include "sent_messages.h"
 
 #include "BSXModule.h"
 #include "bsx/types.h"
@@ -2371,6 +2372,15 @@ static int recordAccept(nlohmann::json &ai, bsx::OfferData &offer,
     return module.recordAccept(ai, offer, offer_id);
 }
 
+static void logSentAccept(const std::vector<unsigned char> &offer_id,
+                          int msg_type) NO_THREAD_SAFETY_ANALYSIS
+{
+    BSX_SCOPED_LOCK lock(module.m_mtx_db);
+    munit_assert(0 == module.openDB());
+    module.logSentMessage(offer_id, msg_type, testSmsgId(offer_id, msg_type));
+    munit_assert(0 == module.closeDB());
+}
+
 static void receiveAck(const std::vector<unsigned char> &message_id, int code)
 {
     bsx::npb::Ack ack;
@@ -2499,8 +2509,10 @@ MunitResult test_offer_accept(const MunitParameter params[], void *data)
     }
     munit_assert_size(resend.size(), ==, 2);
 
-    receiveAck(private_id, bsx::AckCodes::RECEIVED);
-    receiveAck(bridged_id, bsx::AckCodes::REJECTED);
+    logSentAccept(private_id, bsx::npb::GLUE_PRIVATE_ACCEPT);
+    logSentAccept(bridged_id, bsx::npb::GLUE_BRIDGE_ACCEPT);
+    receiveAck(testSmsgId(private_id, bsx::npb::GLUE_PRIVATE_ACCEPT), bsx::AckCodes::RECEIVED);
+    receiveAck(testSmsgId(bridged_id, bsx::npb::GLUE_BRIDGE_ACCEPT), bsx::AckCodes::REJECTED);
     resend.clear();
     {
         BSX_SCOPED_LOCK lock(module.m_mtx_db);
@@ -2549,7 +2561,7 @@ MunitResult test_offer_accept(const MunitParameter params[], void *data)
         munit_assert(0 == module.closeDB());
     }
     // Refused once its swap exists, the accept stands
-    receiveAck(private_id, bsx::AckCodes::REJECTED);
+    receiveAck(testSmsgId(private_id, bsx::npb::GLUE_PRIVATE_ACCEPT), bsx::AckCodes::REJECTED);
     munit_assert(storedOffers(r_private)[0].m_chosen);
     {
         BSX_SCOPED_LOCK lock(module.m_mtx_db);

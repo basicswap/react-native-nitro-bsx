@@ -119,6 +119,9 @@ enum SwapStates {
 const char *to_str(int swap_state);
 bool ended(int swap_state);
 const std::vector<int64_t> &endedStates();
+// SwapEnded goes out for these: the ended states, and a claim of lock tx b that was accepted
+bool reported(int swap_state);
+const std::vector<int64_t> &reportedStates();
 } // namespace SwapStates
 
 namespace Concepts {
@@ -128,6 +131,7 @@ enum Concepts {
     SWAP_TX = 3,
     OFFER = 4,
     DEPOSIT = 5,
+    MESSAGE = 6,
 };
 const char *to_str(int concept_type);
 } // namespace Concepts

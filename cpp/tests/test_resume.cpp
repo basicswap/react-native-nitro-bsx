@@ -5,6 +5,7 @@
 #include "glue_config.h"
 #include "mock_echo.h"
 #include "munit.h"
+#include "sent_messages.h"
 
 #include "BSXModule.h"
 #include "arith_uint256.h"
@@ -192,9 +193,8 @@ MunitResult test_accept_resend(const MunitParameter params[], void *data)
         int64_t record_id;
         munit_assert(0 == module.openDB());
         munit_assert(0 == module.saveSwapInfo(record_id, swap_info));
-        bsx::Event sent = {.m_event_type = bsx::EventLogTypes::SENT_MESSAGE,
-                           .m_event_sub_type = bsx::npb::MessageTypes::GLUE_SWAP_SIGN};
-        munit_assert(0 == module.logEvent(swap_info.m_swap_id, sent));
+        module.logSentMessage(swap_info.m_swap_id, bsx::npb::MessageTypes::GLUE_SWAP_SIGN,
+                              testSmsgId(swap_info.m_swap_id, bsx::npb::GLUE_SWAP_SIGN));
         munit_assert(0 == module.closeDB());
     };
 
@@ -213,7 +213,7 @@ MunitResult test_accept_resend(const MunitParameter params[], void *data)
     munit_assert(resending(leader));
 
     bsx::npb::Ack ack;
-    ack.message_id = leader.m_swap_id;
+    ack.message_id = testSmsgId(leader.m_swap_id, bsx::npb::GLUE_SWAP_SIGN);
     ack.code = bsx::AckCodes::RECEIVED;
     std::vector<unsigned char> msg = {bsx::npb::MessageTypes::GLUE_ACK};
     munit_assert(0 == ack.to_bytes(msg, true));
@@ -1025,9 +1025,8 @@ MunitResult test_lock_sigs(const MunitParameter params[], void *data)
         munit_assert(0 == module.openDB());
         int64_t rowid;
         munit_assert(0 == module.saveSwapInfo(rowid, swap_info));
-        bsx::Event sent = {.m_event_type = bsx::EventLogTypes::SENT_MESSAGE,
-                           .m_event_sub_type = bsx::npb::MessageTypes::GLUE_SWAP_SIGN};
-        munit_assert(0 == module.logEvent(swap_info.m_swap_id, sent));
+        module.logSentMessage(swap_info.m_swap_id, bsx::npb::MessageTypes::GLUE_SWAP_SIGN,
+                              testSmsgId(swap_info.m_swap_id, bsx::npb::GLUE_SWAP_SIGN));
         munit_assert(0 == module.closeDB());
         return swap_info.m_swap_id;
     };
@@ -1107,7 +1106,7 @@ MunitResult test_lock_sigs(const MunitParameter params[], void *data)
     };
     munit_assert(resending(awaiting));
     bsx::npb::Ack ack;
-    ack.message_id = awaiting;
+    ack.message_id = testSmsgId(awaiting, bsx::npb::GLUE_SWAP_SIGN);
     ack.code = bsx::AckCodes::RECEIVED;
     std::vector<unsigned char> msg = {bsx::npb::MessageTypes::GLUE_ACK};
     munit_assert(0 == ack.to_bytes(msg, true));
@@ -1161,12 +1160,14 @@ MunitResult test_sign_ack_sends_lock_a(const MunitParameter params[],
         if (lock_a_state > 0) {
             munit_assert(0 == module.saveSwapTx(rowid, lock_a));
         }
+        module.logSentMessage(swap_info.m_swap_id, bsx::npb::GLUE_SWAP_SIGN,
+                              testSmsgId(swap_info.m_swap_id, bsx::npb::GLUE_SWAP_SIGN));
         munit_assert(0 == module.closeDB());
         return swap_info.m_swap_id;
     };
     auto ack = [&](const std::vector<unsigned char> &swap_id, int code) {
         bsx::npb::Ack ack;
-        ack.message_id = swap_id;
+        ack.message_id = testSmsgId(swap_id, bsx::npb::GLUE_SWAP_SIGN);
         ack.code = code;
         if (code != bsx::AckCodes::RECEIVED) {
             ack.error_code = bsx::RejectCodes::OFFER_EXPIRED;

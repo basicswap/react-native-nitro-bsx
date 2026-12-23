@@ -4120,6 +4120,17 @@ static int acceptType(const OfferData &offer)
     return offer.m_kind == OfferKinds::PRIVATE ? npb::GLUE_PRIVATE_ACCEPT : npb::GLUE_BRIDGE_ACCEPT;
 }
 
+void BSXModule::logSentMessage(const std::vector<unsigned char> &subject_id, int msg_type,
+                               const std::vector<unsigned char> &smsg_id, int data)
+{
+    Event new_event = {.m_linked_type = smsg_id.empty() ? 0 : int(Concepts::MESSAGE),
+                       .m_linked_id = smsg_id,
+                       .m_event_type = EventLogTypes::SENT_MESSAGE,
+                       .m_event_sub_type = msg_type,
+                       .m_event_data_int = data};
+    logEvent(subject_id, new_event);
+}
+
 int BSXModule::requestHasSwap(const std::vector<unsigned char> &request_id)
 {
     std::vector<std::vector<unsigned char>> swap_ids;
@@ -4149,55 +4160,106 @@ int BSXModule::processAck(const std::vector<unsigned char> &msg_id,
         return 1;
     }
 
-    // An ack naming an offer answers the accept, not a swap: the glue either
-    // acted on it or it did not.
-    {
+    std::vector<unsigned char> subject_id;
+    int msg_type{0}, reported_state{0};
+    const int found = getSentMessage(subject_id, msg_type, reported_state, ack.message_id);
+    if (found != 0) {
+        if (found == 2 && m_offers_estimates.count(ack.message_id)) {
+            LOGW("processAck: %s for %s not received, code %d, %s (%d)",
+                 npb::to_str(npb::GLUE_OFFERS_ESTIMATE_REQUEST), hex_str(ack.message_id).c_str(),
+                 ack.code, RejectCodes::to_str(ack.error_code), ack.error_code);
+        } else if (found == 2) {
+            LOGW("processAck: no message %s was sent", hex_str(ack.message_id).c_str());
+        }
+        closeDB();
+        return 0;
+    }
+    Event acked = {.m_linked_type = Concepts::MESSAGE,
+                   .m_linked_id = ack.message_id,
+                   .m_event_type = EventLogTypes::ACK_RECEIVED,
+                   .m_event_sub_type = msg_type,
+                   .m_event_data_int = reported_state};
+    if (ack.code != AckCodes::RECEIVED) {
+        LOGW("processAck: %s for %s not received, code %d", npb::to_str(msg_type),
+             hex_str(subject_id).c_str(), ack.code);
+    }
+
+    if (msg_type == npb::GLUE_PRIVATE_ACCEPT || msg_type == npb::GLUE_BRIDGE_ACCEPT) {
+        // The glue either acted on the accept or it did not
+        const std::vector<unsigned char> &offer_id = subject_id;
         OfferData offer;
-        if (0 == loadOffer(offer, ack.message_id)) {
-            if (!offer.m_chosen) {
-                closeDB();
-                return 0;
-            }
-            if (ack.code == AckCodes::RECEIVED) {
-                LOGI("Accept acked for offer %s", hex_str(ack.message_id).c_str());
-                Event new_event = {.m_event_type = EventLogTypes::ACK_RECEIVED,
-                                   .m_event_sub_type = acceptType(offer)};
-                logEvent(ack.message_id, new_event);
-            } else if (0 != requestHasSwap(offer.m_request_id)) {
-                // Its swap keeps the accept: released, the same utxos could be accepted again
-                LOGW("processAck: accept refused for offer %s, code %d, %s (%d), after its swap "
-                     "began",
-                     hex_str(ack.message_id).c_str(), ack.code, RejectCodes::to_str(ack.error_code),
-                     ack.error_code);
-            } else {
-                // Released rather than left standing, so the user can accept
-                // again instead of waiting the request out.
-                LOGW("processAck: accept refused for offer %s, code %d, %s (%d)",
-                     hex_str(ack.message_id).c_str(), ack.code, RejectCodes::to_str(ack.error_code),
-                     ack.error_code);
-                if (0 != setOfferChosen(ack.message_id, false)) {
-                    LOGE("processAck: setOfferChosen failed.");
-                }
-                db::SwapRequestData request;
-                std::vector<std::string> fields = {"state"};
-                if (0 == loadSwapRequest(request, offer.m_request_id, &fields) &&
-                    request.m_state == SwapRequestStates::ACCEPT_SENT &&
-                    0 != setSwapRequestState(offer.m_request_id,
-                                             SwapRequestStates::OFFER_RECEIVED)) {
-                    LOGE("processAck: setSwapRequestState failed.");
-                }
-                std::string log_message =
-                    strprintf("Accept refused, code %d, %s (%d)", ack.code,
-                              RejectCodes::to_str(ack.error_code), ack.error_code);
-                logEvent(ack.message_id, EventLogTypes::WARNING, log_message, acceptType(offer));
-            }
+        if (0 != loadOffer(offer, offer_id) || !offer.m_chosen) {
             closeDB();
             return 0;
         }
+        if (ack.code == AckCodes::RECEIVED) {
+            LOGI("Accept acked for offer %s", hex_str(offer_id).c_str());
+            logEvent(offer_id, acked);
+        } else if (0 != requestHasSwap(offer.m_request_id)) {
+            // Its swap keeps the accept: released, the same utxos could be accepted again
+            LOGW("processAck: accept refused for offer %s, code %d, %s (%d), after its swap "
+                 "began",
+                 hex_str(offer_id).c_str(), ack.code, RejectCodes::to_str(ack.error_code),
+                 ack.error_code);
+        } else {
+            // Released rather than left standing, so the user can accept
+            // again instead of waiting the request out.
+            LOGW("processAck: accept refused for offer %s, code %d, %s (%d)",
+                 hex_str(offer_id).c_str(), ack.code, RejectCodes::to_str(ack.error_code),
+                 ack.error_code);
+            if (0 != setOfferChosen(offer_id, false)) {
+                LOGE("processAck: setOfferChosen failed.");
+            }
+            db::SwapRequestData request;
+            std::vector<std::string> fields = {"state"};
+            if (0 == loadSwapRequest(request, offer.m_request_id, &fields) &&
+                request.m_state == SwapRequestStates::ACCEPT_SENT &&
+                0 != setSwapRequestState(offer.m_request_id, SwapRequestStates::OFFER_RECEIVED)) {
+                LOGE("processAck: setSwapRequestState failed.");
+            }
+            std::string log_message =
+                strprintf("Accept refused, code %d, %s (%d)", ack.code,
+                          RejectCodes::to_str(ack.error_code), ack.error_code);
+            logEvent(offer_id, EventLogTypes::WARNING, log_message, acceptType(offer));
+        }
+        closeDB();
+        return 0;
     }
 
+    if (msg_type == npb::GLUE_SWAP_REQUEST) {
+        const std::vector<unsigned char> &request_id = subject_id;
+        db::SwapRequestData request;
+        std::vector<std::string> fields = {"state"};
+        if (ack.code != AckCodes::RECEIVED && 0 == loadSwapRequest(request, request_id, &fields) &&
+            request.m_state == SwapRequestStates::SENT &&
+            0 != setSwapRequestState(request_id, SwapRequestStates::ERROR)) {
+            LOGE("processAck: setSwapRequestState failed.");
+        }
+        closeDB();
+        return 0;
+    }
+
+    if (msg_type == npb::GLUE_SWAP_ENDED) {
+        const std::vector<unsigned char> &swap_id = subject_id;
+        if (ack.code == AckCodes::RECEIVED) {
+            LOGI("SwapEnded acked for swap %s, state %s", hex_str(swap_id).c_str(),
+                 SwapStates::to_str(reported_state));
+            logEvent(swap_id, acked);
+        }
+        closeDB();
+        return 0;
+    }
+
+    if (msg_type != npb::GLUE_SWAP_SIGN) {
+        LOGW("processAck: unexpected ack of %s for %s", npb::to_str(msg_type),
+             hex_str(subject_id).c_str());
+        closeDB();
+        return 0;
+    }
+
+    const std::vector<unsigned char> &swap_id = subject_id;
     // A follower has no lock tx a row until it sees the tx in the mempool
-    const auto lock_a_unsent = [&](const std::vector<unsigned char> &swap_id, bool initiating) {
+    const auto lock_a_unsent = [&](bool initiating) {
         SwapTx lock_a;
         std::vector<FilterData> filters = {FilterData("swap_id", swap_id),
                                            FilterData("tx_type", int(TxTypes::A_LOCK))};
@@ -4211,52 +4273,27 @@ int BSXModule::processAck(const std::vector<unsigned char> &msg_id,
                lock_a.m_state < (initiating ? TxStates::PUBLISHING : TxStates::IN_MEMPOOL);
     };
 
-    if (ack.code != AckCodes::RECEIVED) {
-        LOGW("processAck: %s not received, code %d", hex_str(ack.message_id).c_str(), ack.code);
-        SwapInfo refused;
-        std::vector<std::string> swap_fields = {"state", "initiating"};
-        if (0 == loadSwapInfo(refused, ack.message_id, &swap_fields) &&
-            refused.m_state == SwapStates::ACCEPTED &&
-            lock_a_unsent(ack.message_id, refused.m_initiating)) {
-            LOGW("processAck: the server refused the SwapSign of swap %s, %s (%d)",
-                 hex_str(ack.message_id).c_str(), RejectCodes::to_str(ack.error_code),
-                 ack.error_code);
-            std::string log_message =
-                strprintf("SwapSign refused: %s", RejectCodes::to_str(ack.error_code));
-            logEvent(ack.message_id, EventLogTypes::ERROR, log_message,
-                     npb::MessageTypes::GLUE_SWAP_SIGN);
-            Action deactivate = initSwapAction(ack.message_id, ActionTypes::DEACTIVATE_SWAP);
-            int64_t rowid;
-            if (0 != setSwapState(refused, SwapStates::REJECTED) ||
-                0 != saveAction(rowid, deactivate)) {
-                LOGE("processAck: ending swap %s failed.", hex_str(ack.message_id).c_str());
-            }
-            closeDB();
-            return 0;
-        }
-        db::SwapRequestData request;
-        std::vector<std::string> fields = {"state"};
-        if (0 == loadSwapRequest(request, ack.message_id, &fields) &&
-            request.m_state == SwapRequestStates::SENT &&
-            0 != setSwapRequestState(ack.message_id, SwapRequestStates::ERROR)) {
-            LOGE("processAck: setSwapRequestState failed.");
-        }
-        closeDB();
-        return 0;
-    }
-
     SwapInfo swap_info;
     std::vector<std::string> fields = {"state", "initiating"};
-    if (0 != loadSwapInfo(swap_info, ack.message_id, &fields)) {
-        LOGW("processAck: unknown swap %s", hex_str(ack.message_id).c_str());
+    if (0 != loadSwapInfo(swap_info, swap_id, &fields)) {
+        LOGW("processAck: unknown swap %s", hex_str(swap_id).c_str());
         closeDB();
         return 0;
     }
-    if (SwapStates::ended(swap_info.m_state)) {
-        LOGI("SwapEnded acked for swap %s", hex_str(ack.message_id).c_str());
-        Event new_event = {.m_event_type = EventLogTypes::ACK_RECEIVED,
-                           .m_event_sub_type = npb::MessageTypes::GLUE_SWAP_ENDED};
-        logEvent(ack.message_id, new_event);
+    if (ack.code != AckCodes::RECEIVED) {
+        if (swap_info.m_state == SwapStates::ACCEPTED && lock_a_unsent(swap_info.m_initiating)) {
+            LOGW("processAck: the server refused the SwapSign of swap %s, %s (%d)",
+                 hex_str(swap_id).c_str(), RejectCodes::to_str(ack.error_code), ack.error_code);
+            std::string log_message =
+                strprintf("SwapSign refused: %s", RejectCodes::to_str(ack.error_code));
+            logEvent(swap_id, EventLogTypes::ERROR, log_message, npb::MessageTypes::GLUE_SWAP_SIGN);
+            Action deactivate = initSwapAction(swap_id, ActionTypes::DEACTIVATE_SWAP);
+            int64_t rowid;
+            if (0 != setSwapState(swap_info, SwapStates::REJECTED) ||
+                0 != saveAction(rowid, deactivate)) {
+                LOGE("processAck: ending swap %s failed.", hex_str(swap_id).c_str());
+            }
+        }
         closeDB();
         return 0;
     }
@@ -4265,20 +4302,18 @@ int BSXModule::processAck(const std::vector<unsigned char> &msg_id,
         closeDB();
         return 0;
     }
-    LOGI("SwapSign acked for swap %s", hex_str(ack.message_id).c_str());
-    Event new_event = {.m_event_type = EventLogTypes::ACK_RECEIVED,
-                       .m_event_sub_type = npb::MessageTypes::GLUE_SWAP_SIGN};
-    logEvent(ack.message_id, new_event);
+    LOGI("SwapSign acked for swap %s", hex_str(swap_id).c_str());
+    logEvent(swap_id, acked);
     if (swap_info.m_state == SwapStates::ACCEPTED && swap_info.m_initiating &&
-        lock_a_unsent(ack.message_id, true)) {
+        lock_a_unsent(true)) {
         std::vector<Action> actions;
-        std::vector<FilterData> filters = {FilterData("linked_id", ack.message_id)};
+        std::vector<FilterData> filters = {FilterData("linked_id", swap_id)};
         if (0 != getActions(actions, filters)) {
             LOGE("processAck: Failed to load actions");
         } else if (std::none_of(actions.begin(), actions.end(), [](const Action &a) {
                        return ActionTypes::SEND_LOCK_TXA == a.m_action_type;
                    })) {
-            Action send_action = initSwapAction(ack.message_id, ActionTypes::SEND_LOCK_TXA);
+            Action send_action = initSwapAction(swap_id, ActionTypes::SEND_LOCK_TXA);
             int64_t rowid;
             if (0 != saveAction(rowid, send_action)) {
                 LOGE("saveAction failed.");
@@ -6036,6 +6071,9 @@ int BSXModule::requestSwap(SwapOptions &swap_options, SwapRequestReturn &srr)
     if (rv) {
         srr.m_str_error = "saveSwapRequest failed";
         LOGE("requestSwap - %s.", srr.m_str_error.c_str());
+    } else {
+        logSentMessage(request_id, npb::MessageTypes::GLUE_SWAP_REQUEST,
+                       std::vector<unsigned char>(smsg_id, smsg_id + sizeof(smsg_id)));
     }
 
     closeDB();
@@ -6591,14 +6629,13 @@ int BSXModule::signSwapSetup(nlohmann::json &ai, const std::vector<unsigned char
     // Persisted before the send: a swap that dies here resumes as ACCEPTED and
     // the resend path retries; the reverse order hands the server a signed lock
     // tx the local db knows nothing about.
-    if (!replay && 0 != sendMessage(sa)) {
+    std::vector<unsigned char> smsg_id;
+    if (!replay && 0 != sendMessage(sa, &smsg_id)) {
         LOGW("signSwapSetup: SwapSign not sent, the resend path will retry.");
     } else {
         BSX_SCOPED_LOCK2(m_mtx_swap_state, m_mtx_db);
         if (0 == openDB()) {
-            Event new_event = {.m_event_type = EventLogTypes::SENT_MESSAGE,
-                               .m_event_sub_type = npb::MessageTypes::GLUE_SWAP_SIGN};
-            logEvent(swap_id, new_event);
+            logSentMessage(swap_id, npb::MessageTypes::GLUE_SWAP_SIGN, smsg_id);
             closeDB();
         }
     }
@@ -6621,19 +6658,19 @@ static void fillAccept(T &accept, const OfferData &offer, int protocol_version)
     accept.coin_to_dest = offer.m_coin_to_dest;
 }
 
-int BSXModule::sendAccept(const OfferData &offer)
+int BSXModule::sendAccept(const OfferData &offer, std::vector<unsigned char> *smsg_id)
 {
     // Stamped with the swap keys' time, so a restore can find the keys from what the glue kept
     if (offer.m_kind == OfferKinds::PRIVATE) {
         npb::PrivateAccept accept;
         fillAccept(accept, offer, connectionProtocolVersion());
         accept.private_offer_id = offer.m_offer_id;
-        return sendMessage(accept, nullptr, offer.m_accepted_at);
+        return sendMessage(accept, smsg_id, offer.m_accepted_at);
     }
     npb::BridgeAccept accept;
     fillAccept(accept, offer, connectionProtocolVersion());
     accept.bridged_offer_id = offer.m_offer_id;
-    return sendMessage(accept, nullptr, offer.m_accepted_at);
+    return sendMessage(accept, smsg_id, offer.m_accepted_at);
 }
 
 int BSXModule::deriveAcceptKeys(OfferData &offer, bool leads, secure_bytes &key_b,
@@ -6858,14 +6895,14 @@ int BSXModule::acceptOffer(nlohmann::json &ai, const std::vector<unsigned char> 
 
     // Persisted before the send: the accept is what the module must not lose,
     // and the glue answers a repeat of one it has already acted on.
-    if (0 != sendAccept(offer)) {
-        LOGW("acceptOffer: accept not sent.");
-    } else {
+    std::vector<unsigned char> smsg_id;
+    {
+        // Held across the send: processAck matches the ack to the row logged here
         BSX_SCOPED_LOCK2(m_mtx_swap_state, m_mtx_db);
-        if (0 == openDB()) {
-            Event new_event = {.m_event_type = EventLogTypes::SENT_MESSAGE,
-                               .m_event_sub_type = acceptType(offer)};
-            logEvent(offer_id, new_event);
+        if (0 != sendAccept(offer, &smsg_id)) {
+            LOGW("acceptOffer: accept not sent.");
+        } else if (0 == openDB()) {
+            logSentMessage(offer_id, acceptType(offer), smsg_id);
             closeDB();
         }
     }
@@ -7871,7 +7908,7 @@ int BSXModule::setSwapState(const std::vector<unsigned char> &swap_id, int new_s
 
 void BSXModule::queueSwapEnded(const std::vector<unsigned char> &swap_id, int new_state)
 {
-    if (!SwapStates::ended(new_state)) {
+    if (!SwapStates::reported(new_state)) {
         return;
     }
     Action action = initSwapAction(swap_id, ActionTypes::SEND_SWAP_ENDED);
@@ -18491,14 +18528,13 @@ int BSXModule::resendSwapSign(Action &action)
         sa.lock_tx_a_refund_spend_otves_f = swap_info.m_lock_tx_refund_spend_a_otves_f;
     }
 
-    if (0 != sendMessage(sa)) {
+    std::vector<unsigned char> smsg_id;
+    if (0 != sendMessage(sa, &smsg_id)) {
         LOGE("sendMessage failed.");
         closeDB();
         return ReturnTypes::RETRY;
     }
-    Event new_event = {.m_event_type = EventLogTypes::SENT_MESSAGE,
-                       .m_event_sub_type = npb::MessageTypes::GLUE_SWAP_SIGN};
-    logEvent(swap_id, new_event);
+    logSentMessage(swap_id, npb::MessageTypes::GLUE_SWAP_SIGN, smsg_id);
     closeDB();
     return ReturnTypes::REMOVE;
 }
@@ -18517,7 +18553,7 @@ int BSXModule::sendSwapEnded(Action &action)
         closeDB();
         return ReturnTypes::RETRY;
     }
-    if (!SwapStates::ended(swap_info.m_state)) {
+    if (!SwapStates::reported(swap_info.m_state)) {
         closeDB();
         return ReturnTypes::REMOVE;
     }
@@ -18526,16 +18562,15 @@ int BSXModule::sendSwapEnded(Action &action)
     msg.protocol_version = connectionProtocolVersion();
     msg.swap_id = swap_id;
     msg.state = swap_info.m_state;
-    if (0 != sendMessage(msg)) {
+    std::vector<unsigned char> smsg_id;
+    if (0 != sendMessage(msg, &smsg_id)) {
         LOGW("sendSwapEnded: not sent for swap %s", hex_str(swap_id).c_str());
         closeDB();
         return ReturnTypes::RETRY;
     }
     LOGI("SwapEnded sent for swap %s, state %s", hex_str(swap_id).c_str(),
          SwapStates::to_str(swap_info.m_state));
-    Event new_event = {.m_event_type = EventLogTypes::SENT_MESSAGE,
-                       .m_event_sub_type = npb::MessageTypes::GLUE_SWAP_ENDED};
-    logEvent(swap_id, new_event);
+    logSentMessage(swap_id, npb::MessageTypes::GLUE_SWAP_ENDED, smsg_id, swap_info.m_state);
     closeDB();
     return ReturnTypes::REMOVE;
 }
@@ -18562,14 +18597,13 @@ int BSXModule::resendAccept(Action &action)
         return ReturnTypes::REMOVE;
     }
 
-    if (0 != sendAccept(offer)) {
+    std::vector<unsigned char> smsg_id;
+    if (0 != sendAccept(offer, &smsg_id)) {
         LOGE("sendMessage failed.");
         closeDB();
         return ReturnTypes::RETRY;
     }
-    Event new_event = {.m_event_type = EventLogTypes::SENT_MESSAGE,
-                       .m_event_sub_type = acceptType(offer)};
-    logEvent(offer_id, new_event);
+    logSentMessage(offer_id, acceptType(offer), smsg_id);
     closeDB();
     return ReturnTypes::REMOVE;
 }

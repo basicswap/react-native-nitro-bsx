@@ -242,6 +242,9 @@ class BSXDB : public TimeBase {
                                 int64_t cutoff_time, int max_sends);
     int getSwapIdsForEndedResend(std::vector<std::vector<unsigned char>> &swap_ids,
                                  int64_t cutoff_time, int max_sends);
+    // The subject, type and event data of the message sent as smsg_id; 2 when none was
+    int getSentMessage(std::vector<unsigned char> &subject_id, int &msg_type, int &data,
+                       const std::vector<unsigned char> &smsg_id);
 
     int saveSwapTx(int64_t &rowid, const SwapTx &swap_tx);
     int loadSwapTx(SwapTx &swap_tx, const std::vector<FilterData> &filters,

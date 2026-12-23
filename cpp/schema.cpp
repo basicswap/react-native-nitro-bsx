@@ -1269,5 +1269,15 @@ const std::vector<int64_t> &endedStates()
     return states;
 }
 
+const std::vector<int64_t> &reportedStates()
+{
+    static const std::vector<int64_t> states = [] {
+        std::vector<int64_t> reported = endedStates();
+        reported.push_back(NOSCRIPT_TX_REDEEMED);
+        return reported;
+    }();
+    return states;
+}
+
 } // namespace SwapStates
 } // namespace bsx

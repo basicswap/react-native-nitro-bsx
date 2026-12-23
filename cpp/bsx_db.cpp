@@ -1291,7 +1291,7 @@ int BSXDB::getSwapIdsForEndedResend(std::vector<std::vector<unsigned char>> &swa
 {
     sqlite3_stmt *stmt;
     std::string ended_states;
-    for (const int64_t state : SwapStates::endedStates()) {
+    for (const int64_t state : SwapStates::reportedStates()) {
         ended_states += (ended_states.empty() ? "" : ",") + std::to_string(state);
     }
     // No COALESCE on the last send: a swap never sent one stays unsent
@@ -1301,15 +1301,18 @@ int BSXDB::getSwapIdsForEndedResend(std::vector<std::vector<unsigned char>> &swa
                  " AND (SELECT MAX(created_at) FROM eventlog"
                  "  WHERE eventlog.swap_id = swapinfo.swap_id"
                  "  AND event_type = @event_type"
-                 "  AND event_sub_type = @event_sub_type) <= @cutoff_time"
+                 "  AND event_sub_type = @event_sub_type"
+                 "  AND event_data = swapinfo.state) <= @cutoff_time"
                  " AND (SELECT COUNT(*) FROM eventlog"
                  "  WHERE eventlog.swap_id = swapinfo.swap_id"
                  "  AND event_type = @event_type"
-                 "  AND event_sub_type = @event_sub_type) < @max_sends"
+                 "  AND event_sub_type = @event_sub_type"
+                 "  AND event_data = swapinfo.state) < @max_sends"
                  " AND NOT EXISTS (SELECT 1 FROM eventlog"
                  "  WHERE eventlog.swap_id = swapinfo.swap_id"
                  "  AND event_type = @ack_type"
-                 "  AND event_sub_type = @event_sub_type)";
+                 "  AND event_sub_type = @event_sub_type"
+                 "  AND event_data = swapinfo.state)";
 
     int rc = sqlite3_prepare_v2(m_db, sql_query.c_str(), -1, &stmt, 0);
     if (rc != SQLITE_OK) {
@@ -1338,6 +1341,45 @@ int BSXDB::getSwapIdsForEndedResend(std::vector<std::vector<unsigned char>> &swa
         sqlite3_finalize(stmt);
         return 1;
     }
+    sqlite3_finalize(stmt);
+    return 0;
+}
+
+int BSXDB::getSentMessage(std::vector<unsigned char> &subject_id, int &msg_type, int &data,
+                          const std::vector<unsigned char> &smsg_id)
+{
+    sqlite3_stmt *stmt;
+    const char *sql_query = "SELECT swap_id, event_sub_type, event_data FROM eventlog"
+                            " WHERE linked_type = @linked_type AND linked_id = @linked_id"
+                            " AND event_type = @event_type ORDER BY event_id DESC LIMIT 1";
+    int rc = sqlite3_prepare_v2(m_db, sql_query, -1, &stmt, 0);
+    if (rc != SQLITE_OK) {
+        LOGE("Failed to prepare statement: %s", sqlite3_errmsg(m_db));
+        return 1;
+    }
+    if (0 != bindInt(stmt, "@linked_type", Concepts::MESSAGE) ||
+        0 != bindDataVector(stmt, "@linked_id", smsg_id) ||
+        0 != bindInt(stmt, "@event_type", EventLogTypes::SENT_MESSAGE)) {
+        LOGE("Failed to bind parameters.");
+        sqlite3_finalize(stmt);
+        return 1;
+    }
+    rc = sqlite3_step(stmt);
+    if (rc == SQLITE_DONE) {
+        sqlite3_finalize(stmt);
+        return 2;
+    }
+    if (rc != SQLITE_ROW) {
+        LOGE("Selecting from \"%s\": %s", "eventlog", sqlite3_errmsg(m_db));
+        sqlite3_finalize(stmt);
+        return 1;
+    }
+    const void *subject_data = sqlite3_column_blob(stmt, 0);
+    const int subject_size = sqlite3_column_bytes(stmt, 0);
+    subject_id.assign((const unsigned char *)subject_data,
+                      (const unsigned char *)subject_data + subject_size);
+    msg_type = sqlite3_column_int(stmt, 1);
+    data = sqlite3_column_int(stmt, 2);
     sqlite3_finalize(stmt);
     return 0;
 }
