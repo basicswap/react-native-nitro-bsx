@@ -14,6 +14,7 @@
 #include "coins/btc_base/primitives.h"
 #include "electrum.h"
 #include "util/str.h"
+#include "version.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -301,7 +302,7 @@ static int saveRequest(const bsx::RequestId &request_id, int state, int coin_fro
 {
     std::vector<unsigned char> smsg_id(request_id);
     bsx::db::SwapRequestData data;
-    data.m_protocol_version = 1;
+    data.m_protocol_version = MBSX_PROTOCOL_VERSION;
     data.m_created_at = module.getTime();
     data.m_state = state;
     data.m_request_id = smsg_id.data();
@@ -714,8 +715,10 @@ MunitResult test_accepted_offer(const MunitParameter params[], void *data)
     }
     auto setup = [&](const bsx::RequestId &request_id, const std::vector<unsigned char> &offer_id,
                      unsigned char msg_id, bool reversed = false,
-                     const std::vector<unsigned char> &provider_key = {}) {
+                     const std::vector<unsigned char> &provider_key = {},
+                     int protocol_version = MBSX_PROTOCOL_VERSION) {
         bsx::npb::SwapSetup msg;
+        msg.protocol_version = protocol_version;
         msg.swap_request_id = request_id;
         msg.offer_id = offer_id;
         msg.coin_type_from = reversed ? bsx::Coins::BTC : bsx::Coins::LTC;
@@ -741,6 +744,7 @@ MunitResult test_accepted_offer(const MunitParameter params[], void *data)
     mock::EchoServer server(/* echo */ false);
     munit_assert(server.start("15130"));
     auto client = syncLtcChain("15130", 0);
+    munit_assert_int(4, ==, setup(request_c, offer_c, 0xd0, false, {}, MBSX_PROTOCOL_VERSION - 1));
     munit_assert_int(5, ==, setup(request_c, offer_c, 0xd1));
 
     // A provider's offer takes only a setup that provider signed
@@ -843,6 +847,7 @@ MunitResult test_accepted_offer(const MunitParameter params[], void *data)
             munit_assert(0 == module.closeDB());
         }
         bsx::npb::SwapSetup msg;
+        msg.protocol_version = MBSX_PROTOCOL_VERSION;
         msg.swap_request_id = request_id;
         msg.offer_id = offer_id;
         msg.coin_type_from = reverse ? bsx::Coins::BTC : bsx::Coins::LTC;
@@ -891,6 +896,7 @@ MunitResult test_accepted_offer(const MunitParameter params[], void *data)
             munit_assert(0 == module.closeDB());
         }
         bsx::npb::SwapSetup msg;
+        msg.protocol_version = MBSX_PROTOCOL_VERSION;
         msg.swap_request_id = request_id;
         msg.offer_id = offer_id;
         msg.coin_type_from = bsx::Coins::BTC;
@@ -978,6 +984,7 @@ MunitResult test_lock_sigs(const MunitParameter params[], void *data)
     auto setup = [&](const bsx::OfferData &offer, unsigned char msg_id, bool sig_f, bool otves_f,
                      bool bid = true) {
         bsx::npb::SwapSetup msg;
+        msg.protocol_version = MBSX_PROTOCOL_VERSION;
         msg.swap_request_id = offer.m_request_id;
         msg.offer_id = offer.m_offer_id;
         if (bid && offer.m_kind == bsx::OfferKinds::BRIDGED) {
@@ -1365,6 +1372,7 @@ MunitResult test_offer_orientation(const MunitParameter params[], void *data)
         munit_assert(0 == module.closeDB());
         std::vector<unsigned char> data;
         auto fill = [&](auto &msg) {
+            msg.protocol_version = MBSX_PROTOCOL_VERSION;
             msg.swap_request_id = request_id;
             msg.coin_type_from = coin_from;
             msg.coin_type_to = coin_to;

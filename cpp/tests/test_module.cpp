@@ -80,7 +80,7 @@ static int saveTestRequest(const bsx::RequestId &request_id, int state, int64_t 
 {
     std::vector<unsigned char> smsg_id(request_id);
     bsx::db::SwapRequestData data;
-    data.m_protocol_version = 1;
+    data.m_protocol_version = MBSX_PROTOCOL_VERSION;
     data.m_created_at = 1700000000;
     data.m_state = state;
     data.m_request_id = smsg_id.data();
@@ -1506,8 +1506,11 @@ MunitResult test_offer_floor(const MunitParameter params[], void *data)
     return MUNIT_OK;
 }
 
-static int receiveOffer(const bsx::npb::NonProtobuf &msg, unsigned char msg_id_byte)
+template <typename T>
+static int receiveOffer(T msg, unsigned char msg_id_byte,
+                        int protocol_version = MBSX_PROTOCOL_VERSION)
 {
+    msg.protocol_version = protocol_version;
     std::vector<unsigned char> data{(unsigned char)msg.messageType()};
     munit_assert(0 == msg.to_bytes(data, true));
     BSX_SCOPED_LOCK lock(module.m_mtx_db);
@@ -2252,6 +2255,10 @@ MunitResult test_offer_arrival(const MunitParameter params[], void *data)
         munit_assert_int(requestState(r_private), ==, bsx::SwapRequestStates::SENT);
         munit_assert(0 == module.closeDB());
     }
+    private_offer.amount_from = 50000000;
+    private_offer.amount_to = 1000000;
+    munit_assert_int(4, ==, receiveOffer(private_offer, 0x6f, MBSX_PROTOCOL_VERSION - 1));
+    munit_assert(storedOffers(r_private).empty());
     munit_assert_int(0, ==, sendPrivate(50000000, 1000000, 0x63));
 
     std::vector<bsx::OfferData> offers = storedOffers(r_private);

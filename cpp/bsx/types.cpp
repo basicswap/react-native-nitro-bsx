@@ -256,6 +256,8 @@ const char *to_str(int reject_code)
             return "REGION_RESTRICTED";
         case ADDRESS_RESTRICTED:
             return "ADDRESS_RESTRICTED";
+        case PROTOCOL_VERSION:
+            return "PROTOCOL_VERSION";
         default:
             break;
     }

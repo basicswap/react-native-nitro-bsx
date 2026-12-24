@@ -645,7 +645,8 @@ class BSXModule : public BSXContext, public BSXDB {
     // The keys at offer's m_accepted_at and m_day_key_count, for its role
     int deriveAcceptKeys(OfferData &offer, bool leads, secure_bytes &key_b, std::string &str_error)
         LOCKS_EXCLUDED(m_mtx_db);
-    int sendAccept(const OfferData &offer, std::vector<unsigned char> *smsg_id = nullptr);
+    int sendAccept(const OfferData &offer, std::vector<unsigned char> *smsg_id = nullptr)
+        REQUIRES(m_mtx_db);
     // SENT_MESSAGE linked to the smsg id, which the server's ack names
     void logSentMessage(const std::vector<unsigned char> &subject_id, int msg_type,
                         const std::vector<unsigned char> &smsg_id, int data = 0);

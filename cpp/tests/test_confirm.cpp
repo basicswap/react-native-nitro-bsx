@@ -198,15 +198,38 @@ static bool checkingCommitment() NO_THREAD_SAFETY_ANALYSIS
     return module.checkingChainCommitment(bsx::Coins::PART);
 }
 
-MunitResult test_accept_stamped_with_key_time(const MunitParameter params[], void *data)
+MunitResult test_accept_stamped_with_key_time(const MunitParameter params[],
+                                              void *data) NO_THREAD_SAFETY_ANALYSIS
 {
+    const int request_version = module.connectionProtocolVersion() - 1;
+    std::vector<unsigned char> request_id(28, 0x5a);
+    bsx::db::SwapRequestData request;
+    request.m_protocol_version = request_version;
+    request.m_created_at = module.getTime();
+    request.m_state = bsx::SwapRequestStates::OFFER_RECEIVED;
+    request.m_request_id = request_id.data();
+    bsx::npb::SwapRequest sr;
+    sr.expire_at = module.getTime() + 3600;
+    sr.coin_type_from = bsx::Coins::LTC;
+    sr.coin_type_to = bsx::Coins::BTC;
+    sr.amount_from = 100000000;
+    sr.min_amount_to = 50000000;
+
     bsx::OfferData offer;
     offer.m_accepted_at = 1700000123;
+    offer.m_request_id = request_id;
     module.m_sent.clear();
     module.m_sent_timestamps.clear();
-    for (int kind : {bsx::OfferKinds::PRIVATE, bsx::OfferKinds::BRIDGED}) {
-        offer.m_kind = kind;
-        munit_assert_int(0, ==, module.sendAccept(offer));
+    {
+        BSX_SCOPED_LOCK lock(module.m_mtx_db);
+        munit_assert(0 == module.openDB());
+        int64_t rowid;
+        munit_assert_int(0, ==, module.saveSwapRequest(rowid, request, sr, {}));
+        for (int kind : {bsx::OfferKinds::PRIVATE, bsx::OfferKinds::BRIDGED}) {
+            offer.m_kind = kind;
+            munit_assert_int(0, ==, module.sendAccept(offer));
+        }
+        munit_assert(0 == module.closeDB());
     }
     munit_assert_size(module.m_sent.size(), ==, 2);
     munit_assert_int(module.m_sent[0].first, ==, bsx::npb::GLUE_PRIVATE_ACCEPT);
@@ -214,6 +237,14 @@ MunitResult test_accept_stamped_with_key_time(const MunitParameter params[], voi
     for (const int64_t timestamp : module.m_sent_timestamps) {
         munit_assert_int64(timestamp, ==, offer.m_accepted_at);
     }
+    bsx::npb::PrivateAccept private_accept;
+    munit_assert(0 == private_accept.from_bytes(module.m_sent[0].second.data(),
+                                                module.m_sent[0].second.size()));
+    munit_assert_int(private_accept.protocol_version, ==, request_version);
+    bsx::npb::BridgeAccept bridge_accept;
+    munit_assert(0 == bridge_accept.from_bytes(module.m_sent[1].second.data(),
+                                               module.m_sent[1].second.size()));
+    munit_assert_int(bridge_accept.protocol_version, ==, request_version);
     return MUNIT_OK;
 }
 
@@ -4317,9 +4348,11 @@ MunitResult test_bad_tx_reply_closes_db(const MunitParameter params[],
     return MUNIT_OK;
 }
 
-static bsx::SwapInfo endedSwap(unsigned char marker, int kind) NO_THREAD_SAFETY_ANALYSIS
+static bsx::SwapInfo endedSwap(unsigned char marker, int kind,
+                               int protocol_version = 0) NO_THREAD_SAFETY_ANALYSIS
 {
     bsx::SwapInfo swap_info;
+    swap_info.m_protocol_version = protocol_version;
     swap_info.m_swap_id.assign(28, marker);
     swap_info.m_offer_id.assign(28, marker ^ 0xff);
     swap_info.m_state = bsx::SwapStates::ACCEPTED;
@@ -4382,7 +4415,7 @@ static void ackSwap(const std::vector<unsigned char> &swap_id) NO_THREAD_SAFETY_
 MunitResult test_swap_ended_reported_until_acked(const MunitParameter params[],
                                                  void *data) NO_THREAD_SAFETY_ANALYSIS
 {
-    auto bridged = endedSwap(0x71, bsx::OfferKinds::BRIDGED);
+    auto bridged = endedSwap(0x71, bsx::OfferKinds::BRIDGED, MBSX_PROTOCOL_VERSION - 1);
     auto priv = endedSwap(0x72, bsx::OfferKinds::PRIVATE);
     auto running = endedSwap(0x73, bsx::OfferKinds::BRIDGED);
 
@@ -4404,6 +4437,10 @@ MunitResult test_swap_ended_reported_until_acked(const MunitParameter params[],
     munit_assert_int(module.sendSwapEnded(priv_actions[0]), ==, bsx::ReturnTypes::REMOVE);
     munit_assert_size(module.m_sent.size(), ==, 1);
     munit_assert_int(module.m_sent[0].first, ==, bsx::npb::GLUE_SWAP_ENDED);
+    bsx::npb::SwapEnded sent_priv;
+    munit_assert(
+        0 == sent_priv.from_bytes(module.m_sent[0].second.data(), module.m_sent[0].second.size()));
+    munit_assert_int(sent_priv.protocol_version, ==, module.connectionProtocolVersion());
     ackSwap(priv.m_swap_id);
 
     module.m_fail_sends = true;
@@ -4420,7 +4457,7 @@ MunitResult test_swap_ended_reported_until_acked(const MunitParameter params[],
                  sent.from_bytes(module.m_sent[0].second.data(), module.m_sent[0].second.size()));
     munit_assert(sent.swap_id == bridged.m_swap_id);
     munit_assert_int(sent.state, ==, bsx::SwapStates::COMPLETED);
-    munit_assert_int(sent.protocol_version, >=, MBSX_MIN_PROTOCOL_VERSION);
+    munit_assert_int(sent.protocol_version, ==, MBSX_PROTOCOL_VERSION - 1);
 
     auto resends = endedResends(later);
     munit_assert_size(resends.size(), ==, 1);

@@ -161,6 +161,7 @@ enum RejectCodes {
     BRIDGED_BID_FAILED = 12,
     REGION_RESTRICTED = 13,
     ADDRESS_RESTRICTED = 14,
+    PROTOCOL_VERSION = 15,
 };
 const char *to_str(int reject_code);
 } // namespace RejectCodes

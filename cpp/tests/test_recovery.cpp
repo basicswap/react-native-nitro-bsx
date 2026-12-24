@@ -157,15 +157,16 @@ static std::vector<unsigned char> acceptPayload(const bsx::OfferData &offer,
 }
 
 // No module thread runs, so nothing contends for the private locks
-static Accepted acceptedSwap(bsx::BSXModule &m) NO_THREAD_SAFETY_ANALYSIS;
+static Accepted acceptedSwap(bsx::BSXModule &m, int request_version = MBSX_PROTOCOL_VERSION,
+                             int offer_version = MBSX_PROTOCOL_VERSION) NO_THREAD_SAFETY_ANALYSIS;
 
-static Accepted acceptedSwap(bsx::BSXModule &m)
+static Accepted acceptedSwap(bsx::BSXModule &m, int request_version, int offer_version)
 {
     Accepted s;
     const int64_t now = m.getTime();
     s.request_at = now - 60;
     bsx::npb::SwapRequest sr;
-    sr.protocol_version = MBSX_PROTOCOL_VERSION;
+    sr.protocol_version = request_version;
     sr.coin_type_from = LTC;
     sr.coin_type_to = BTC;
     sr.amount_from = 100000100;
@@ -188,7 +189,8 @@ static Accepted acceptedSwap(bsx::BSXModule &m)
         BSX_SCOPED_LOCK lock(m.m_mtx_db);
         munit_assert_int(0, ==, m.openDB());
         bsx::db::SwapRequestData data;
-        data.m_protocol_version = sr.protocol_version;
+        // Lets this app take an offer at offer_version, as one before version pinning would
+        data.m_protocol_version = offer_version;
         data.m_created_at = s.request_at;
         data.m_request_id = s.request_id.data();
         data.m_state = bsx::SwapRequestStates::SENT;
@@ -200,7 +202,7 @@ static Accepted acceptedSwap(bsx::BSXModule &m)
     }
 
     bsx::npb::PrivateOffer offer;
-    offer.protocol_version = MBSX_PROTOCOL_VERSION;
+    offer.protocol_version = offer_version;
     offer.swap_request_id = s.request_id;
     offer.coin_type_from = LTC;
     offer.coin_type_to = BTC;
@@ -434,6 +436,49 @@ MunitResult test_recovery_rebuilds_the_accepted_offer(const MunitParameter param
 
     app.finalise();
     restored.finalise();
+    return MUNIT_OK;
+}
+
+MunitResult test_recovery_rebuilds_an_offer_at_another_version(const MunitParameter params[],
+                                                               void *data) NO_THREAD_SAFETY_ANALYSIS
+{
+    bsx::BSXModule app, restored;
+    start(app, "app", 0x5a);
+    const Accepted s = acceptedSwap(app, MBSX_PROTOCOL_VERSION, MBSX_PROTOCOL_VERSION - 1);
+
+    start(restored, "restored", 0x5a);
+    saveRecoveredDeposit(restored, std::vector<unsigned char>(20, 0xd1), s.input_script);
+    munit_assert_int(0, ==, deliver(restored, recoveryEntry(s)));
+    munit_assert_int(0, ==, restored.checkActions(restored.getTime()));
+    electrumTxReply(restored, inputFetch(restored, s), s.input_tx);
+    munit_assert_int(0, ==, restored.checkActions(restored.getTime() + 10));
+    munit_assert_size(queuedRecoveries(restored), ==, 0);
+    assertRebuilt(restored, s);
+
+    BSX_SCOPED_LOCK lock(restored.m_mtx_db);
+    munit_assert_int(0, ==, restored.openDB());
+    std::vector<bsx::SwapRequestInfo> requests;
+    munit_assert_int(0, ==, restored.getSwapRequestList(requests, &s.request_id));
+    munit_assert_size(requests.size(), ==, 1);
+    munit_assert_int(requests[0].m_protocol_version, ==, MBSX_PROTOCOL_VERSION);
+    munit_assert_int(0, ==, restored.closeDB());
+    return MUNIT_OK;
+}
+
+MunitResult test_recovery_refuses_a_request_below_the_minimum_version(const MunitParameter params[],
+                                                                      void *data)
+{
+    bsx::BSXModule app, restored;
+    start(app, "app", 0x5a);
+    const Accepted s =
+        acceptedSwap(app, MBSX_MIN_PROTOCOL_VERSION - 1, MBSX_MIN_PROTOCOL_VERSION - 1);
+
+    start(restored, "restored", 0x5a);
+    munit_assert_int(0, ==, deliver(restored, recoveryEntry(s)));
+    munit_assert_size(queuedRecoveries(restored), ==, 1);
+    munit_assert_int(0, ==, restored.checkActions(restored.getTime()));
+    munit_assert_size(queuedRecoveries(restored), ==, 0);
+    munit_assert_size(requestCount(restored, s.request_id), ==, 0);
     return MUNIT_OK;
 }
 
@@ -1448,6 +1493,11 @@ static MunitTest tests[] = {
      test_recovered_pay_in_below_the_anchor_is_counted, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_recovery_rebuilds_the_accepted_offer", test_recovery_rebuilds_the_accepted_offer,
      NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"test_recovery_rebuilds_an_offer_at_another_version",
+     test_recovery_rebuilds_an_offer_at_another_version, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"test_recovery_refuses_a_request_below_the_minimum_version",
+     test_recovery_refuses_a_request_below_the_minimum_version, NULL, NULL, MUNIT_TEST_OPTION_NONE,
+     NULL},
     {(char *)"test_recovery_refuses_what_the_app_never_sent",
      test_recovery_refuses_what_the_app_never_sent, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_recovery_height_search", test_recovery_height_search, NULL, NULL,

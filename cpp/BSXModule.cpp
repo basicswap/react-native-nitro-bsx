@@ -4514,6 +4514,13 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
         closeDB();
         return 4;
     }
+    if (!replay && swap_offer.protocol_version != request.m_protocol_version) {
+        LOGE("processSwapSetup version %d differs from request %s's %d",
+             swap_offer.protocol_version, hex_str(swap_offer.swap_request_id).c_str(),
+             request.m_protocol_version);
+        closeDB();
+        return 4;
+    }
     {
         // One swap per accept: a second would spend the same utxos again.
         const int has_swap = requestHasSwap(request.m_request_id);
@@ -4575,7 +4582,7 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
     }
 
     SwapInfo swap_info;
-    swap_info.m_protocol_version = swap_offer.protocol_version;
+    swap_info.m_protocol_version = request.m_protocol_version;
     swap_info.m_swap_id = msg_id;
     swap_info.m_request_id = swap_offer.swap_request_id;
     swap_info.m_offer_id = offer.m_offer_id;
@@ -5207,6 +5214,7 @@ int BSXModule::processSwapLockSigs(const std::vector<unsigned char> &msg_id,
 
 template <typename T> static void readOfferTerms(OfferData &offer_data, const T &msg)
 {
+    offer_data.m_protocol_version = msg.protocol_version;
     offer_data.m_request_id = msg.swap_request_id;
     offer_data.m_coin_from = msg.coin_type_from;
     offer_data.m_coin_to = msg.coin_type_to;
@@ -5473,6 +5481,11 @@ int BSXModule::checkAndSaveOffer(OfferData &offer_data, int64_t now, bool recove
     if (request.m_expire_at <= now) {
         LOGE("processOffer request %s expired at %" PRId64, request_hex.c_str(),
              request.m_expire_at);
+        return 4;
+    }
+    if (!recovering && offer_data.m_protocol_version != request.m_protocol_version) {
+        LOGE("processOffer offer version %d differs from request %s's %d",
+             offer_data.m_protocol_version, request_hex.c_str(), request.m_protocol_version);
         return 4;
     }
 
@@ -6660,15 +6673,21 @@ static void fillAccept(T &accept, const OfferData &offer, int protocol_version)
 
 int BSXModule::sendAccept(const OfferData &offer, std::vector<unsigned char> *smsg_id)
 {
+    db::SwapRequestData request;
+    std::vector<std::string> request_fields = {"protocol_version"};
+    if (0 != loadSwapRequest(request, offer.m_request_id, &request_fields)) {
+        LOGE("sendAccept: loadSwapRequest failed.");
+        return 1;
+    }
     // Stamped with the swap keys' time, so a restore can find the keys from what the glue kept
     if (offer.m_kind == OfferKinds::PRIVATE) {
         npb::PrivateAccept accept;
-        fillAccept(accept, offer, connectionProtocolVersion());
+        fillAccept(accept, offer, request.m_protocol_version);
         accept.private_offer_id = offer.m_offer_id;
         return sendMessage(accept, smsg_id, offer.m_accepted_at);
     }
     npb::BridgeAccept accept;
-    fillAccept(accept, offer, connectionProtocolVersion());
+    fillAccept(accept, offer, request.m_protocol_version);
     accept.bridged_offer_id = offer.m_offer_id;
     return sendMessage(accept, smsg_id, offer.m_accepted_at);
 }
@@ -6899,10 +6918,14 @@ int BSXModule::acceptOffer(nlohmann::json &ai, const std::vector<unsigned char> 
     {
         // Held across the send: processAck matches the ack to the row logged here
         BSX_SCOPED_LOCK2(m_mtx_swap_state, m_mtx_db);
-        if (0 != sendAccept(offer, &smsg_id)) {
+        if (0 != openDB()) {
             LOGW("acceptOffer: accept not sent.");
-        } else if (0 == openDB()) {
-            logSentMessage(offer_id, acceptType(offer), smsg_id);
+        } else {
+            if (0 != sendAccept(offer, &smsg_id)) {
+                LOGW("acceptOffer: accept not sent.");
+            } else {
+                logSentMessage(offer_id, acceptType(offer), smsg_id);
+            }
             closeDB();
         }
     }
@@ -18559,7 +18582,8 @@ int BSXModule::sendSwapEnded(Action &action)
     }
 
     npb::SwapEnded msg;
-    msg.protocol_version = connectionProtocolVersion();
+    msg.protocol_version = swap_info.m_protocol_version > 0 ? swap_info.m_protocol_version
+                                                            : connectionProtocolVersion();
     msg.swap_id = swap_id;
     msg.state = swap_info.m_state;
     std::vector<unsigned char> smsg_id;
@@ -20306,6 +20330,12 @@ int BSXModule::recoverSwap(Action &action)
     npb::SwapRequest &sr = recovered.m_request;
     OfferData &accepted = recovered.m_accepted;
     const std::string request_hex = hex_str(recovered.m_request_id);
+    if (sr.protocol_version < MBSX_MIN_PROTOCOL_VERSION ||
+        sr.protocol_version > MBSX_PROTOCOL_VERSION) {
+        LOGE("recoverSwap: request %s's version %d is outside %d to %d", request_hex.c_str(),
+             sr.protocol_version, MBSX_MIN_PROTOCOL_VERSION, MBSX_PROTOCOL_VERSION);
+        return ReturnTypes::REMOVE;
+    }
     const bool leads = recovered.m_offer.m_coin_from == sr.coin_type_from;
 
     // Unlocked, as recordAccept derives them: the day key count is found from pubkey_a

@@ -209,6 +209,7 @@ class OfferData {
     std::vector<unsigned char> m_core_token_fees; // npb packCoreTokenFees, display only
     std::vector<unsigned char> m_provider_key;    // its signature checked; empty for the glue's own
     std::string m_provider_label;                 // as the offer came, not stored
+    int m_protocol_version{0};                    // as the offer came, not stored
     bool m_provider_label_changed{false};         // from the key's known label when it came
 };
 
