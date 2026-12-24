@@ -639,12 +639,22 @@ int AccountWallet::checkTip()
     if (0 != m_db->loadWalletOutputs(outputs, coinType())) {
         return 1;
     }
+    const int anchor = m_ci->anchorHeight();
     for (const auto &output : outputs) {
         if (output.m_state != WalletOutputStates::CONFIRMED || output.m_block_hash.size() != 32) {
             continue;
         }
         BlockIndex *block = m_ci->getBestChainBlockIndex(uint256(output.m_block_hash.data(), 32));
         if (block && block->m_height == output.m_block_height) {
+            continue;
+        }
+        // Only a different block at its height is a reorg, not a missing header
+        BlockIndex *held = m_ci->getBlockIndexAtHeight(output.m_block_height);
+        if (!held || !held->m_pblock_hash) {
+            if (output.m_block_height < anchor &&
+                m_ci->lowerAnchorHeight(output.m_block_height) <= output.m_block_height) {
+                wantProof(output.m_txid, output.m_block_height);
+            }
             continue;
         }
         LOGI("%s wallet: tx %s is no longer in block %d", m_ci->coinTicker(),
