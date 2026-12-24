@@ -3648,8 +3648,10 @@ int BSXModule::getSwapFundingOutputs(nlohmann::json &j, int coin_type, int coin_
     // A placeholder: the lock script needs the counterparty's key
     std::string lock_address;
     std::vector<unsigned char> lock_dest;
-    if (0 != ci_from->getScriptDest(lock_dest, {}) ||
-        0 != ci_from->getAddressForScript(lock_address, lock_dest)) {
+    // A view-key coin is paid in to a deposit address, so it gets the quote and no outputs
+    const bool view_key = ci_from->viewKeyChain();
+    if (!view_key && (0 != ci_from->getScriptDest(lock_dest, {}) ||
+                      0 != ci_from->getAddressForScript(lock_address, lock_dest))) {
         j["error"] = "Could not encode a lock address";
         return 1;
     }
@@ -3661,12 +3663,14 @@ int BSXModule::getSwapFundingOutputs(nlohmann::json &j, int coin_type, int coin_
         j["min_amount"] = formatAmount(coin_type, minimum);
         return 1;
     }
-    nlohmann::json outputs = nlohmann::json::array();
-    outputs.push_back({{"address", lock_address}, {"value", amount}});
-    for (const auto &fee_output : fee_outputs) {
-        outputs.push_back({{"address", fee_output.m_address}, {"value", fee_output.m_value}});
+    if (!view_key) {
+        nlohmann::json outputs = nlohmann::json::array();
+        outputs.push_back({{"address", lock_address}, {"value", amount}});
+        for (const auto &fee_output : fee_outputs) {
+            outputs.push_back({{"address", fee_output.m_address}, {"value", fee_output.m_value}});
+        }
+        j["outputs"] = std::move(outputs);
     }
-    j["outputs"] = std::move(outputs);
     // Reported so a host can refuse before leasing coins; checkFeeCap is the gate
     j["total_fee_bps"] = total_bps;
     j["max_fee_bps"] = m_settings.m_max_fee_bps;
