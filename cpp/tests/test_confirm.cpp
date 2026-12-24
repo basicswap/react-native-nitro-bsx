@@ -4441,6 +4441,9 @@ MunitResult test_swap_ended_reported_until_acked(const MunitParameter params[],
     munit_assert(
         0 == sent_priv.from_bytes(module.m_sent[0].second.data(), module.m_sent[0].second.size()));
     munit_assert_int(sent_priv.protocol_version, ==, module.connectionProtocolVersion());
+    const auto unacked = endedResends(later);
+    munit_assert_size(unacked.size(), ==, 1);
+    munit_assert(unacked[0] == priv.m_swap_id);
     ackSwap(priv.m_swap_id);
 
     module.m_fail_sends = true;

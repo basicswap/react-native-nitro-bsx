@@ -1296,9 +1296,7 @@ int BSXDB::getSwapIdsForEndedResend(std::vector<std::vector<unsigned char>> &swa
     }
     // No COALESCE on the last send: a swap never sent one stays unsent
     std::string sql_query = "SELECT swap_id FROM swapinfo WHERE state IN (" + ended_states + ")";
-    sql_query += " AND EXISTS (SELECT 1 FROM offers"
-                 "  WHERE offers.offer_id = swapinfo.offer_id AND offers.kind = @bridged)"
-                 " AND (SELECT MAX(created_at) FROM eventlog"
+    sql_query += " AND (SELECT MAX(created_at) FROM eventlog"
                  "  WHERE eventlog.swap_id = swapinfo.swap_id"
                  "  AND event_type = @event_type"
                  "  AND event_sub_type = @event_sub_type"
@@ -1319,7 +1317,6 @@ int BSXDB::getSwapIdsForEndedResend(std::vector<std::vector<unsigned char>> &swa
         LOGE("Failed to prepare statement: %s", sqlite3_errmsg(m_db));
         return 1;
     }
-    bindInt(stmt, "@bridged", OfferKinds::BRIDGED);
     bindInt(stmt, "@event_type", EventLogTypes::SENT_MESSAGE);
     bindInt(stmt, "@event_sub_type", npb::MessageTypes::GLUE_SWAP_ENDED);
     bindInt64(stmt, "@cutoff_time", cutoff_time);
