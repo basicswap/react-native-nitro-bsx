@@ -279,7 +279,7 @@ class BSXSettings {
     bool m_expire_data{true};
     int64_t m_expire_data_after{7 * 86400};
 
-    int m_swap_request_valid_seconds{10 * 60};
+    int m_swap_request_valid_seconds{15 * 60};
     int m_max_offer_valid_seconds{24 * 60 * 60};
     int m_lock_tx_a_timeout{20 * 60};
     int m_lock_tx_a_long_timeout{12 * 60 * 60};

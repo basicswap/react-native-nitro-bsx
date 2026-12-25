@@ -589,6 +589,17 @@ int BSXModule::initialiseModule(bool start_thread)
                 m_settings.m_resend_msg_seconds = resend_msg_seconds;
                 LOGD("Resend message seconds setting: %d", m_settings.m_resend_msg_seconds);
             }
+            if (j.contains("swap_request_valid_seconds")) {
+                int swap_request_valid_seconds = j["swap_request_valid_seconds"].get<int>();
+                if (swap_request_valid_seconds < 1) {
+                    LOGE("BSXModule::initialise: Invalid swap_request_valid_seconds %d",
+                         swap_request_valid_seconds);
+                    return 1;
+                }
+                m_settings.m_swap_request_valid_seconds = swap_request_valid_seconds;
+                LOGD("Swap request valid seconds setting: %d",
+                     m_settings.m_swap_request_valid_seconds);
+            }
             if (j.contains("retry_submit_delay")) {
                 int retry_submit_delay = j["retry_submit_delay"].get<int>();
                 if (retry_submit_delay < 1) {
