@@ -603,9 +603,13 @@ int BSXDB::getExpiredIds(std::vector<RequestId> &request_ids,
 
     // Only unaccepted offers: a swap at RECEIVING_ACC or beyond is acting on an
     // acceptance and runs to an ending of its own, as in basicswap.
+    // An unsigned swap cannot outlive its request, whose coins are freed at its expiry.
     const char *sql_swaps = "SELECT swap_id FROM swapinfo"
-                            " WHERE expire_at > 0 AND expire_at <= @now"
-                            " AND state IN (@state_receiving, @state_received)"
+                            " WHERE state IN (@state_receiving, @state_received)"
+                            " AND ((expire_at > 0 AND expire_at <= @now)"
+                            "  OR EXISTS (SELECT 1 FROM swaprequests r"
+                            "   WHERE r.swap_request_id = swapinfo.request_id"
+                            "   AND r.expire_at > 0 AND r.expire_at <= @now))"
                             " AND NOT EXISTS (SELECT 1 FROM actions a"
                             "  WHERE a.linked_id = swapinfo.request_id"
                             "  AND a.action_type = @recover_swap);";

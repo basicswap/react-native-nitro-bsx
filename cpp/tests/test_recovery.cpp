@@ -1472,9 +1472,89 @@ MunitResult test_a_queued_recovery_holds_off_expiry(const MunitParameter params[
     return MUNIT_OK;
 }
 
+MunitResult test_an_unsigned_swap_ends_with_its_request(const MunitParameter params[],
+                                                        void *data) NO_THREAD_SAFETY_ANALYSIS
+{
+    bsx::BSXModule m;
+    start(m, "unsigned", 0x5d);
+    const int64_t now = m.getTime();
+    auto save = [&](unsigned char id, int swap_state) {
+        const bsx::RequestId request_id(28, id);
+        BSX_SCOPED_LOCK lock(m.m_mtx_db);
+        munit_assert_int(0, ==, m.openDB());
+        std::vector<unsigned char> stored_id(request_id);
+        bsx::db::SwapRequestData request;
+        request.m_protocol_version = MBSX_PROTOCOL_VERSION;
+        request.m_created_at = now - 600;
+        request.m_request_id = stored_id.data();
+        request.m_state = bsx::SwapRequestStates::ACCEPT_SENT;
+        bsx::npb::SwapRequest sr;
+        sr.coin_type_from = LTC;
+        sr.coin_type_to = BTC;
+        sr.expire_at = now;
+        int64_t rowid;
+        munit_assert_int(0, ==, m.saveSwapRequest(rowid, request, sr, {}));
+        bsx::SwapInfo swap_info;
+        swap_info.m_swap_id.assign(28, id + 1);
+        swap_info.m_request_id = request_id;
+        swap_info.m_coin_from = LTC;
+        swap_info.m_coin_to = BTC;
+        swap_info.m_initiating = true;
+        swap_info.m_state = swap_state;
+        swap_info.m_expire_at = now + 1200;
+        munit_assert_int(0, ==, m.saveSwapInfo(rowid, swap_info));
+        munit_assert_int(0, ==, m.closeDB());
+        return swap_info.m_swap_id;
+    };
+    auto states = [&](unsigned char id) {
+        BSX_SCOPED_LOCK lock(m.m_mtx_db);
+        munit_assert_int(0, ==, m.openDB());
+        const bsx::RequestId request_id(28, id);
+        std::vector<bsx::SwapRequestInfo> requests;
+        munit_assert_int(0, ==, m.getSwapRequestList(requests, &request_id));
+        munit_assert_size(requests.size(), ==, 1);
+        bsx::SwapInfo swap_info;
+        std::vector<std::string> fields = {"state"};
+        munit_assert_int(
+            0, ==, m.loadSwapInfo(swap_info, std::vector<unsigned char>(28, id + 1), &fields));
+        munit_assert_int(0, ==, m.closeDB());
+        return std::pair{requests[0].m_state, swap_info.m_state};
+    };
+    auto reported_expiry = [&](const std::vector<unsigned char> &swap_id) {
+        nlohmann::json si;
+        munit_assert_int(0, ==, m.getSwapInfo(si, swap_id));
+        return si["expire_at"].get<std::string>();
+    };
+    const auto unsigned_swap = save(0x71, bsx::SwapStates::RECEIVED);
+    const auto awaiting = save(0x73, bsx::SwapStates::AWAITING_LOCK_SIGS);
+    munit_assert(reported_expiry(unsigned_swap) == bsx::unix_to_iso(now));
+    munit_assert(reported_expiry(awaiting) == bsx::unix_to_iso(now + 1200));
+
+    expireAt(m, now - 1);
+    munit_assert_int(states(0x71).first, ==, bsx::SwapRequestStates::ACCEPT_SENT);
+    munit_assert_int(states(0x71).second, ==, bsx::SwapStates::RECEIVED);
+
+    expireAt(m, now);
+    munit_assert_int(states(0x71).first, ==, bsx::SwapRequestStates::EXPIRED);
+    munit_assert_int(states(0x71).second, ==, bsx::SwapStates::EXPIRED);
+    munit_assert_int(states(0x73).first, ==, bsx::SwapRequestStates::ACCEPT_SENT);
+    munit_assert_int(states(0x73).second, ==, bsx::SwapStates::AWAITING_LOCK_SIGS);
+
+    expireAt(m, now + 1199);
+    munit_assert_int(states(0x73).second, ==, bsx::SwapStates::AWAITING_LOCK_SIGS);
+    expireAt(m, now + 1200);
+    munit_assert_int(states(0x73).first, ==, bsx::SwapRequestStates::ACCEPT_SENT);
+    munit_assert_int(states(0x73).second, ==, bsx::SwapStates::TIMEDOUT);
+
+    m.finalise();
+    return MUNIT_OK;
+}
+
 static MunitTest tests[] = {
     {(char *)"test_a_queued_recovery_holds_off_expiry", test_a_queued_recovery_holds_off_expiry,
      NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"test_an_unsigned_swap_ends_with_its_request",
+     test_an_unsigned_swap_ends_with_its_request, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_a_pending_recovery_keeps_the_app_active",
      test_a_pending_recovery_keeps_the_app_active, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_recovery_asks_after_a_restore", test_recovery_asks_after_a_restore, NULL, NULL,

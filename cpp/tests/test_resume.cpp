@@ -298,7 +298,7 @@ static std::shared_ptr<bsx::ElectrumClient> syncLtcChain(const char *port, int i
 }
 
 static int saveRequest(const bsx::RequestId &request_id, int state, int coin_from = bsx::Coins::LTC,
-                       int coin_to = bsx::Coins::BTC)
+                       int coin_to = bsx::Coins::BTC, int64_t valid_for = 3600)
 {
     std::vector<unsigned char> smsg_id(request_id);
     bsx::db::SwapRequestData data;
@@ -307,7 +307,7 @@ static int saveRequest(const bsx::RequestId &request_id, int state, int coin_fro
     data.m_state = state;
     data.m_request_id = smsg_id.data();
     bsx::npb::SwapRequest sr;
-    sr.expire_at = module.getTime() + 3600;
+    sr.expire_at = module.getTime() + valid_for;
     sr.coin_type_from = coin_from;
     sr.coin_type_to = coin_to;
     sr.amount_from = 100000100;
@@ -683,6 +683,36 @@ MunitResult test_accepted_offer(const MunitParameter params[], void *data)
     munit_assert(0 != module.signSwapSetup(ai, matching));
     munit_assert(ai["error"] == "The offer failed verification");
     munit_assert_int(swap_state(matching), ==, bsx::SwapStates::RECEIVED);
+
+    // A request past its expiry whose state has not caught up, under a swap with time left
+    const bsx::RequestId request_x(28, 0xae);
+    const std::vector<unsigned char> offer_x(28, 0xbe), late(28, 0xce);
+    {
+        BSX_SCOPED_LOCK lock(module.m_mtx_db);
+        munit_assert(0 == module.openDB());
+        munit_assert(0 == saveRequest(request_x, bsx::SwapRequestStates::ACCEPT_SENT,
+                                      bsx::Coins::LTC, bsx::Coins::BTC, /* valid_for */ 0));
+        bsx::OfferData row = private_offer;
+        row.m_offer_id = offer_x;
+        row.m_request_id = request_x;
+        row.m_expire_at = now + 3600;
+        munit_assert(0 == module.saveOffer(row));
+        munit_assert(0 == module.setOfferChosen(offer_x, true));
+        bsx::SwapInfo swap_info = private_swap;
+        swap_info.m_swap_id = late;
+        swap_info.m_request_id = request_x;
+        swap_info.m_offer_id = offer_x;
+        swap_info.m_initiating = true;
+        swap_info.m_state = bsx::SwapStates::RECEIVED;
+        swap_info.m_expire_at = now + 3600;
+        int64_t rowid;
+        munit_assert(0 == module.saveSwapInfo(rowid, swap_info));
+        munit_assert(0 == module.closeDB());
+    }
+    ai.clear();
+    munit_assert(0 != module.signSwapSetup(ai, late));
+    munit_assert(ai["error"] == "The offer has expired");
+    munit_assert_int(swap_state(late), ==, bsx::SwapStates::RECEIVED);
 
     // An accept released since the setup arrived holds nothing to sign against
     {

@@ -4603,7 +4603,7 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
     swap_info.m_script_to = swap_request_data.m_script_to;
     swap_info.m_fee_rate_from = swap_offer.fee_rate_from;
     swap_info.m_fee_rate_to = swap_offer.fee_rate_to;
-    swap_info.m_expire_at = std::min<int64_t>(swap_offer.expire_at, request.m_expire_at);
+    swap_info.m_expire_at = swap_offer.expire_at;
     swap_info.m_lock_type = swap_offer.lock_type;
     swap_info.m_lock_time_1 = swap_offer.lock_time_1;
     swap_info.m_lock_time_2 = swap_offer.lock_time_2;
@@ -5619,7 +5619,7 @@ int BSXModule::checkAndSaveOffer(OfferData &offer_data, int64_t now, bool recove
         return 4;
     }
 
-    // Nothing downstream outlives the request, so neither does its offer.
+    // Nothing unsigned outlives the request, so neither does its offer.
     offer_data.m_expire_at = std::min(offer_data.m_expire_at, request.m_expire_at);
     offer_data.m_received_at = now;
 
@@ -6301,6 +6301,7 @@ int BSXModule::signSwapSetup(nlohmann::json &ai, const std::vector<unsigned char
     int rv{0};
     std::string str_error;
     SwapInfo swap_info;
+    int64_t sign_by{0};
     std::shared_ptr<CoinInterface> ci_from, ci_to;
     {
         BSX_SCOPED_LOCK2(m_mtx_swap_state, m_mtx_db);
@@ -6343,6 +6344,21 @@ int BSXModule::signSwapSetup(nlohmann::json &ai, const std::vector<unsigned char
             logEvent(swap_id, EventLogTypes::ERROR, log_message,
                      npb::MessageTypes::GLUE_SWAP_SETUP);
             ai["error"] = "The swap does not match the accepted offer";
+            closeDB();
+            return 1;
+        }
+
+        // Unsigned, the swap ends with its request
+        db::SwapRequestData request;
+        std::vector<std::string> request_fields = {"expire_at"};
+        if (0 != loadSwapRequest(request, swap_info.m_request_id, &request_fields)) {
+            LOGE("loadSwapRequest failed.");
+            closeDB();
+            return 1;
+        }
+        sign_by = std::min<int64_t>(swap_info.m_expire_at, request.m_expire_at);
+        if (request.m_expire_at <= (replay ? replay->m_at : getTime())) {
+            ai["error"] = "The offer has expired";
             closeDB();
             return 1;
         }
@@ -6515,8 +6531,7 @@ int BSXModule::signSwapSetup(nlohmann::json &ai, const std::vector<unsigned char
         str_error = e.what();
         if (sign_later) {
             // Left in RECEIVED, so sendSwapSign or the recovery asks again
-            waitingForHostSignature(swap_info.m_swap_id, swap_info.m_expire_at - getTime(),
-                                    str_error);
+            waitingForHostSignature(swap_info.m_swap_id, sign_by - getTime(), str_error);
             ai["error"] = str_error;
         } else {
             setSwapError(swap_info, "", str_error);
@@ -7648,8 +7663,17 @@ int BSXModule::getSwapInfo(nlohmann::json &si, const std::vector<unsigned char> 
     if (have_offer) {
         addProviderJson(si, offer.m_provider_key, offer.m_provider_label_changed);
     }
+    int64_t expire_at = swap_info.m_expire_at;
+    if (swap_info.m_state == SwapStates::RECEIVING || swap_info.m_state == SwapStates::RECEIVED) {
+        // Unsigned, the swap ends with its request
+        db::SwapRequestData request;
+        std::vector<std::string> request_fields = {"expire_at"};
+        if (0 == loadSwapRequest(request, swap_info.m_request_id, &request_fields)) {
+            expire_at = std::min<int64_t>(expire_at, request.m_expire_at);
+        }
+    }
     si["created_at"] = unix_to_iso(swap_info.m_created_at);
-    si["expire_at"] = unix_to_iso(swap_info.m_expire_at);
+    si["expire_at"] = unix_to_iso(expire_at);
     si["state"] = SwapStates::to_str(swap_info.m_state);
     si["coin_from"] = Coins::to_str(swap_info.m_coin_from);
     si["coin_to"] = Coins::to_str(swap_info.m_coin_to);
