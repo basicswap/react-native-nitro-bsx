@@ -533,7 +533,7 @@ def test_the_engine_wallet_agrees_with_wallet2(tmp_path, chain):
     assert engine.walletHistory(wallet) == history
     engine.close()
 
-    # As a db from before block times were kept: the wallet scans again for them
+    # As a db from before block times were kept: each comes from its output's block
     db = sqlite3.connect(config["db_path"])
     db.execute("UPDATE wallet_outputs SET block_time = 0")
     db.commit()

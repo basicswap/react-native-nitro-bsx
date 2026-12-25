@@ -108,6 +108,9 @@ class Scanner {
     std::vector<ScannedOutput> outputs(int64_t watch_id) const;
     // Outputs a restarted scan found before the height its watch resumes at
     void restoreOutputs(const std::vector<ScannedOutput> &outputs);
+    // Heights of restored outputs saved without their block's time
+    std::set<uint64_t> untimedHeights() const;
+    void setBlockTime(uint64_t height, uint64_t time);
     // Another block met at the anchor's height drops the restored outputs, rescanning from_height
     bool anchorRestored(int64_t watch_id, const RestoreAnchor &anchor, uint64_t from_height);
     // A block at or above below_height - 1 that the watch's outputs below below_height are under

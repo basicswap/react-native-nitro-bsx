@@ -29,6 +29,7 @@ class Chain : public ViewKeyChain {
     static constexpr size_t MAX_LOCK_SWEEP_INPUTS = 16;
     // wallet2's get_outs chunk
     static constexpr size_t OUTS_CHUNK = 1000;
+    static constexpr size_t BLOCK_TIMES_IN_FLIGHT = 8;
 
     Chain(const Interface &ci, std::vector<std::shared_ptr<DaemonClient>> daemons);
     const std::vector<std::shared_ptr<DaemonClient>> &daemons() const { return m_daemons; }
@@ -162,7 +163,8 @@ class Chain : public ViewKeyChain {
         SPENT,
         PROOF_TXS,
         PROOF_SPENT,
-        MATCH_TX
+        MATCH_TX,
+        BLOCK_TIME
     };
     struct Sweep {
         enum class Stages { DISTRIBUTION, OUTS, KEY_IMAGES };
@@ -250,6 +252,9 @@ class Chain : public ViewKeyChain {
     void onSearchBlock(int64_t id, Search &search, const DaemonResponse &response);
     void failSearch(Search &search, const std::string &error);
     void onSpentCheck(SpentCheck &check, const DaemonResponse &response);
+    // A restored output's block time comes from its block, which a pruned daemon still serves
+    void askBlockTimes(int64_t now);
+    void onBlockTime(uint64_t height, const DaemonResponse &response, int64_t now);
 
     const Interface &m_ci;
     std::vector<std::shared_ptr<DaemonClient>> m_daemons;
@@ -284,6 +289,8 @@ class Chain : public ViewKeyChain {
     std::map<int64_t, SpentCheck> m_spent_checks;
     std::map<int64_t, ProofCheck> m_proof_checks;
     std::map<int64_t, TxMatch> m_tx_matches;
+    std::set<uint64_t> m_block_times_asked;
+    int64_t m_block_times_at{0};
     std::map<std::pair<int, size_t>, std::pair<Jobs, int64_t>> m_jobs;
     std::deque<DaemonResponse> m_queued_responses;
 

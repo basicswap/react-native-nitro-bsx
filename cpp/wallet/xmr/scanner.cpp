@@ -72,6 +72,26 @@ void Scanner::restoreOutputs(const std::vector<ScannedOutput> &outputs)
     }
 }
 
+std::set<uint64_t> Scanner::untimedHeights() const
+{
+    std::set<uint64_t> heights;
+    for (const auto &o : m_outputs) {
+        if (o.m_block_time == 0) {
+            heights.insert(o.m_height);
+        }
+    }
+    return heights;
+}
+
+void Scanner::setBlockTime(uint64_t height, uint64_t time)
+{
+    for (auto &o : m_outputs) {
+        if (o.m_height == height && o.m_block_time == 0) {
+            o.m_block_time = time;
+        }
+    }
+}
+
 bool Scanner::anchorRestored(int64_t watch_id, const RestoreAnchor &anchor, uint64_t from_height)
 {
     const auto it = m_watches.find(watch_id);

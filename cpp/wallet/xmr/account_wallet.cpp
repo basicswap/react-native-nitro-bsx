@@ -41,13 +41,6 @@ int AccountWallet::load()
     for (auto &send : sends) {
         m_sent[send.m_txid] = std::move(send);
     }
-    // Outputs stored before block times were kept are scanned again from the start for them
-    if (std::any_of(m_outputs.begin(), m_outputs.end(),
-                    [](const XmrWalletOutput &o) { return o.m_block_time == 0; })) {
-        LOGI("%s wallet: scanning again from its start for its outputs' block times",
-             m_ci.coinTicker());
-        m_resume_height = m_start_height;
-    }
     m_loaded = true;
     return 0;
 }

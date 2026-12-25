@@ -1341,6 +1341,7 @@ void Chain::updateJobs(int64_t now)
             stepSearch(id, search);
         }
     }
+    askBlockTimes(now);
     const size_t needed = m_scanner.agreementsNeeded();
     for (auto &[id, check] : m_spent_checks) {
         if (check.m_result.m_state != ViewKeySearchStates::SEARCHING) {
@@ -1451,6 +1452,10 @@ bool Chain::handleJob(const DaemonResponse &response, int64_t now)
             check->second.m_result.m_state == ViewKeySearchStates::SEARCHING) {
             onSpentCheck(check->second, response);
         }
+        return true;
+    }
+    if (kind == Jobs::BLOCK_TIME) {
+        onBlockTime((uint64_t)id, response, now);
         return true;
     }
     const auto sweep = m_sweeps.find(id);
@@ -1804,6 +1809,41 @@ void Chain::onSearchBlock(int64_t id, Search &search, const DaemonResponse &resp
     }
     search.m_search.m_timestamps[block.miner_tx.inputs[0].height] = block.timestamp;
     stepSearch(id, search);
+}
+
+void Chain::askBlockTimes(int64_t now)
+{
+    if (now < m_block_times_at) {
+        return;
+    }
+    for (const uint64_t height : m_scanner.untimedHeights()) {
+        if (m_block_times_asked.size() >= BLOCK_TIMES_IN_FLIGHT) {
+            return;
+        }
+        if (!m_block_times_asked.count(height) && job(Jobs::BLOCK_TIME, (int64_t)height, m_daemon,
+                                                      m_daemons[m_daemon]->getBlock(0, height))) {
+            m_block_times_asked.insert(height);
+        }
+    }
+}
+
+void Chain::onBlockTime(uint64_t height, const DaemonResponse &response, int64_t now)
+{
+    m_block_times_asked.erase(height);
+    std::vector<unsigned char> blob;
+    Block block;
+    if (!response.m_error.empty() || !response.m_result.is_object() ||
+        !hexField(blob, response.m_result, "blob") || 0 != m_ci.parseBlock(block, blob) ||
+        block.miner_tx.inputs[0].height != height) {
+        LOGW("Chain: daemon %d gave no block %llu for its time: %s", response.m_client_id,
+             (unsigned long long)height,
+             response.m_error.empty() ? "served a block that doesn't verify"
+                                      : response.m_error.c_str());
+        m_daemon = (m_daemon + 1) % m_daemons.size();
+        m_block_times_at = now + m_info_retry_seconds;
+        return;
+    }
+    m_scanner.setBlockTime(height, block.timestamp);
 }
 
 void Chain::onSpentCheck(SpentCheck &check, const DaemonResponse &response)

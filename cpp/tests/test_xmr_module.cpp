@@ -4566,6 +4566,90 @@ MunitResult test_xmr_module_wallet(const MunitParameter params[], void *data)
     return MUNIT_OK;
 }
 
+MunitResult test_xmr_module_wallet_block_times(const MunitParameter params[], void *data)
+{
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet miner = testWallet(ci);
+    constexpr uint64_t base = 20000;
+    auto fake = std::make_shared<FakeChain>(ci, miner, base, 200000);
+    for (int i = 0; i < 12; ++i) {
+        fake->addBlock();
+    }
+    FakeDaemon daemon(fake);
+    const std::string dir = "/tmp/mbsx_unittests_xmr_wallet_block_times";
+    unsigned char seed[32], extkey[bsx::ExtKey::SERIALISED_SIZE];
+    munit_assert_int(0, ==, bsx::get_strong_random_bytes(seed, sizeof(seed)));
+    int64_t now = 1000;
+    const auto pump = [&](bsx::BSXModule &module, const std::function<bool()> &done) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (std::chrono::steady_clock::now() < deadline) {
+            pumpChain(module, now);
+            munit_assert_int(0, ==, checkXmrWallets(module, now));
+            if (done()) {
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return false;
+    };
+
+    bsx::BSXModule m;
+    initialiseXmrModule(m, dir, {daemon.m_server.url()}, {{"wallet", {{"type", "account"}}}});
+    bsx::ExtKey main_key(m);
+    munit_assert_int(0, ==, main_key.setSeed(seed, sizeof(seed)));
+    munit_assert_int(0, ==, main_key.encodeV(extkey));
+    munit_assert_int(0, ==, m.setMainExtkey(extkey));
+    tuneChain(m);
+    munit_assert_true(pump(m, [&] { return xmrStartHeight(m) >= 0; }));
+    nlohmann::json jr;
+    munit_assert_int(0, ==, m.getReceiveAddress(jr, bsx::Coins::XMR, false));
+    std::vector<unsigned char> dest;
+    munit_assert_int(0, ==, ci.getScriptForAddress(dest, jr["address"].get<std::string>()));
+    const uint64_t paid_height = fake->addBlock({sendTx({toDest(dest, 5000000000000)}, false)});
+    uint64_t tip = paid_height;
+    while (tip < paid_height + 2 * bsx::xmr::AccountWallet::RESCAN_DEPTH) {
+        tip = fake->addBlock();
+    }
+    munit_assert_true(pump(
+        m, [&] { return scannedHeight(m) == (int64_t)tip && xmrWalletOutputs(m).size() == 1; }));
+    // As stored before block times were kept
+    {
+        BSX_SCOPED_LOCK lock(m.m_mtx_db);
+        munit_assert_int(0, ==, m.openDB());
+        std::vector<bsx::XmrWalletOutput> outputs;
+        munit_assert_int(0, ==, m.loadXmrWalletOutputs(outputs, bsx::Coins::XMR));
+        outputs[0].m_block_time = 0;
+        munit_assert_int(0, ==, m.saveXmrWalletOutput(outputs[0]));
+        munit_assert_int(0, ==, m.closeDB());
+    }
+    m.finalise();
+
+    const size_t batches_before = fake->servedBatches().size();
+    bsx::BSXModule restarted;
+    restarted.setDataDir(dir);
+    restarted.setDataChainType(bsx::ChainParams::REGTEST);
+    restarted.m_bridge_enabled = false;
+    munit_assert_int(0, ==, restarted.setMainExtkey(extkey));
+    munit_assert_int(0, ==, restarted.initialise(/* start_thread */ false));
+    tuneChain(restarted);
+    const int64_t paid_time = (int64_t)testBlock(miner, paid_height, {}).timestamp;
+    munit_assert_true(pump(restarted, [&] {
+        const auto outputs = xmrWalletOutputs(restarted);
+        return scannedHeight(restarted) == (int64_t)tip && outputs.size() == 1 &&
+               outputs[0].m_block_time == paid_time;
+    }));
+    // From its block alone: the scan resumed above the output, where it had got to
+    const auto batches = fake->servedBatches();
+    munit_assert_size(batches.size(), >, batches_before);
+    for (size_t i = batches_before; i < batches.size(); ++i) {
+        munit_assert_uint64(batches[i].m_start, >, paid_height);
+    }
+    restarted.finalise();
+    std::filesystem::remove_all(dir);
+    return MUNIT_OK;
+}
+
 class XmrSendModule : public bsx::BSXModule {
   public:
     void notifyMessage(const char *type, const std::string &message) override
@@ -5102,6 +5186,8 @@ static MunitTest tests[] = {
     {(char *)"xmr_module_wallet_send", test_xmr_module_wallet_send, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_module_wallet", test_xmr_module_wallet, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"xmr_module_wallet_block_times", test_xmr_module_wallet_block_times, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_module_wallet_keys", test_xmr_module_wallet_keys, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_module_config", test_xmr_module_config, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
