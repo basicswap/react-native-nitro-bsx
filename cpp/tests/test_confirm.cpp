@@ -3563,6 +3563,12 @@ MunitResult test_lock_spend_is_publishing_once_sent(const MunitParameter params[
         return swapEvents(swap_id, bsx::EventLogTypes::TX_STATE_CHANGED).size();
     };
 
+    // No connected server takes it, so it never left the device
+    client->stop();
+    munit_assert(0 == module.checkActions(module.getTime()));
+    munit_assert_int(swapTxState(spend.m_txid), ==, bsx::TxStates::CREATED);
+    munit_assert(0 == client->start(module.getTime()));
+    module.m_time->m_offset += 35;
     munit_assert(0 == module.checkActions(module.getTime()));
     munit_assert(
         client->waitingForResponse(action_id, bsx::ElectrumMessageTypes::BROADCAST_TRANSACTION));
@@ -3574,6 +3580,7 @@ MunitResult test_lock_spend_is_publishing_once_sent(const MunitParameter params[
     munit_assert_size(publishing(), ==, 1);
     munit_assert_size(loadActions(swap_id).size(), ==, 1);
 
+    module.m_time->m_offset -= 35;
     client->stop();
     server.stop();
     return MUNIT_OK;
@@ -3636,6 +3643,17 @@ MunitResult test_lock_refund_is_publishing_once_sent(const MunitParameter params
         swap_info, {refundTx(swap_id, bsx::TxTypes::A_LOCK, 0x30, bsx::TxStates::CONFIRMED)},
         bsx::ActionTypes::SEND_LOCK_TXA_REFUND_TX);
 
+    // Nothing recorded with no connected server, and the resubmit waits quietly
+    client->stop();
+    const int64_t tried_from = module.getTime();
+    munit_assert(0 == module.checkActions(module.getTime()));
+    munit_assert_size(swapEvents(swap_id, bsx::EventLogTypes::TX_STATE_CHANGED).size(), ==, 0);
+    munit_assert_size(swapEvents(swap_id, bsx::EventLogTypes::RETRY_ACTION).size(), ==, 0);
+    const int64_t due = loadActions(swap_id)[0].m_trigger_at;
+    munit_assert_int64(due, >=, tried_from + module.m_settings.m_retry_submit_delay);
+    munit_assert_int64(due, <=, module.getTime() + module.m_settings.m_retry_submit_delay);
+    munit_assert(0 == client->start(module.getTime()));
+    module.m_time->m_offset += module.m_settings.m_retry_submit_delay;
     munit_assert(0 == module.checkActions(module.getTime()));
     munit_assert(
         client->waitingForResponse(action_id, bsx::ElectrumMessageTypes::BROADCAST_TRANSACTION));
@@ -3647,6 +3665,7 @@ MunitResult test_lock_refund_is_publishing_once_sent(const MunitParameter params
     broadcastReply(0, action_id, {{"result", bsx::hex_str(refund_txid)}}, refund_txid);
     munit_assert_int(swapTxState(refund_txid), ==, bsx::TxStates::PUBLISHED);
 
+    module.m_time->m_offset -= module.m_settings.m_retry_submit_delay;
     client->stop();
     server.stop();
     return MUNIT_OK;

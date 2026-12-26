@@ -49,6 +49,7 @@ class ElectrumClient : public ChainClient {
     void update(int64_t time) override;
     bool live(int64_t now) override;
     bool active() const override { return m_active; }
+    bool connected() override;
     std::string lastError() const;
     std::string remoteVersion() const;
     int getServerVersion();
@@ -150,7 +151,6 @@ class ElectrumClient : public ChainClient {
     std::string m_last_error GUARDED_BY(m_mtx_req);
 
   private:
-    bool connected();
     SendResult sendBytes(const std::string &body);
     int sendScripthashSubscribe(const std::string &scripthash,
                                 const ScripthashSubscription &subscription);

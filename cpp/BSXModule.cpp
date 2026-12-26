@@ -16385,6 +16385,20 @@ int BSXModule::broadcastTx(int coin_type, int64_t action_id,
     return 0;
 }
 
+bool BSXModule::canBroadcast(int coin_type)
+{
+    auto c_i = ci(coin_type);
+    if (!c_i) {
+        return false;
+    }
+    for (auto &client : c_i->chainClients()) {
+        if (client->active() && client->connected()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool BSXModule::broadcastPending(CoinInterface &c_i, const BroadcastRound &round, int64_t now)
 {
     for (auto &client : c_i.chainClients()) {
@@ -17859,9 +17873,9 @@ int BSXModule::sendSwapLockATx(Action &action)
     std::vector<std::string> fields = {"num_tries", "trigger_at"};
     updateAction(action, &fields);
 
-    auto ec = getElectrumClient(lock_a_tx.m_coin_type);
-    if (!ec) {
-        LOGW("sendSwapLockATx: No server for coin %s", Coins::to_str(lock_a_tx.m_coin_type));
+    if (!canBroadcast(lock_a_tx.m_coin_type)) {
+        LOGW("sendSwapLockATx: No connected server for coin %s",
+             Coins::to_str(lock_a_tx.m_coin_type));
         closeDB();
         return ReturnTypes::RETRY;
     }
@@ -17953,9 +17967,8 @@ int BSXModule::sendSwapLockASpendTx(Action &action)
         scheduleResubmit(action);
     }
 
-    auto ec = getElectrumClient(lock_a_spend_stx.m_coin_type);
-    if (!ec) {
-        LOGW("sendSwapLockASpendTx: No server for coin %s",
+    if (!canBroadcast(lock_a_spend_stx.m_coin_type)) {
+        LOGW("sendSwapLockASpendTx: No connected server for coin %s",
              Coins::to_str(lock_a_spend_stx.m_coin_type));
         closeDB();
         return ReturnTypes::SUCCESS;
@@ -18057,13 +18070,13 @@ int BSXModule::sendSwapLockARefundTx(Action &action)
         return ReturnTypes::RETRY;
     }
 
-    auto ec = getElectrumClient(coin_type);
-    if (!ec) {
-        LOGW("sendSwapLockARefundTx: No server for coin %s", Coins::to_str(coin_type));
-        return ReturnTypes::RETRY;
-    }
     openDB();
     scheduleResubmit(action);
+    if (!canBroadcast(coin_type)) {
+        LOGW("sendSwapLockARefundTx: No connected server for coin %s", Coins::to_str(coin_type));
+        closeDB();
+        return ReturnTypes::SUCCESS;
+    }
     if (0 == recordPublishing(swap_id, coin_type, TxTypes::A_LOCK_REFUND, lock_refund_tx_a)) {
         broadcastTx(coin_type, action.m_action_id, lock_refund_tx_a);
     }
@@ -18147,13 +18160,13 @@ int BSXModule::sendSwapLockARefundSpendTx(Action &action)
         return ReturnTypes::SUCCESS;
     }
 
-    auto ec = getElectrumClient(coin_type);
-    if (!ec) {
-        LOGW("sendSwapLockARefundSpendTx: No server for coin %s", Coins::to_str(coin_type));
-        closeDB();
-        return ReturnTypes::RETRY;
-    }
     scheduleResubmit(action);
+    if (!canBroadcast(coin_type)) {
+        LOGW("sendSwapLockARefundSpendTx: No connected server for coin %s",
+             Coins::to_str(coin_type));
+        closeDB();
+        return ReturnTypes::SUCCESS;
+    }
     if (0 == recordPublishing(swap_id, coin_type, TxTypes::A_LOCK_REFUND_SPEND,
                               swap_info.m_lock_refund_spend_tx_a)) {
         broadcastTx(coin_type, action.m_action_id, swap_info.m_lock_refund_spend_tx_a);
@@ -18277,13 +18290,13 @@ int BSXModule::sendSwapLockARefundSwipeTx(Action &action)
         }
     }
 
-    auto ec = getElectrumClient(coin_type);
-    if (!ec) {
-        LOGW("sendSwapLockARefundSwipeTx: No server for coin %s", Coins::to_str(coin_type));
-        closeDB();
-        return ReturnTypes::RETRY;
-    }
     scheduleResubmit(action);
+    if (!canBroadcast(coin_type)) {
+        LOGW("sendSwapLockARefundSwipeTx: No connected server for coin %s",
+             Coins::to_str(coin_type));
+        closeDB();
+        return ReturnTypes::SUCCESS;
+    }
     if (0 == recordPublishing(a_lock_refund_swipe_tx)) {
         broadcastTx(coin_type, action.m_action_id, a_lock_refund_swipe_tx.m_tx_data);
     }
@@ -18463,9 +18476,8 @@ int BSXModule::sendSwapMercyTx(Action &action)
     }
     closeDB();
 
-    auto ec = getElectrumClient(coin_type);
-    if (!ec) {
-        LOGW("sendSwapMercyTx: No server for coin %s", Coins::to_str(coin_type));
+    if (!canBroadcast(coin_type)) {
+        LOGW("sendSwapMercyTx: No connected server for coin %s", Coins::to_str(coin_type));
         return ReturnTypes::RETRY;
     }
     if (0 == openDB()) {
@@ -18521,6 +18533,11 @@ int BSXModule::sendSwipeSweepTx(Action &action)
         }
         closeDB();
         return ReturnTypes::REMOVE;
+    }
+    if (!canBroadcast(coin_type)) {
+        LOGW("sendSwipeSweepTx: No connected server for coin %s", Coins::to_str(coin_type));
+        closeDB();
+        return ReturnTypes::RETRY;
     }
 
     SwapTx swipe_tx;
@@ -19083,9 +19100,9 @@ int BSXModule::sendSwapLockBTx(Action &action)
                 closeDB();
                 return ReturnTypes::RETRY;
             }
-            auto ec = getElectrumClient(swap_info.m_coin_to);
-            if (!ec) {
-                LOGW("sendSwapLockBTx: No server for coin %s", Coins::to_str(swap_info.m_coin_to));
+            if (!canBroadcast(swap_info.m_coin_to)) {
+                LOGW("sendSwapLockBTx: No connected server for coin %s",
+                     Coins::to_str(swap_info.m_coin_to));
                 closeDB();
                 return ReturnTypes::RETRY;
             }
@@ -19191,9 +19208,9 @@ int BSXModule::sendSwapLockBTx(Action &action)
             return ReturnTypes::RETRY;
         }
 
-        auto ec = getElectrumClient(swap_info.m_coin_to);
-        if (!ec) {
-            LOGW("sendSwapLockBTx: No server for coin %s", Coins::to_str(swap_info.m_coin_to));
+        if (!canBroadcast(swap_info.m_coin_to)) {
+            LOGW("sendSwapLockBTx: No connected server for coin %s",
+                 Coins::to_str(swap_info.m_coin_to));
             closeDB();
             return ReturnTypes::SUCCESS;
         }
@@ -19616,9 +19633,8 @@ int BSXModule::sendSwapLockBSpendTx(Action &action)
     }
 
     auto coin_type = Coins::Coins(lock_b_spend_tx.m_coin_type);
-    auto ec = getElectrumClient(coin_type);
-    if (!ec) {
-        LOGW("sendSwapLockBSpendTx: No server for coin %s", Coins::to_str(coin_type));
+    if (!canBroadcast(coin_type)) {
+        LOGW("sendSwapLockBSpendTx: No connected server for coin %s", Coins::to_str(coin_type));
         return ReturnTypes::SUCCESS;
     }
     {
@@ -19668,9 +19684,8 @@ int BSXModule::sendSwapLockBRefundTx(Action &action)
     closeDB();
 
     auto coin_type = Coins::Coins(lock_b_refund_tx.m_coin_type);
-    auto ec = getElectrumClient(coin_type);
-    if (!ec) {
-        LOGW("sendSwapLockBRefundTx: No server for coin %s", Coins::to_str(coin_type));
+    if (!canBroadcast(coin_type)) {
+        LOGW("sendSwapLockBRefundTx: No connected server for coin %s", Coins::to_str(coin_type));
         return ReturnTypes::SUCCESS;
     }
     if (0 == openDB()) {

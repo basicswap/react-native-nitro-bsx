@@ -86,6 +86,8 @@ class ChainClient : public TimeBase {
     virtual void update(int64_t now) {}
     // Whether the module sends requests through it now
     virtual bool active() const { return true; }
+    // Whether a tx handed over now could leave the device; a client that queues sends can't tell
+    virtual bool connected() { return true; }
     // Drops queued requests and replies without dropping the connection
     virtual int clearPending() = 0;
     virtual bool live(int64_t now) = 0;

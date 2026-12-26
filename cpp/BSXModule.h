@@ -997,6 +997,8 @@ class BSXModule : public BSXContext, public BSXDB {
         REQUIRES(m_mtx_swap_state, m_mtx_db);
     int broadcastTx(int coin_type, int64_t action_id, const std::vector<unsigned char> &tx_data)
         REQUIRES(m_mtx_swap_state);
+    // False: no client can take a tx now, so it can't leave the device; it stays below PUBLISHING
+    bool canBroadcast(int coin_type);
     int recordPublishing(SwapTx &stx) REQUIRES(m_mtx_swap_state, m_mtx_db);
     int recordPublishing(const std::vector<unsigned char> &swap_id, int coin_type, int tx_type,
                          const std::vector<unsigned char> &tx_data)
