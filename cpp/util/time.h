@@ -15,7 +15,7 @@ class TimeKeeper {
 
     int64_t m_offset{0};
     bool m_mocktime_set{false};
-    bool m_mocktime{0};
+    int64_t m_mocktime{0};
 };
 
 class TimeBase {
