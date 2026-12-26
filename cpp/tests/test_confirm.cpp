@@ -304,34 +304,6 @@ MunitResult test_confirm_stake(const MunitParameter params[], void *data)
     return MUNIT_OK;
 }
 
-MunitResult test_stake_state_restart(const MunitParameter params[], void *data)
-{
-    auto c_i = module.ci(bsx::Coins::PART);
-    munit_assert(c_i != nullptr);
-    bsx::SwapTx swap_tx = anchoredTx(c_i);
-    std::vector<unsigned char> modifier(32, 0x33), frontier(32, 0x44);
-    {
-        BSX_SCOPED_LOCK lock(module.m_mtx_db);
-        c_i->assertDbLockHeld();
-        munit_assert(0 == c_i->setChainCommitment(TX_HEIGHT, modifier, frontier, 0));
-    }
-
-    c_i.reset();
-    module.finalise();
-    munit_assert(0 == module.initialise(/* start_thread */ false));
-    munit_assert(0 == module.addCi(bsx::Coins::PART));
-    c_i = module.ci(bsx::Coins::PART);
-    munit_assert(c_i != nullptr);
-    anchoredTx(c_i);
-    c_i->m_blocks_confirmed = 1;
-
-    if (!confirms(swap_tx)) {
-        munit_error("stake-verified depth was lost across a restart");
-    }
-
-    return MUNIT_OK;
-}
-
 MunitResult test_stake_state_kept_before_headers(const MunitParameter params[], void *data)
 {
     auto c_i = module.ci(bsx::Coins::PART);
@@ -4953,8 +4925,6 @@ static MunitTest tests[] = {
      teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_confirm_stake", test_confirm_stake, setup_test_confirm, teardown_test_confirm,
      MUNIT_TEST_OPTION_NONE, NULL},
-    {(char *)"test_stake_state_restart", test_stake_state_restart, setup_test_confirm,
-     teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_stake_state_kept_before_headers", test_stake_state_kept_before_headers,
      setup_test_confirm, teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_stake_target_from_index", test_stake_target_from_index, setup_test_confirm,

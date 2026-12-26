@@ -403,45 +403,10 @@ MunitResult test_pem_normalise(const MunitParameter params[], void *data)
     return MUNIT_OK;
 }
 
-// mbedtls reports the post-handshake ticket to the caller as an error code.
-MunitResult test_tls_session_ticket(const MunitParameter params[], void *data)
-{
-    mock::TlsServer server;
-    server.m_tls13_tickets = true;
-    munit_assert(server.start("15048"));
-
-    auto accept = [](const std::string &, uint16_t, const std::vector<unsigned char> &, bool) {
-        return true;
-    };
-    auto transport = bsx::makeTransport("ssl", accept);
-    munit_assert(transport != nullptr);
-    munit_assert(transport->setAddress("127.0.0.1", 15048));
-    munit_assert(transport->connect());
-
-    const std::string line = "ticket\n";
-    munit_assert(bsx::SendResult::OK ==
-                 transport->send((const unsigned char *)line.data(), line.size()));
-
-    uint8_t buf[64];
-    size_t len = sizeof(buf);
-    bsx::RecvResult rv = bsx::RecvResult::TIMEOUT;
-    for (int i = 0; i < 100 && rv == bsx::RecvResult::TIMEOUT; i++) {
-        len = sizeof(buf);
-        rv = transport->tryRecv(buf, &len, 100);
-    }
-    munit_assert(bsx::RecvResult::OK == rv);
-    munit_assert(len == line.size());
-    munit_assert(0 == memcmp(buf, line.data(), len));
-    munit_assert(transport->isActive());
-
-    transport->close();
-    server.stop();
-    return MUNIT_OK;
-}
-
 MunitResult test_tls_concurrent_send_and_recv(const MunitParameter params[], void *data)
 {
     mock::TlsServer server;
+    // mbedtls reports the post-handshake ticket to the caller as an error code.
     server.m_tls13_tickets = true;
     server.m_echo_all = true;
     munit_assert(server.start("15049"));
@@ -669,8 +634,6 @@ static MunitTest tests[] = {
      NULL},
     {(char *)"test_tls_ca_roots", test_tls_ca_roots, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_pem_normalise", test_pem_normalise, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
-    {(char *)"test_tls_session_ticket", test_tls_session_ticket, NULL, NULL, MUNIT_TEST_OPTION_NONE,
-     NULL},
     {(char *)"test_tls_concurrent_send_and_recv", test_tls_concurrent_send_and_recv, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_tcp_close_during_send", test_tcp_close_during_send, NULL, NULL,
