@@ -3615,6 +3615,7 @@ MunitResult test_lock_a_is_publishing_once_sent(const MunitParameter params[], v
 
     bsx::SwapInfo swap_info = refundSwapInfo(/* initiating */ true);
     swap_info.m_state = bsx::SwapStates::ACCEPTED;
+    swap_info.m_created_at = module.getTime();
     const auto &swap_id = swap_info.m_swap_id;
     bsx::SwapTx lock_a = refundTx(swap_id, bsx::TxTypes::A_LOCK, 0x30, bsx::TxStates::CREATED);
     lock_a.m_tx_data = {0x01, 0x02, 0x03};
@@ -4127,7 +4128,8 @@ MunitResult test_broadcast_lock_never_times_out(const MunitParameter params[],
                                                 void *data) NO_THREAD_SAFETY_ANALYSIS
 {
     const int64_t now = module.getTime();
-    const auto save = [&](unsigned char id, int lock_state) {
+    const auto save = [&](unsigned char id, int lock_state, int64_t age = 10000,
+                          bool signed_here = false, int64_t lock_sigs_at = 0) {
         BSX_SCOPED_LOCK lock(module.m_mtx_db);
         munit_assert(0 == module.openDB());
         bsx::SwapInfo swap_info;
@@ -4135,7 +4137,8 @@ MunitResult test_broadcast_lock_never_times_out(const MunitParameter params[],
         swap_info.m_request_id.assign(28, id);
         swap_info.m_state = bsx::SwapStates::ACCEPTED;
         swap_info.m_initiating = true;
-        swap_info.m_created_at = now - 10000;
+        swap_info.m_created_at = now - age;
+        swap_info.m_lock_sigs_at = lock_sigs_at;
         int64_t rowid;
         munit_assert(0 == module.saveSwapInfo(rowid, swap_info));
         bsx::SwapTx stx;
@@ -4144,6 +4147,9 @@ MunitResult test_broadcast_lock_never_times_out(const MunitParameter params[],
         stx.m_tx_type = bsx::TxTypes::A_LOCK;
         stx.m_txid.assign(32, id);
         stx.m_state = lock_state;
+        if (signed_here) {
+            stx.m_tx_data.assign(60, id);
+        }
         munit_assert(0 == module.saveSwapTx(rowid, stx));
         module.closeDB();
         return swap_info.m_swap_id;
@@ -4151,16 +4157,28 @@ MunitResult test_broadcast_lock_never_times_out(const MunitParameter params[],
     const auto sent = save(0x7a, bsx::TxStates::PUBLISHED);
     const auto publishing = save(0x7c, bsx::TxStates::PUBLISHING);
     const auto unsent = save(0x7b, bsx::TxStates::CREATED);
+    // Held unsent past the send timeout, from its lock sigs where they came; a replayed row holds no tx
+    const auto signed_late = save(0x7d, bsx::TxStates::CREATED, 1000, true);
+    const auto signed_now = save(0x7e, bsx::TxStates::CREATED, 100, true);
+    const auto sigs_late = save(0x7f, bsx::TxStates::CREATED, 0, true, now - 1000);
+    const auto replayed = save(0x80, bsx::TxStates::CREATED, 1000);
     std::vector<std::vector<unsigned char>> swap_ids;
     {
         BSX_SCOPED_LOCK lock(module.m_mtx_db);
         munit_assert(0 == module.openDB());
-        munit_assert(0 == module.getSwapIdsForAcceptTimeout(swap_ids, now, 3600, 7200));
+        munit_assert(0 == module.getSwapIdsForAcceptTimeout(swap_ids, now, 3600, 7200, 900));
         module.closeDB();
     }
-    munit_assert(std::find(swap_ids.begin(), swap_ids.end(), sent) == swap_ids.end());
-    munit_assert(std::find(swap_ids.begin(), swap_ids.end(), publishing) == swap_ids.end());
-    munit_assert(std::find(swap_ids.begin(), swap_ids.end(), unsent) != swap_ids.end());
+    auto timed_out = [&](const std::vector<unsigned char> &swap_id) {
+        return std::find(swap_ids.begin(), swap_ids.end(), swap_id) != swap_ids.end();
+    };
+    munit_assert_false(timed_out(sent));
+    munit_assert_false(timed_out(publishing));
+    munit_assert(timed_out(unsent));
+    munit_assert(timed_out(signed_late));
+    munit_assert_false(timed_out(signed_now));
+    munit_assert(timed_out(sigs_late));
+    munit_assert_false(timed_out(replayed));
     return MUNIT_OK;
 }
 

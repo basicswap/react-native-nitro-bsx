@@ -222,9 +222,11 @@ class BSXDB : public TimeBase {
     int hasOpenRequestLocks(bool &has_locks, int64_t now);
     // ACCEPTED swaps stuck waiting for lock tx a: timed out `timeout` after
     // entering the state, stretched to `long_timeout` when the tx has been
-    // seen or when this side signed it (initiating).
+    // seen or when this side signed it (initiating). An initiating swap that
+    // has yet to send its signed lock tx a times out `send_timeout` after its
+    // lock sigs were sent, or after entering the state.
     int getSwapIdsForAcceptTimeout(std::vector<std::vector<unsigned char>> &swap_ids, int64_t now,
-                                   int64_t timeout, int64_t long_timeout);
+                                   int64_t timeout, int64_t long_timeout, int64_t send_timeout);
     // Pass a swap_request_id to load a single request, else lists all of them.
     int getSwapRequestList(std::vector<SwapRequestInfo> &requests,
                            const std::vector<unsigned char> *swap_request_id = nullptr);

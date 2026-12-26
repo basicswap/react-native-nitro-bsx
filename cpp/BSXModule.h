@@ -283,6 +283,8 @@ class BSXSettings {
     int m_max_offer_valid_seconds{24 * 60 * 60};
     int m_lock_tx_a_timeout{20 * 60};
     int m_lock_tx_a_long_timeout{12 * 60 * 60};
+    // A led swap's lock tx a goes out this long before its counterparty stops waiting for it
+    int m_lock_tx_a_send_margin{5 * 60};
 
     // Accepted offer lock times: each within its range, and lock_time_2 never
     // below lock_time_1
@@ -466,7 +468,8 @@ class BSXModule : public BSXContext, public BSXDB {
     static constexpr int64_t HELD_SWAP_SETUP_SECONDS{60};
     std::map<std::vector<unsigned char>, HeldSwapSetup> m_held_swap_setups GUARDED_BY(m_mtx_db);
     void retryHeldSwapSetups(int64_t now) REQUIRES(m_mtx_swap_state, m_mtx_db);
-    int tryProcessSwapLockSigs(const std::vector<unsigned char> &data)
+    int tryProcessSwapLockSigs(const std::vector<unsigned char> &msg_id,
+                               const std::vector<unsigned char> &data)
         REQUIRES(m_mtx_swap_state, m_mtx_db);
     int queueApplyLockSigs(const std::vector<unsigned char> &swap_id) REQUIRES(m_mtx_db);
     int processSwapLockSigs(const std::vector<unsigned char> &msg_id,
@@ -947,6 +950,8 @@ class BSXModule : public BSXContext, public BSXDB {
     void notifyBalances() LOCKS_EXCLUDED(m_mtx_db);
     void notifyBalance(const CoinInterface &c_i, const WalletBalance &balance, bool synced);
     int sendSwapLockATx(Action &action);
+    int getAcceptTimeoutIds(std::vector<std::vector<unsigned char>> &swap_ids, int64_t now)
+        REQUIRES(m_mtx_db);
     int expireData(int64_t now) LOCKS_EXCLUDED(m_mtx_db);
     int expireSwapData(int64_t now) REQUIRES(m_mtx_swap_state, m_mtx_db);
     int revokeDeadRequests(int64_t now) LOCKS_EXCLUDED(m_mtx_swap_state, m_mtx_db);

@@ -1,4 +1,4 @@
-// Module db version 28 as 4e4f90b creates it
+// Module db version 29 as 384de93 (0.2.57) creates it
 #pragma once
 
 static const char *DB_PREVIOUS_SCHEMA =
@@ -7,7 +7,7 @@ CREATE TABLE blockindex (id INTEGER PRIMARY KEY ,coin_type INTEGER ,block_height
 CREATE TABLE ca_certs (id INTEGER PRIMARY KEY ,label TEXT ,host TEXT ,port INTEGER ,pem TEXT ,added_at INTEGER);
 CREATE TABLE chaincaches (coin_type INTEGER PRIMARY KEY ,data BLOB);
 CREATE TABLE debug_keys (id INTEGER PRIMARY KEY ,key_hash BLOB UNIQUE ,key BLOB);
-CREATE TABLE deposits (id INTEGER PRIMARY KEY ,deposit_id BLOB ,coin_type INTEGER ,script BLOB ,created_at INTEGER ,expire_at INTEGER ,state INTEGER ,amount_due INTEGER ,received INTEGER ,refund_address TEXT ,coin_to INTEGER ,min_amount_to INTEGER ,address_to TEXT ,swap_request_id BLOB ,sweep_txid BLOB ,sweep_tx BLOB ,spent_outpoints BLOB ,created_height INTEGER ,scan_height INTEGER ,sweep_inputs BLOB ,sweep_signed_at INTEGER ,replaced_sweeps BLOB);
+CREATE TABLE deposits (id INTEGER PRIMARY KEY ,deposit_id BLOB ,coin_type INTEGER ,script BLOB ,created_at INTEGER ,expire_at INTEGER ,state INTEGER ,amount_due INTEGER ,received INTEGER ,refund_address TEXT ,coin_to INTEGER ,min_amount_to INTEGER ,address_to TEXT ,swap_request_id BLOB ,sweep_txid BLOB ,sweep_tx BLOB ,spent_outpoints BLOB ,created_height INTEGER ,scan_height INTEGER ,sweep_inputs BLOB ,sweep_signed_at INTEGER ,replaced_sweeps BLOB ,referrer TEXT);
 CREATE TABLE eventlog (event_id INTEGER PRIMARY KEY ,active_ind INTEGER ,created_at INTEGER ,swap_id BLOB ,linked_type INTEGER ,linked_id BLOB ,event_type INTEGER ,event_sub_type INTEGER ,event_data BLOB ,event_msg TEXT ,visible INTEGER);
 CREATE TABLE identities (id INTEGER PRIMARY KEY ,identity INTEGER UNIQUE ,account_extkey BLOB ,key_id BLOB ,label TEXT);
 CREATE TABLE known_providers (id INTEGER PRIMARY KEY ,provider_key BLOB ,label TEXT ,listed INTEGER ,first_seen_at INTEGER ,last_seen_at INTEGER);
@@ -25,7 +25,7 @@ CREATE TABLE pinned_certs (id INTEGER PRIMARY KEY ,host TEXT ,port INTEGER ,fing
 CREATE TABLE saved_addresses (id INTEGER PRIMARY KEY ,coin_type INTEGER ,address TEXT ,label TEXT ,source TEXT ,last_used_at INTEGER);
 CREATE TABLE swapinfo (id INTEGER PRIMARY KEY ,protocol_version INTEGER ,created_at INTEGER ,day_key_count INTEGER ,expire_at INTEGER ,swap_id BLOB UNIQUE ,request_id BLOB ,offer_id BLOB ,state INTEGER ,coin_from INTEGER ,coin_to INTEGER ,initiating INTEGER ,participating INTEGER ,amount_from INTEGER ,amount_to INTEGER ,fee_rate_from INTEGER ,fee_rate_to INTEGER ,lock_type INTEGER ,lock_time_1 INTEGER ,lock_time_2 INTEGER ,Kal BLOB ,Kaf BLOB ,Kbl BLOB ,Kbf BLOB ,Kbl_a BLOB ,Kbf_a BLOB ,lock_tx_a BLOB ,lock_tx_a_script BLOB ,lock_a_txo_n INTEGER ,lock_spend_tx_a BLOB ,lock_refund_tx_a BLOB ,lock_refund_spend_tx_a BLOB ,change_script BLOB ,script_to BLOB ,lock_tx_spend_a_vout BLOB ,lock_tx_spend_a_otves_l BLOB ,lock_tx_spend_a_sig_f BLOB ,lock_tx_refund_a_sig_l BLOB ,lock_tx_refund_a_sig_f BLOB ,lock_tx_refund_spend_a_otves_f BLOB ,chain_from_height INTEGER ,chain_to_height INTEGER ,fee_outputs BLOB ,kal_sig BLOB ,lock_spend_a_fee_outputs BLOB ,lock_spend_b_fee_outputs BLOB ,lock_b_scan_height INTEGER ,bsx_bid_id BLOB ,kbsl_dleag BLOB ,change_as_given INTEGER);
 CREATE TABLE swapkeys (id INTEGER PRIMARY KEY ,swap_id BLOB ,key_type INTEGER ,key BLOB);
-CREATE TABLE swaprequests (id INTEGER PRIMARY KEY ,protocol_version INTEGER ,created_at INTEGER ,day_key_count INTEGER ,expire_at INTEGER ,swap_request_id BLOB ,state INTEGER ,coin_from INTEGER ,coin_to INTEGER ,amount_from INTEGER ,script_to BLOB ,min_amount_to INTEGER ,change_script BLOB ,spend_all INTEGER ,fee_rate_from INTEGER);
+CREATE TABLE swaprequests (id INTEGER PRIMARY KEY ,protocol_version INTEGER ,created_at INTEGER ,day_key_count INTEGER ,expire_at INTEGER ,swap_request_id BLOB ,state INTEGER ,coin_from INTEGER ,coin_to INTEGER ,amount_from INTEGER ,script_to BLOB ,min_amount_to INTEGER ,change_script BLOB ,spend_all INTEGER ,fee_rate_from INTEGER ,referrer TEXT);
 CREATE TABLE swapstates (id INTEGER PRIMARY KEY ,state_ind INTEGER UNIQUE ,label TEXT ,note TEXT ,in_progress INTEGER ,in_error INTEGER ,swap_failed INTEGER ,swap_ended INTEGER ,can_accept INTEGER ,can_expire INTEGER ,can_timeout INTEGER);
 CREATE TABLE swaptxns (id INTEGER PRIMARY KEY ,state INTEGER ,swap_id BLOB ,coin_type INTEGER ,tx_type INTEGER ,txid BLOB UNIQUE ,txout_n INTEGER ,txout_value INTEGER ,txout_script BLOB ,tx_data BLOB ,block_hash BLOB ,block_height INTEGER ,block_time INTEGER ,merkle_hash BLOB ,spend_txid BLOB ,spend_n INTEGER);
 CREATE TABLE wallet_holds (id INTEGER PRIMARY KEY ,coin_type INTEGER ,txid BLOB ,txout_n INTEGER ,held_for BLOB ,held_at INTEGER ,held_for_type INTEGER);
@@ -63,4 +63,4 @@ CREATE UNIQUE INDEX wo_coin_txid_n ON wallet_outputs (coin_type, txid, txout_n);
 CREATE UNIQUE INDEX ws_coin_txid ON wallet_sends (coin_type, txid);
 CREATE UNIQUE INDEX xwo_coin_txid_n ON xmr_wallet_outputs (coin_type, txid, txout_n);
 )sql";
-static const int DB_PREVIOUS_SCHEMA_VERSION = 28;
+static const int DB_PREVIOUS_SCHEMA_VERSION = 29;

@@ -5117,7 +5117,8 @@ void BSXModule::retryHeldSwapSetups(int64_t now)
     }
 }
 
-int BSXModule::tryProcessSwapLockSigs(const std::vector<unsigned char> &data)
+int BSXModule::tryProcessSwapLockSigs(const std::vector<unsigned char> &msg_id,
+                                      const std::vector<unsigned char> &data)
 {
     npb::SwapLockSigs lock_sigs;
     if (0 != lock_sigs.from_bytes(data.data() + 1, data.size() - 1)) {
@@ -5167,6 +5168,10 @@ int BSXModule::tryProcessSwapLockSigs(const std::vector<unsigned char> &data)
 
     swap_info.m_lock_tx_refund_a_sig_f = lock_sigs.lock_tx_a_refund_sig_f;
     swap_info.m_lock_tx_refund_spend_a_otves_f = lock_sigs.lock_tx_a_refund_spend_otves_f;
+    // An smsg id opens with its time; capped at now, so the hub's clock can't stretch the wait
+    if (msg_id.size() >= 8) {
+        swap_info.m_lock_sigs_at = std::min((int64_t)ReadBE64(msg_id.data()), getTime());
+    }
     std::string str_error;
     if (0 != ci_from->verifySCLockRefundTx(swap_info, str_error) ||
         0 != ci_from->verifySCLockRefundSpendTx(swap_info, str_error)) {
@@ -5179,7 +5184,8 @@ int BSXModule::tryProcessSwapLockSigs(const std::vector<unsigned char> &data)
         return 1;
     }
 
-    std::vector<std::string> fields = {"lock_tx_refund_a_sig_f", "lock_tx_refund_spend_a_otves_f"};
+    std::vector<std::string> fields = {"lock_tx_refund_a_sig_f", "lock_tx_refund_spend_a_otves_f",
+                                       "lock_sigs_at"};
     Savepoint step(*this, "lock_sigs");
     if (!step.isOpen() || 0 != updateSwapInfo(swap_info, &fields) ||
         0 != queueApplyLockSigs(swap_info.m_swap_id) || 0 != step.release()) {
@@ -5206,7 +5212,7 @@ int BSXModule::queueApplyLockSigs(const std::vector<unsigned char> &swap_id)
 int BSXModule::processSwapLockSigs(const std::vector<unsigned char> &msg_id,
                                    const std::vector<unsigned char> &data)
 {
-    int rv = tryProcessSwapLockSigs(data);
+    int rv = tryProcessSwapLockSigs(msg_id, data);
     if (rv == ReturnTypes::RETRY) {
         return rv;
     }
@@ -14152,8 +14158,7 @@ int BSXModule::expireSwapData(int64_t now)
     }
 
     std::vector<std::vector<unsigned char>> timeout_ids;
-    if (0 == getSwapIdsForAcceptTimeout(timeout_ids, now, m_settings.m_lock_tx_a_timeout,
-                                        m_settings.m_lock_tx_a_long_timeout)) {
+    if (0 == getAcceptTimeoutIds(timeout_ids, now)) {
         for (const auto &swap_id : timeout_ids) {
             LOGI("Swap %s timed out waiting for lock tx a", hex_str(swap_id).c_str());
             if (0 != setSwapState(swap_id, SwapStates::TIMEDOUT)) {
@@ -17833,6 +17838,20 @@ int BSXModule::sendSwapLockATx(Action &action)
         closeDB();
         return ReturnTypes::REMOVE;
     }
+    if (lock_a_tx.m_state < TxStates::PUBLISHING) {
+        std::vector<std::vector<unsigned char>> timed_out;
+        if (0 != getAcceptTimeoutIds(timed_out, getTime())) {
+            closeDB();
+            return ReturnTypes::RETRY;
+        }
+        if (std::find(timed_out.begin(), timed_out.end(), swap_id) != timed_out.end()) {
+            std::string str_error = "Lock tx a not sent: its counterparty no longer waits for it";
+            LOGW("sendSwapLockATx: swap %s: %s", hex_str(swap_id).c_str(), str_error.c_str());
+            logEvent(swap_id, EventLogTypes::WARNING, str_error);
+            closeDB();
+            return ReturnTypes::REMOVE;
+        }
+    }
 
     // Increase action tries here, to avoid retry event
     action.m_num_tries++;
@@ -17856,6 +17875,13 @@ int BSXModule::sendSwapLockATx(Action &action)
     }
     closeDB();
     return ReturnTypes::SUCCESS;
+}
+
+int BSXModule::getAcceptTimeoutIds(std::vector<std::vector<unsigned char>> &swap_ids, int64_t now)
+{
+    return getSwapIdsForAcceptTimeout(
+        swap_ids, now, m_settings.m_lock_tx_a_timeout, m_settings.m_lock_tx_a_long_timeout,
+        m_settings.m_lock_tx_a_timeout - m_settings.m_lock_tx_a_send_margin);
 }
 
 int BSXModule::sendSwapLockASpendTx(Action &action)
@@ -20768,7 +20794,7 @@ int BSXModule::replayRecoveredSwap(const std::vector<unsigned char> &swap_id,
         if (data[0] == npb::GLUE_SWAP_LOCK_SIGS) {
             {
                 BSX_SCOPED_LOCK2(m_mtx_swap_state, m_mtx_db);
-                rv = tryProcessSwapLockSigs(data);
+                rv = tryProcessSwapLockSigs(msg_id, data);
             }
             if (rv == 0 || rv == ReturnTypes::DUPLICATE) {
                 Action apply = initSwapAction(swap_id, ActionTypes::APPLY_LOCK_SIGS);

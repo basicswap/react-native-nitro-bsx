@@ -367,7 +367,7 @@ static int processLockSigs(const std::vector<unsigned char> &data) NO_THREAD_SAF
 static int processLockSigs(const std::vector<unsigned char> &data)
 {
     BSX_SCOPED_LOCK lock(module.m_mtx_db);
-    return module.tryProcessSwapLockSigs(data);
+    return module.tryProcessSwapLockSigs({}, data);
 }
 
 // No module thread runs, so nothing contends for the private m_mtx_accept
@@ -1157,7 +1157,7 @@ MunitResult test_lock_sigs(const MunitParameter params[], void *data)
         std::vector<std::vector<unsigned char>> swap_ids;
         BSX_SCOPED_LOCK lock(module.m_mtx_db);
         munit_assert(0 == module.openDB());
-        munit_assert(0 == module.getSwapIdsForAcceptTimeout(swap_ids, at, 3600, 7200));
+        munit_assert(0 == module.getSwapIdsForAcceptTimeout(swap_ids, at, 3600, 7200, 3600));
         munit_assert(0 == module.closeDB());
         return std::find(swap_ids.begin(), swap_ids.end(), awaiting) != swap_ids.end();
     };
@@ -1173,10 +1173,13 @@ MunitResult test_sign_ack_sends_lock_a(const MunitParameter params[],
                                        void *data) NO_THREAD_SAFETY_ANALYSIS
 {
     const int64_t now = module.getTime();
-    auto save_swap = [&](unsigned char id, int lock_a_state, bool initiating = true) {
+    auto save_swap = [&](unsigned char id, int lock_a_state, bool initiating = true,
+                         int64_t lock_sigs_at = 0) {
         bsx::SwapInfo swap_info;
         swap_info.m_swap_id.assign(28, id);
         swap_info.m_request_id.assign(28, 0x51);
+        swap_info.m_created_at = now;
+        swap_info.m_lock_sigs_at = lock_sigs_at;
         swap_info.m_coin_from = bsx::Coins::LTC;
         swap_info.m_coin_to = bsx::Coins::BTC;
         swap_info.m_initiating = initiating;
@@ -1258,28 +1261,33 @@ MunitResult test_sign_ack_sends_lock_a(const MunitParameter params[],
     ack(ended, bsx::AckCodes::REJECTED);
     munit_assert_int(state(ended), ==, bsx::SwapStates::REJECTED);
     munit_assert_int(1, ==, actions(ended, bsx::ActionTypes::DEACTIVATE_SWAP));
-    std::vector<bsx::Action> queued;
-    {
-        BSX_SCOPED_LOCK lock(module.m_mtx_db);
-        munit_assert(0 == module.openDB());
-        munit_assert(0 == module.getActions(
-                              queued, {bsx::FilterData("linked_id", ended),
-                                       bsx::FilterData("action_type",
-                                                       int(bsx::ActionTypes::SEND_LOCK_TXA))}));
-        munit_assert(0 == module.closeDB());
-    }
-    munit_assert_size(queued.size(), ==, 1);
-    munit_assert_int(module.sendSwapLockATx(queued[0]), ==, bsx::ReturnTypes::REMOVE);
-    bsx::SwapTx lock_a;
-    {
+    auto send_queued = [&](const std::vector<unsigned char> &swap_id) {
+        std::vector<bsx::Action> queued;
+        {
+            BSX_SCOPED_LOCK lock(module.m_mtx_db);
+            munit_assert(0 == module.openDB());
+            munit_assert(0 == module.getActions(
+                                  queued, {bsx::FilterData("linked_id", swap_id),
+                                           bsx::FilterData("action_type",
+                                                           int(bsx::ActionTypes::SEND_LOCK_TXA))}));
+            munit_assert(0 == module.closeDB());
+        }
+        munit_assert_size(queued.size(), ==, 1);
+        munit_assert_int(module.sendSwapLockATx(queued[0]), ==, bsx::ReturnTypes::REMOVE);
+        bsx::SwapTx lock_a;
         BSX_SCOPED_LOCK lock(module.m_mtx_db);
         munit_assert(0 == module.openDB());
         munit_assert(0 == module.loadSwapTx(
-                              lock_a, {bsx::FilterData("swap_id", ended),
+                              lock_a, {bsx::FilterData("swap_id", swap_id),
                                        bsx::FilterData("tx_type", int(bsx::TxTypes::A_LOCK))}));
         munit_assert(0 == module.closeDB());
-    }
-    munit_assert_int(lock_a.m_state, ==, bsx::TxStates::CREATED);
+        return lock_a.m_state;
+    };
+    munit_assert_int(send_queued(ended), ==, bsx::TxStates::CREATED);
+    // Its lock sigs came 16 minutes ago: past the 20 its counterparty waits, less the margin
+    const auto late = save_swap(0xe7, bsx::TxStates::CREATED, true, now - 16 * 60);
+    ack(late, bsx::AckCodes::RECEIVED);
+    munit_assert_int(send_queued(late), ==, bsx::TxStates::CREATED);
 
     const auto followed = save_swap(0xe5, 0, false);
     ack(followed, bsx::AckCodes::REJECTED);

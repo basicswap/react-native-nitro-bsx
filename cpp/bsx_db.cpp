@@ -787,7 +787,8 @@ int BSXDB::hasOpenRequestLocks(bool &has_locks, int64_t now)
 }
 
 int BSXDB::getSwapIdsForAcceptTimeout(std::vector<std::vector<unsigned char>> &swap_ids,
-                                      int64_t now, int64_t timeout, int64_t long_timeout)
+                                      int64_t now, int64_t timeout, int64_t long_timeout,
+                                      int64_t send_timeout)
 {
     sqlite3_stmt *stmt;
     // Anchored on the state-change event, not expire_at, so the counterparty's
@@ -795,9 +796,17 @@ int BSXDB::getSwapIdsForAcceptTimeout(std::vector<std::vector<unsigned char>> &s
     // been broadcast never times out here: seen or not, it can still confirm, and
     // only the refund path may end the swap.
     // A swap awaiting lock sigs has nothing on chain, so its expire_at ends it.
+    // A led swap holding its own lock tx a unsent ends as its counterparty stops waiting for it,
+    // from when its lock sigs were sent; a replayed swap's row holds no lock tx a to send.
     const char *sql_query =
         "SELECT s.swap_id FROM swapinfo s"
         " WHERE (s.state = @awaiting AND s.expire_at <= @now)"
+        " OR (s.state = @accepted AND s.initiating != 0"
+        " AND EXISTS(SELECT 1 FROM swaptxns t WHERE t.swap_id = s.swap_id AND t.tx_type = @a_lock"
+        "  AND t.state < @publishing AND LENGTH(t.tx_data) > 0)"
+        " AND COALESCE(NULLIF(s.lock_sigs_at, 0), (SELECT MAX(e.created_at) FROM eventlog e"
+        "  WHERE e.swap_id = s.swap_id AND e.event_type = @state_changed"
+        "  AND e.event_sub_type = @accepted), s.created_at) <= @now - @send_timeout)"
         " OR (s.state = @accepted"
         " AND NOT (s.initiating != 0 AND EXISTS(SELECT 1 FROM swaptxns t"
         "  WHERE t.swap_id = s.swap_id AND t.tx_type = @a_lock AND t.state >= @publishing))"
@@ -822,7 +831,8 @@ int BSXDB::getSwapIdsForAcceptTimeout(std::vector<std::vector<unsigned char>> &s
         0 != bindInt(stmt, "@publishing", TxStates::PUBLISHING) ||
         0 != bindInt(stmt, "@state_changed", EventLogTypes::STATE_CHANGED) ||
         0 != bindInt64(stmt, "@now", now) || 0 != bindInt64(stmt, "@timeout", timeout) ||
-        0 != bindInt64(stmt, "@long_timeout", long_timeout)) {
+        0 != bindInt64(stmt, "@long_timeout", long_timeout) ||
+        0 != bindInt64(stmt, "@send_timeout", send_timeout)) {
         LOGE("Failed to bind parameters.");
         sqlite3_finalize(stmt);
         return 1;
@@ -1037,6 +1047,7 @@ int BSXDB::loadSwapInfo(SwapInfo &swap_info, const std::vector<unsigned char> &s
         setDataVector(stmt, "lock_spend_a_fee_outputs", swap_info.m_lock_spend_a_fee_outputs);
         setDataVector(stmt, "lock_spend_b_fee_outputs", swap_info.m_lock_spend_b_fee_outputs);
         setInt64(stmt, "lock_b_scan_height", swap_info.m_lock_b_scan_height);
+        setInt64(stmt, "lock_sigs_at", swap_info.m_lock_sigs_at);
         setBool(stmt, "change_as_given", swap_info.m_change_as_given);
         setDataVector(stmt, "bsx_bid_id", swap_info.m_bsx_bid_id);
         setDataVector(stmt, "kbsl_dleag", swap_info.m_kbsl_dleag);
@@ -5007,6 +5018,7 @@ int BSXDB::bindSwapInfoData(sqlite3_stmt *stmt, const SwapInfo &swap_info)
     bindDataVector(stmt, "@lock_spend_a_fee_outputs", swap_info.m_lock_spend_a_fee_outputs);
     bindDataVector(stmt, "@lock_spend_b_fee_outputs", swap_info.m_lock_spend_b_fee_outputs);
     bindInt64(stmt, "@lock_b_scan_height", swap_info.m_lock_b_scan_height);
+    bindInt64(stmt, "@lock_sigs_at", swap_info.m_lock_sigs_at);
     bindInt(stmt, "@change_as_given", swap_info.m_change_as_given);
     bindDataVector(stmt, "@bsx_bid_id", swap_info.m_bsx_bid_id);
     bindDataVector(stmt, "@kbsl_dleag", swap_info.m_kbsl_dleag);

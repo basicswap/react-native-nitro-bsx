@@ -260,6 +260,7 @@ class SwapInfo {
     std::vector<unsigned char> m_lock_tx_refund_a_sig_f;
 
     std::vector<unsigned char> m_lock_tx_refund_spend_a_otves_f;
+    int64_t m_lock_sigs_at{0}; // Their message's time, where a bridged swap awaited them
 
     int m_chain_from_height{0};
     int m_chain_to_height{0};
