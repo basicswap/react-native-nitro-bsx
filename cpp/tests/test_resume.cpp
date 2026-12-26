@@ -1163,6 +1163,11 @@ MunitResult test_lock_sigs(const MunitParameter params[], void *data)
     };
     munit_assert_false(timed_out(now + 599));
     munit_assert(timed_out(now + 600));
+    std::vector<unsigned char> id(28, 0x01);
+    WriteBE64(id.data(), now - 100);
+    munit_assert_int64(bsx::BSXModule::lockSigsTime(id, now), ==, now - 100);
+    WriteBE64(id.data(), now + 100);
+    munit_assert_int64(bsx::BSXModule::lockSigsTime(id, now), ==, now);
     client->stop();
     server.stop();
 

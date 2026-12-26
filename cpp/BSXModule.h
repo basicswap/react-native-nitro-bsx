@@ -472,6 +472,8 @@ class BSXModule : public BSXContext, public BSXDB {
                                const std::vector<unsigned char> &data)
         REQUIRES(m_mtx_swap_state, m_mtx_db);
     int queueApplyLockSigs(const std::vector<unsigned char> &swap_id) REQUIRES(m_mtx_db);
+    // An smsg id opens with its time; capped at now, so the hub's clock can't stretch the wait
+    static int64_t lockSigsTime(const std::vector<unsigned char> &msg_id, int64_t now);
     int processSwapLockSigs(const std::vector<unsigned char> &msg_id,
                             const std::vector<unsigned char> &data)
         REQUIRES(m_mtx_swap_state, m_mtx_db);

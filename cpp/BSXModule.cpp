@@ -5168,9 +5168,8 @@ int BSXModule::tryProcessSwapLockSigs(const std::vector<unsigned char> &msg_id,
 
     swap_info.m_lock_tx_refund_a_sig_f = lock_sigs.lock_tx_a_refund_sig_f;
     swap_info.m_lock_tx_refund_spend_a_otves_f = lock_sigs.lock_tx_a_refund_spend_otves_f;
-    // An smsg id opens with its time; capped at now, so the hub's clock can't stretch the wait
-    if (msg_id.size() >= 8) {
-        swap_info.m_lock_sigs_at = std::min((int64_t)ReadBE64(msg_id.data()), getTime());
+    if (const int64_t at = lockSigsTime(msg_id, getTime()); at > 0) {
+        swap_info.m_lock_sigs_at = at;
     }
     std::string str_error;
     if (0 != ci_from->verifySCLockRefundTx(swap_info, str_error) ||
@@ -5207,6 +5206,11 @@ int BSXModule::queueApplyLockSigs(const std::vector<unsigned char> &swap_id)
         return 1;
     }
     return 0;
+}
+
+int64_t BSXModule::lockSigsTime(const std::vector<unsigned char> &msg_id, int64_t now)
+{
+    return msg_id.size() >= 8 ? std::min((int64_t)ReadBE64(msg_id.data()), now) : 0;
 }
 
 int BSXModule::processSwapLockSigs(const std::vector<unsigned char> &msg_id,

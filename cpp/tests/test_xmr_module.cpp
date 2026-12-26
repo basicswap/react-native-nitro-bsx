@@ -4633,6 +4633,23 @@ MunitResult test_xmr_module_wallet_block_times(const MunitParameter params[], vo
     munit_assert_int(0, ==, restarted.setMainExtkey(extkey));
     munit_assert_int(0, ==, restarted.initialise(/* start_thread */ false));
     tuneChain(restarted);
+    // Another height's block gives no time, and its daemon isn't asked again before the retry
+    const auto retry = [&](int64_t seconds) {
+        restarted.withViewKeyChain(bsx::Coins::XMR, [&](bsx::ViewKeyChain &c) {
+            dynamic_cast<bsx::xmr::Chain &>(c).m_info_retry_seconds = seconds;
+            return 0;
+        });
+    };
+    retry(1000);
+    fake->m_serve_next_block = true;
+    int steps = 0;
+    munit_assert_true(pump(restarted, [&] { return ++steps == 50; }));
+    fake->m_serve_next_block = false;
+    steps = 0;
+    munit_assert_true(pump(restarted, [&] { return ++steps == 50; }));
+    munit_assert_int64(xmrWalletOutputs(restarted)[0].m_block_time, ==, 0);
+    retry(1);
+    now += 1000;
     const int64_t paid_time = (int64_t)testBlock(miner, paid_height, {}).timestamp;
     munit_assert_true(pump(restarted, [&] {
         const auto outputs = xmrWalletOutputs(restarted);
