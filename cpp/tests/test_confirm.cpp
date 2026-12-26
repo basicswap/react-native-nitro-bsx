@@ -3600,6 +3600,12 @@ MunitResult test_lock_a_is_publishing_once_sent(const MunitParameter params[], v
     lock_a.m_tx_data = {0x01, 0x02, 0x03};
     const int64_t action_id = queueAction(swap_info, {lock_a}, bsx::ActionTypes::SEND_LOCK_TXA);
 
+    // No connected server takes it, so it never left the device
+    client->stop();
+    munit_assert(0 == module.checkActions(module.getTime()));
+    munit_assert_int(swapTxState(lock_a.m_txid), ==, bsx::TxStates::CREATED);
+    munit_assert(0 == client->start(module.getTime()));
+    module.m_time->m_offset += 5;
     munit_assert(0 == module.checkActions(module.getTime()));
     munit_assert(
         client->waitingForResponse(action_id, bsx::ElectrumMessageTypes::BROADCAST_TRANSACTION));
@@ -3616,6 +3622,7 @@ MunitResult test_lock_a_is_publishing_once_sent(const MunitParameter params[], v
     broadcastReply(0, action_id, {{"result", bsx::hex_str(lock_a.m_txid)}}, lock_a.m_txid);
     munit_assert_int(swapTxState(lock_a.m_txid), ==, bsx::TxStates::PUBLISHED);
 
+    module.m_time->m_offset -= 5;
     client->stop();
     server.stop();
     return MUNIT_OK;
