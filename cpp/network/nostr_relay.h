@@ -9,6 +9,7 @@
 #include "network/websocket.h"
 #include "support/coop.h"
 #include "util/mutex.h"
+#include "util/time.h"
 
 #include <atomic>
 #include <deque>
@@ -30,9 +31,12 @@ struct OkResult {
 };
 
 // One relay connection speaking NIP-01. The owner reconnects it; subscriptions survive reconnects.
-class Relay {
+class Relay : public TimeBase {
   public:
-    explicit Relay(std::string url) : m_url(std::move(url)) {}
+    Relay(std::string url, std::shared_ptr<TimeKeeper> time_keeper)
+        : TimeBase(std::move(time_keeper)), m_url(std::move(url))
+    {
+    }
     ~Relay() { finalise(); }
 
     int connect();
@@ -56,6 +60,9 @@ class Relay {
     static constexpr size_t MAX_MESSAGE_SIZE{131072};
     static constexpr size_t MAX_QUEUED_EVENTS{512};
     static constexpr size_t MAX_QUEUED_OKS{512};
+    // A relay with nothing to send can stay silent, so it's asked for a PONG
+    static constexpr int64_t PING_SILENT_SECONDS{240};
+    static constexpr int64_t PING_TIMEOUT_SECONDS{60};
 
   private:
     void listener();
@@ -71,6 +78,8 @@ class Relay {
     CoopThread m_listener_thread;
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_connected{false};
+    int64_t m_last_received{0};
+    int64_t m_ping_sent{0}; // 0 when no ping is waiting for an answer
     ws::MessageAssembler m_assembler;
 
     BSX_MUTEX m_mtx_send;

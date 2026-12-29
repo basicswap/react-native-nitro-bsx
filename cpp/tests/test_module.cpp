@@ -3192,6 +3192,7 @@ static MunitResult test_silent_connection(const MunitParameter params[], void *d
     listenerPass();
     munit_assert_false(bridge.isConnected());
     munit_assert_true(bridge.maintain(bridge.getTime()));
+    listenerPass();
     munit_assert_true(bridge.isConnected());
     munit_assert_int(2, ==, glue.connections());
     return MUNIT_OK;

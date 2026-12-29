@@ -113,7 +113,7 @@ static MunitResult test_nostr_relay_round_trip(const MunitParameter params[], vo
     unsigned char seckey[32];
     randomKey(c.ctx, seckey);
     FakeNostrRelay fake;
-    bsx::nostr::Relay relay(fake.url());
+    bsx::nostr::Relay relay(fake.url(), std::make_shared<bsx::TimeKeeper>());
     munit_assert_int(0, ==, relay.subscribe("s", KIND_FILTER));
     munit_assert_int(0, ==, relay.connect());
     munit_assert_true(relay.isConnected());
@@ -144,7 +144,7 @@ static MunitResult test_nostr_relay_round_trip(const MunitParameter params[], vo
 static MunitResult test_nostr_relay_resubscribes(const MunitParameter params[], void *data)
 {
     FakeNostrRelay fake;
-    bsx::nostr::Relay relay(fake.url());
+    bsx::nostr::Relay relay(fake.url(), std::make_shared<bsx::TimeKeeper>());
     munit_assert_int(0, ==, relay.subscribe("s", KIND_FILTER));
     munit_assert_int(0, ==, relay.connect());
     munit_assert_true(
@@ -166,7 +166,7 @@ static MunitResult test_nostr_relay_ignores_malformed(const MunitParameter param
     unsigned char seckey[32];
     randomKey(c.ctx, seckey);
     FakeNostrRelay fake;
-    bsx::nostr::Relay relay(fake.url());
+    bsx::nostr::Relay relay(fake.url(), std::make_shared<bsx::TimeKeeper>());
     munit_assert_int(0, ==, relay.subscribe("s", KIND_FILTER));
     munit_assert_int(0, ==, relay.connect());
     munit_assert_true(
@@ -186,6 +186,52 @@ static MunitResult test_nostr_relay_ignores_malformed(const MunitParameter param
     munit_assert_string_equal(got.id.c_str(), event.id.c_str());
     munit_assert_false(relay.popEvent(sub_id, got));
     munit_assert_true(relay.isConnected());
+    return MUNIT_OK;
+}
+
+static MunitResult test_nostr_relay_silent(const MunitParameter params[], void *data)
+{
+    using bsx::nostr::Relay;
+    FakeNostrRelay fake;
+    auto time = std::make_shared<bsx::TimeKeeper>();
+    time->m_mocktime_set = true;
+    time->m_mocktime = 1000000;
+    Relay relay(fake.url(), time);
+    // Longer than the listener waits for data before it looks at the time
+    const auto advance = [&](int64_t seconds) {
+        time->m_mocktime += seconds;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    };
+
+    munit_assert_int(0, ==, relay.connect());
+    advance(Relay::PING_SILENT_SECONDS);
+    munit_assert_int(0, ==, fake.pings());
+    advance(1);
+    munit_assert_int(1, ==, fake.pings());
+    advance(Relay::PING_TIMEOUT_SECONDS + 1);
+    munit_assert_true(relay.isConnected());
+    munit_assert_int(1, ==, fake.pings());
+
+    fake.ignorePings();
+    advance(Relay::PING_SILENT_SECONDS);
+    munit_assert_int(2, ==, fake.pings());
+    fake.sendRaw("anything");
+    advance(0);
+    advance(Relay::PING_TIMEOUT_SECONDS + 1);
+    munit_assert_true(relay.isConnected());
+    advance(Relay::PING_SILENT_SECONDS);
+    munit_assert_int(3, ==, fake.pings());
+    advance(Relay::PING_TIMEOUT_SECONDS);
+    munit_assert_true(relay.isConnected());
+    munit_assert_int(3, ==, fake.pings());
+    advance(1);
+    munit_assert_false(relay.isConnected());
+
+    munit_assert_int(0, ==, relay.connect());
+    advance(0);
+    munit_assert_true(relay.isConnected());
+    munit_assert_int(2, ==, fake.connections());
+    munit_assert_int(3, ==, fake.pings());
     return MUNIT_OK;
 }
 
@@ -571,6 +617,8 @@ static MunitTest tests[] = {
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"nostr_relay_resubscribes", test_nostr_relay_resubscribes, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"nostr_relay_silent", test_nostr_relay_silent, NULL, NULL, MUNIT_TEST_OPTION_NONE,
+     NULL},
     {(char *)"nostr_relay_ignores_malformed", test_nostr_relay_ignores_malformed, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"nostr_parts", test_nostr_parts, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},

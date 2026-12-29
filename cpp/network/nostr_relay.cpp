@@ -8,6 +8,8 @@
 #include "util/log.h"
 #include "util/random.h"
 
+#include <cinttypes>
+
 namespace bsx {
 namespace nostr {
 
@@ -156,6 +158,8 @@ int Relay::connect()
             return 1;
         }
     }
+    m_last_received = getTime();
+    m_ping_sent = 0;
     m_listener_thread = CoopThread(&Relay::listener, this);
     LOGI("Nostr relay %s: connected", m_url.c_str());
     return 0;
@@ -173,9 +177,20 @@ void Relay::listener()
             }
             break;
         }
+        const int64_t now = getTime();
         if (res != RecvResult::OK) {
+            if (m_ping_sent == 0 && now - m_last_received > PING_SILENT_SECONDS) {
+                sendFrame(ws::Opcodes::PING, nullptr, 0);
+                m_ping_sent = now;
+            } else if (m_ping_sent != 0 && now - m_ping_sent > PING_TIMEOUT_SECONDS) {
+                LOGW("Nostr relay %s: ping unanswered in %" PRId64 " seconds, reconnecting",
+                     m_url.c_str(), now - m_ping_sent);
+                break;
+            }
             continue;
         }
+        m_last_received = now;
+        m_ping_sent = 0;
         try {
             if (0 != m_assembler.feed(buffer, len)) {
                 LOGW("Nostr relay %s: bad frame", m_url.c_str());

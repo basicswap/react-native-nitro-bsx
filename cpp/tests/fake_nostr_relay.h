@@ -79,6 +79,9 @@ class FakeNostrRelay {
     }
 
     int port() const { return m_port; }
+    int pings() const { return m_pings; }
+    // The connections stay open, but pings are no longer answered
+    void ignorePings() { m_answer_pings = false; }
 
     void sendRaw(const std::string &text)
     {
@@ -186,6 +189,12 @@ class FakeNostrRelay {
                 if (opcode == bsx::ws::Opcodes::CLOSE) {
                     return;
                 }
+                if (opcode == bsx::ws::Opcodes::PING) {
+                    ++m_pings;
+                    if (m_answer_pings) {
+                        ::send(fd, "\x8a\x00", 2, MSG_NOSIGNAL);
+                    }
+                }
                 if (opcode == bsx::ws::Opcodes::TEXT) {
                     handle(fd, std::string(payload.begin(), payload.end()));
                 }
@@ -285,6 +294,8 @@ class FakeNostrRelay {
     std::vector<std::thread> m_client_threads;
     std::atomic<bool> m_stop{false};
     std::atomic<int> m_connections{0};
+    std::atomic<int> m_pings{0};
+    std::atomic<bool> m_answer_pings{true};
     std::mutex m_mtx;
     std::map<int, Subscriptions> m_clients;
     std::string m_close_reason;

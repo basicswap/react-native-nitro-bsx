@@ -195,7 +195,7 @@ int NostrTransport::connect()
     }
     m_relays.clear();
     for (const std::string &url : m_options.relays) {
-        auto relay = std::make_unique<Relay>(url);
+        auto relay = std::make_unique<Relay>(url, m_time);
         relay->m_tls_options = m_options.tls_options;
         std::string host, path, str_error;
         uint16_t port{0};

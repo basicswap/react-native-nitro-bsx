@@ -8445,7 +8445,10 @@ int BSXModule::deactivateSwap(const SwapId &swap_id)
     m_rejected_spenders.erase(swap_id);
     forgetViewKeyLock(swap_id);
 
-    std::vector<FilterData> filters = {FilterData("linked_id", swap_id)};
+    // The report of the swap's end can still be waiting for the glue
+    std::vector<FilterData> filters = {
+        FilterData("linked_id", swap_id),
+        FilterData("action_type", ComparisonTypes::NOT_EQUAL, ActionTypes::SEND_SWAP_ENDED)};
     if (0 != removeActions(filters)) {
         LOGE("deactivateSwap removeActions failed, swap %s", hex_str(swap_id).c_str());
     }
@@ -14381,6 +14384,18 @@ int BSXModule::checkActiveSwaps(int64_t now)
         return 1;
     }
     for (const auto &swap_id : swap_ids) {
+        std::vector<Action> actions;
+        std::vector<FilterData> filters = {FilterData("linked_id", swap_id),
+                                           FilterData("action_type", ActionTypes::SEND_SWAP_ENDED)};
+        rv = getActions(actions, filters);
+        if (rv != 0) {
+            LOGE("checkActiveSwaps: Failed to load actions");
+            continue;
+        }
+        if (actions.size() > 0) {
+            // A SEND_SWAP_ENDED is already queued
+            continue;
+        }
         LOGI("Re-sending SwapEnded for swap %s", hex_str(swap_id).c_str());
         Action new_action = initSwapAction(swap_id, ActionTypes::SEND_SWAP_ENDED);
         int64_t rowid;
@@ -21520,6 +21535,9 @@ int BSXModule::loadKeySL(std::vector<unsigned char> &key,
 
 int64_t BSXModule::getActionInterval(int action_type)
 {
+    if (action_type == ActionTypes::SEND_SWAP_ENDED) {
+        return m_settings.m_resend_msg_seconds;
+    }
     int64_t min_interval{1};
     int64_t max_interval{4};
 

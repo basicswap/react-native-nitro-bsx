@@ -4265,7 +4265,8 @@ MunitResult test_abandon_stops_a_swap(const MunitParameter params[],
 
     munit_assert_int(module.abandonSwap(swap_id), ==, 0);
     munit_assert_int(storedSwapState(swap_id), ==, bsx::SwapStates::ABANDONED);
-    munit_assert_size(queued(), ==, 0);
+    munit_assert_size(queued(), ==, 1);
+    munit_assert_int(loadActions(swap_id)[0].m_action_type, ==, bsx::ActionTypes::SEND_SWAP_ENDED);
     munit_assert_int(module.abandonSwap(swap_id), ==, 2);
 
     const std::vector<unsigned char> completed(28, 0x7e);
@@ -4554,6 +4555,83 @@ MunitResult test_claim_reported_when_accepted(const MunitParameter params[],
     munit_assert(endedResending(swap, later));
     ackSwap(swap.m_swap_id);
     munit_assert(!endedResending(swap, later));
+    return MUNIT_OK;
+}
+
+static void checkActiveSwaps(int64_t now) NO_THREAD_SAFETY_ANALYSIS
+{
+    BSX_SCOPED_LOCK lock(module.m_mtx_db);
+    munit_assert(0 == module.checkActiveSwaps(now));
+}
+
+MunitResult test_swap_ended_report_outlives_the_swap(const MunitParameter params[],
+                                                     void *data) NO_THREAD_SAFETY_ANALYSIS
+{
+    auto swap = endedSwap(0x75, bsx::OfferKinds::BRIDGED);
+    const auto &swap_id = swap.m_swap_id;
+    const int64_t now = module.getTime();
+    const int64_t resend = module.m_settings.m_resend_msg_seconds;
+    munit_assert_int64(resend, ==, 60);
+    const auto queue = [&](int action_type, int64_t trigger_at) {
+        bsx::Action action;
+        action.m_linked_type = bsx::Concepts::SWAP;
+        action.m_linked_id = swap_id;
+        action.m_action_type = action_type;
+        action.m_trigger_at = trigger_at;
+        int64_t rowid;
+        BSX_SCOPED_LOCK lock(module.m_mtx_db);
+        munit_assert(0 == module.openDB());
+        munit_assert(0 == module.saveAction(rowid, action));
+        munit_assert(0 == module.closeDB());
+    };
+    const auto retriesLogged = [&] {
+        int64_t num_events{0};
+        BSX_SCOPED_LOCK lock(module.m_mtx_db);
+        munit_assert(0 == module.openDB());
+        munit_assert(0 == module.countEvents(
+                              num_events,
+                              {bsx::FilterData("swap_id", swap_id),
+                               bsx::FilterData("event_type", bsx::EventLogTypes::RETRY_ACTION)}));
+        munit_assert(0 == module.closeDB());
+        return num_events;
+    };
+
+    // The glue can't be reached as the swap ends and is deactivated
+    setEndedState(swap, bsx::SwapStates::COMPLETED);
+    queue(bsx::ActionTypes::DEACTIVATE_SWAP, now);
+    queue(bsx::ActionTypes::SEND_MERCY_TX, now + 100000);
+    module.m_sent.clear();
+    module.m_fail_sends = true;
+    munit_assert(0 == module.checkActions(now + 1));
+    munit_assert_size(module.m_sent.size(), ==, 1);
+    auto actions = loadActions(swap_id);
+    munit_assert_size(actions.size(), ==, 1);
+    munit_assert_int(actions[0].m_action_type, ==, bsx::ActionTypes::SEND_SWAP_ENDED);
+    munit_assert_int64(actions[0].m_trigger_at, ==, now + 1 + resend);
+
+    munit_assert(0 == module.checkActions(now + resend));
+    munit_assert_size(module.m_sent.size(), ==, 1);
+    module.m_fail_sends = false;
+    module.m_sent.clear();
+    munit_assert(0 == module.checkActions(now + 1 + resend));
+    munit_assert_int(sentEndedState(), ==, bsx::SwapStates::COMPLETED);
+    munit_assert_size(loadActions(swap_id).size(), ==, 0);
+
+    // Sent but not acked, with the glue gone again: one retry a minute is logged, not one a pass
+    const int64_t later = module.getTime() + resend + 1;
+    const int64_t logged = retriesLogged();
+    module.m_fail_sends = true;
+    checkActiveSwaps(later);
+    munit_assert(0 == module.checkActions(later));
+    munit_assert_int64(retriesLogged(), ==, logged + 2);
+    checkActiveSwaps(later + 6);
+    munit_assert(0 == module.checkActions(later + 6));
+    munit_assert_int64(retriesLogged(), ==, logged + 2);
+    munit_assert_size(loadActions(swap_id).size(), ==, 1);
+    module.m_fail_sends = false;
+
+    munit_assert(0 == module.removeSwap(swap_id));
+    munit_assert_size(loadActions(swap_id).size(), ==, 0);
     return MUNIT_OK;
 }
 
@@ -5093,6 +5171,8 @@ static MunitTest tests[] = {
     {(char *)"bad_tx_reply_closes_db", test_bad_tx_reply_closes_db, setup_test_confirm,
      teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"swap_ended_reported_until_acked", test_swap_ended_reported_until_acked,
+     setup_test_confirm, teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"swap_ended_report_outlives_the_swap", test_swap_ended_report_outlives_the_swap,
      setup_test_confirm, teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"claim_reported_when_accepted", test_claim_reported_when_accepted, setup_test_confirm,
      teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
