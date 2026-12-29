@@ -6,6 +6,7 @@
 
 #include "util/log.h"
 
+#include <cinttypes>
 #include <cstring>
 
 namespace bsx {
@@ -131,6 +132,7 @@ int Bridge::connect()
     }
 
     m_running = true;
+    m_last_received = getTime();
     setConnected(true);
     m_listener_thread = CoopThread(&Bridge::listener, this);
     LOGI("Bridge: connected to %s:%d", m_host.c_str(), m_port);
@@ -147,9 +149,16 @@ void Bridge::listener()
             LOGW("Bridge: %s connection lost", m_host.c_str());
             break;
         }
+        const int64_t now = getTime();
         if (res != RecvResult::OK) {
+            if (now - m_last_received > MAX_SILENT_SECONDS) {
+                LOGW("Bridge: %s nothing received in %" PRId64 " seconds, reconnecting",
+                     m_host.c_str(), now - m_last_received);
+                break;
+            }
             continue;
         }
+        m_last_received = now;
         try {
             if (0 != m_assembler.feed(buffer, len)) {
                 LOGW("Bridge: %s bad frame", m_host.c_str());

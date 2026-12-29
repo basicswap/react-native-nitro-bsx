@@ -90,6 +90,8 @@ class Bridge : public BridgeLink {
     TlsOptions m_tls_options;
     ProxyOptions m_proxy;
     int64_t m_last_connection_attempt{0};
+    // The glue pings a client it has heard nothing from in 240 seconds
+    static constexpr int64_t MAX_SILENT_SECONDS{600};
 
   private:
     void listener();
@@ -104,6 +106,7 @@ class Bridge : public BridgeLink {
     CoopThread m_listener_thread;
     std::atomic<bool> m_running{false};
     std::atomic<bool> m_connected{false};
+    int64_t m_last_received{0};
     ws::MessageAssembler m_assembler;
     BSX_MUTEX m_mtx_send;
     BSX_MUTEX m_mtx_received;

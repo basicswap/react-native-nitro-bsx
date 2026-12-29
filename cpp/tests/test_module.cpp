@@ -3165,6 +3165,38 @@ static MunitResult test_connection_problem(const MunitParameter params[], void *
     return MUNIT_OK;
 }
 
+static MunitResult test_silent_connection(const MunitParameter params[], void *data)
+{
+    FakeNostrRelay glue;
+    bsx::Bridge bridge;
+    bridge.m_time = std::make_shared<bsx::TimeKeeper>();
+    bridge.m_time->m_mocktime_set = true;
+    bridge.m_time->m_mocktime = 1000000;
+    bridge.m_host = "127.0.0.1";
+    bridge.m_port = glue.port();
+    // Longer than the listener waits for data before it looks at the time
+    const auto listenerPass = [] { std::this_thread::sleep_for(std::chrono::milliseconds(1500)); };
+
+    munit_assert_int(0, ==, bridge.connect());
+    bridge.m_time->m_mocktime += bsx::Bridge::MAX_SILENT_SECONDS;
+    listenerPass();
+    munit_assert_true(bridge.isConnected());
+    glue.sendRaw("anything");
+    listenerPass();
+    bridge.m_time->m_mocktime += bsx::Bridge::MAX_SILENT_SECONDS;
+    listenerPass();
+    munit_assert_true(bridge.isConnected());
+    munit_assert_int(1, ==, glue.connections());
+
+    bridge.m_time->m_mocktime += 1;
+    listenerPass();
+    munit_assert_false(bridge.isConnected());
+    munit_assert_true(bridge.maintain(bridge.getTime()));
+    munit_assert_true(bridge.isConnected());
+    munit_assert_int(2, ==, glue.connections());
+    return MUNIT_OK;
+}
+
 static MunitResult test_nostr_bridge(const MunitParameter params[], void *data)
 {
     const std::string dir = "/tmp/mbsx_unittests_nostr_bridge";
@@ -3369,6 +3401,8 @@ static MunitTest tests[] = {
     {(char *)"test_chain_work_without_the_glue", test_chain_work_without_the_glue, NULL, NULL,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_connection_problem", test_connection_problem, NULL, NULL, MUNIT_TEST_OPTION_NONE,
+     NULL},
+    {(char *)"test_silent_connection", test_silent_connection, NULL, NULL, MUNIT_TEST_OPTION_NONE,
      NULL},
     {(char *)"test_nostr_bridge", test_nostr_bridge, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {NULL, NULL, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL}};
