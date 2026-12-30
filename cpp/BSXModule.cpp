@@ -4413,7 +4413,7 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
     int rv = swap_offer.from_bytes(data.data() + 1, data.size() - 1);
     if (rv != 0) {
         LOGE("processSwapSetup failed to decode SwapSetup");
-        return 4;
+        return RefusalCodes::MALFORMED;
     }
 
     LOGI("Incoming swap setup: %s for request: %s", hex_str(msg_id).c_str(),
@@ -4422,15 +4422,15 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
     const int64_t now = replay ? replay->m_at : getTime();
     if (swap_offer.expire_at <= 0) {
         LOGE("processSwapSetup offer has no expiry");
-        return 4;
+        return RefusalCodes::BAD_EXPIRY;
     }
     if (swap_offer.expire_at <= now) {
         LOGE("processSwapSetup offer expired at %" PRId64, swap_offer.expire_at);
-        return 4;
+        return RefusalCodes::EXPIRED;
     }
     if (swap_offer.expire_at > now + m_settings.m_max_offer_valid_seconds) {
         LOGE("processSwapSetup offer expiry too far out: %" PRId64, swap_offer.expire_at);
-        return 4;
+        return RefusalCodes::BAD_EXPIRY;
     }
 
     if (swap_offer.lock_type != TxLockTypes::SEQUENCE_LOCK_TIME) {
@@ -4438,7 +4438,7 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
             strprintf("BSXModule::processSwapSetup invalid lock type: %d", swap_offer.lock_type);
         if (!m_settings.m_debug || m_settings.m_chain_type != ChainParams::REGTEST) {
             LOGE("processSwapSetup %s", str_error.c_str());
-            return 4;
+            return RefusalCodes::LOCK_TERMS;
         } else {
             LOGW("processSwapSetup %s", str_error.c_str());
         }
@@ -4451,7 +4451,7 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
             (check_ci_to && !check_ci_to->checkFeeRate(swap_offer.fee_rate_to, now, str_error))) {
             if (!m_settings.m_debug || m_settings.m_chain_type != ChainParams::REGTEST) {
                 LOGE("processSwapSetup %s", str_error.c_str());
-                return 4;
+                return RefusalCodes::FEE_RATE;
             } else {
                 LOGW("processSwapSetup %s", str_error.c_str());
             }
@@ -4467,7 +4467,7 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
             // A lost refusal ack would otherwise leave the server holding the accept
             if (swap_info_existing.m_state == SwapStates::REJECTED) {
                 LOGI("Refusing resent swap setup: %s", hex_str(msg_id).c_str());
-                return 6;
+                return RefusalCodes::REFUSED_BEFORE;
             }
             LOGI("Ignoring duplicate swap setup: %s", hex_str(msg_id).c_str());
             return ReturnTypes::DUPLICATE;
@@ -4479,7 +4479,7 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
         LOGE("processSwapSetup names no accepted offer of request %s",
              hex_str(swap_offer.swap_request_id).c_str());
         closeDB();
-        return 4;
+        return RefusalCodes::NO_ACCEPTED_OFFER;
     }
     if (!offer.m_provider_key.empty()) {
         std::vector<unsigned char> context;
@@ -4489,13 +4489,13 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
             LOGE("processSwapSetup: not signed by the offer's provider %s",
                  providerFingerprint(offer.m_provider_key).c_str());
             closeDB();
-            return 4;
+            return RefusalCodes::PROVIDER_SIGNATURE;
         }
     }
     if (offer.m_kind == OfferKinds::BRIDGED && swap_offer.bsx_bid_id.size() != 28) {
         LOGE("processSwapSetup names no bsx bid");
         closeDB();
-        return 4;
+        return RefusalCodes::NO_NETWORK_BID;
     }
     const bool reverse_private =
         offer.m_kind == OfferKinds::PRIVATE && offer.m_coin_from != request.m_coin_from;
@@ -4517,7 +4517,7 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
         if (!m_settings.m_debug || m_settings.m_chain_type != ChainParams::REGTEST) {
             LOGE("processSwapSetup %s", str_error.c_str());
             closeDB();
-            return 4;
+            return RefusalCodes::LOCK_TERMS;
         } else {
             LOGW("processSwapSetup %s", str_error.c_str());
         }
@@ -4527,14 +4527,14 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
     if (request.m_expire_at <= now) {
         LOGE("processSwapSetup request ended: %s", hex_str(swap_offer.swap_request_id).c_str());
         closeDB();
-        return 4;
+        return RefusalCodes::REQUEST_ENDED;
     }
     if (!replay && swap_offer.protocol_version != request.m_protocol_version) {
         LOGE("processSwapSetup version %d differs from request %s's %d",
              swap_offer.protocol_version, hex_str(swap_offer.swap_request_id).c_str(),
              request.m_protocol_version);
         closeDB();
-        return 4;
+        return RefusalCodes::PROTOCOL_VERSION;
     }
     {
         // One swap per accept: a second would spend the same utxos again.
@@ -4542,13 +4542,13 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
         if (has_swap < 0) {
             LOGE("processSwapSetup: loadSwapRequestSwaps failed.");
             closeDB();
-            return 1;
+            return RefusalCodes::INTERNAL;
         }
         if (has_swap > 0) {
             LOGE("processSwapSetup request %s already has a swap",
                  hex_str(swap_offer.swap_request_id).c_str());
             closeDB();
-            return 4;
+            return RefusalCodes::REQUEST_HAS_SWAP;
         }
     }
     if (swap_offer.coin_type_from != offer.m_coin_from ||
@@ -4557,7 +4557,7 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
              hex_str(offer.m_offer_id).c_str());
         rejectAcceptedOffer(offer);
         closeDB();
-        return 4;
+        return RefusalCodes::COINS;
     }
 
     db::SwapRequestData swap_request_data;
@@ -4566,7 +4566,7 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
     if (0 != rv) {
         LOGE("loadSwapRequest failed.");
         closeDB();
-        return 1;
+        return RefusalCodes::INTERNAL;
     }
 
     auto ci_from = ci(offer.m_coin_from);
@@ -4575,12 +4575,12 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
     if (!ci_from) {
         LOGE("processSwapSetup unknown coin from.");
         closeDB();
-        return 5;
+        return RefusalCodes::COIN_INACTIVE;
     }
     if (!ci_to || !ci_request_to) {
         LOGE("processSwapSetup unknown coin to.");
         closeDB();
-        return 6;
+        return RefusalCodes::COIN_INACTIVE;
     }
     int64_t dust_to{0};
     if (replay) {
@@ -4640,11 +4640,11 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
             if (0 !=
                 ci_from->getScriptForPubkeyHash(swap_info.m_change_script, offer.m_change_script)) {
                 closeDB();
-                return 5;
+                return RefusalCodes::CHANGE_ADDRESS;
             }
         } else if (offer.m_change_script.empty()) {
             closeDB();
-            return 5;
+            return RefusalCodes::CHANGE_ADDRESS;
         } else {
             swap_info.m_change_script = offer.m_change_script;
             swap_info.m_change_as_given = true;
@@ -4667,14 +4667,14 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
         if (swap_offer.lock_tx_a_refund_sig_l.size() != 0) {
             LOGE("offer tx_a_refund_sig_l is set");
             closeDB();
-            return 4;
+            return RefusalCodes::REFUND_SIGS;
         }
         const bool no_sig_f = swap_offer.lock_tx_a_refund_sig_f.empty();
         if (no_sig_f != swap_offer.lock_tx_a_refund_spend_otves_f.empty() ||
             (no_sig_f && offer.m_kind != OfferKinds::BRIDGED)) {
             LOGE("offer tx_a_refund_sig_f is missing");
             closeDB();
-            return 4;
+            return RefusalCodes::REFUND_SIGS;
         }
     } else if (offer.m_coin_from == request.m_coin_to && offer.m_coin_to == request.m_coin_from) {
         swap_info.m_initiating = false;
@@ -4691,12 +4691,12 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
             swap_offer.lock_tx_a_refund_spend_otves_f.size() != 0) {
             LOGE("offer tx_a_refund_sig_f is set");
             closeDB();
-            return 4;
+            return RefusalCodes::REFUND_SIGS;
         }
     } else {
         LOGE("Coin types don't match");
         closeDB();
-        return 4;
+        return RefusalCodes::COINS;
     }
 
     if (ci_to->curveType() == Curves::ed25519) {
@@ -4706,7 +4706,7 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
         }
         if (rv_keys != 0) {
             closeDB();
-            return 1;
+            return rv_keys == 2 ? RefusalCodes::FEES : RefusalCodes::KEYS;
         }
     } else if (ci_to->curveType() == Curves::secp256k1) {
         const char *msg =
@@ -4715,7 +4715,7 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
             LOGE("Participant chain b pubkey invalid.");
             // setSwapError(swap_info, "verifySCLockTx failed", str_error);
             closeDB();
-            return 1;
+            return RefusalCodes::KEYS;
         }
         const std::vector<unsigned char> &context =
             offer.m_kind != OfferKinds::BRIDGED ? offer.m_offer_id
@@ -4726,12 +4726,12 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
         if (rv != 0 || *premote_pkb_a != *premote_pkb) {
             LOGE("verify participant chain b sig failed %d.", rv);
             closeDB();
-            return 1;
+            return RefusalCodes::KEYS;
         }
     } else {
         LOGE("unknown coin to curve %d.", ci_to->curveType());
         closeDB();
-        return 1;
+        return RefusalCodes::INTERNAL;
     }
 
     // Proofs of ownership for kal and kaf are not necessary as signatures from kal and kaf are
@@ -4739,14 +4739,14 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
     if (0 != ci_from->verifySCLockTx(swap_info, str_error)) {
         setSwapError(swap_info, "verifySCLockTx failed", str_error);
         closeDB();
-        return 1;
+        return RefusalCodes::LOCK_TX_A;
     }
     if (0 != checkFeeCap(swap_info.m_participating ? swap_info.m_coin_to : swap_info.m_coin_from,
                          swap_info.m_participating ? swap_info.m_coin_from : swap_info.m_coin_to,
                          str_error)) {
         setSwapError(swap_info, "Platform fee refused", str_error);
         closeDB();
-        return 1;
+        return RefusalCodes::FEES;
     }
     const int rv_fees = snapshotSwapFees(swap_info, offer, str_error);
     if (rv_fees != 0) {
@@ -4755,7 +4755,7 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
                                             : "Platform fees unavailable";
         setSwapError(swap_info, reason, str_error);
         closeDB();
-        return 1;
+        return rv_fees == 2 ? RefusalCodes::AMOUNTS : RefusalCodes::FEES;
     }
     // When initiating this client funds lock tx a
     // Check that the lock tx a inputs are the accept's
@@ -4768,24 +4768,24 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
         if (0 != ci_from->verifySCLockTxInputs(swap_info, offer.m_accept_utxos, str_error)) {
             setSwapError(swap_info, "verifySCLockTxInputs failed", str_error);
             closeDB();
-            return 1;
+            return RefusalCodes::LOCK_TX_A_INPUTS;
         }
         if (0 != loadSwapFees(fee_outputs, swap_info)) {
             setSwapError(swap_info, "loadSwapFees failed", str_error);
             closeDB();
-            return 1;
+            return RefusalCodes::INTERNAL;
         }
         if (0 != loadSwapRequestOutputs(request_outputs, swap_info.m_request_id)) {
             setSwapError(swap_info, "loadSwapRequestOutputs failed", str_error);
             closeDB();
-            return 1;
+            return RefusalCodes::INTERNAL;
         }
         if (0 != ci_from->verifySCLockTxOutputs(swap_info, fee_outputs, request_outputs,
                                                 lockTxAFeeRate(request, swap_info.m_fee_rate_from),
                                                 str_error)) {
             setSwapError(swap_info, "verifySCLockTxOutputs failed", str_error);
             closeDB();
-            return 1;
+            return RefusalCodes::LOCK_TX_A_OUTPUTS;
         }
     }
     std::vector<SwapFeeOutput> spend_fee_outputs;
@@ -4793,17 +4793,17 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
         0 != ci_from->verifySCLockSpendTx(swap_info, spend_fee_outputs, str_error)) {
         setSwapError(swap_info, "verifySCLockSpendTx failed", str_error);
         closeDB();
-        return 1;
+        return RefusalCodes::LOCK_SPEND_TX;
     }
     if (0 != ci_from->verifySCLockRefundTx(swap_info, str_error)) {
         setSwapError(swap_info, "verifySCLockRefundTx failed", str_error);
         closeDB();
-        return 1;
+        return RefusalCodes::REFUND_TX;
     }
     if (0 != ci_from->verifySCLockRefundSpendTx(swap_info, str_error)) {
         setSwapError(swap_info, "verifySCLockRefundSpendTx failed", str_error);
         closeDB();
-        return 1;
+        return RefusalCodes::REFUND_SPEND_TX;
     }
 
     swap_info.m_state = SwapStates::RECEIVED;
@@ -4818,14 +4818,14 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
     if (!step.isOpen()) {
         LOGE("tryProcessSwapSetup: savepoint failed.");
         closeDB();
-        return 1;
+        return RefusalCodes::INTERNAL;
     }
     int64_t si_rowid{0};
     rv = saveSwapInfo(si_rowid, swap_info);
     if (rv) {
         LOGE("saveSwapInfo failed");
         closeDB();
-        return 1;
+        return RefusalCodes::INTERNAL;
     }
     if (ci_to->viewKeyChain()) {
         const int kbv_type = swap_info.m_initiating ? KeyTypes::KBVF : KeyTypes::KBVL;
@@ -4834,7 +4834,7 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
             0 != saveSwapKey(kbv_sealed, swap_info.m_swap_id, kbv_type)) {
             LOGE("tryProcessSwapSetup: saving the counterparty's kbv failed.");
             closeDB();
-            return 1;
+            return RefusalCodes::INTERNAL;
         }
     }
     logEvent(swap_info.m_swap_id, EventLogTypes::STATE_CHANGED, swap_info.m_state);
@@ -4853,7 +4853,7 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
             LOGE("tryProcessSwapSetup: release failed.");
         }
         closeDB();
-        return 6;
+        return RefusalCodes::OFFER_MISMATCH;
     }
 
     if (replay && replay->m_signed) {
@@ -4868,13 +4868,13 @@ int BSXModule::tryProcessSwapSetup(const std::vector<unsigned char> &msg_id,
         if (0 != saveAction(rowid, new_action)) {
             LOGE("tryProcessSwapSetup: saveAction failed.");
             closeDB();
-            return 1;
+            return RefusalCodes::INTERNAL;
         }
     }
     if (0 != step.release()) {
         LOGE("tryProcessSwapSetup: release failed.");
         closeDB();
-        return 1;
+        return RefusalCodes::INTERNAL;
     }
     closeDB();
 
@@ -5058,9 +5058,9 @@ int BSXModule::processSwapSetup(const std::vector<unsigned char> &msg_id,
                                 const std::vector<unsigned char> &data)
 {
     std::vector<unsigned char> swap_id;
-    int rv =
-        npb::payloadId(swap_id, npb::GLUE_SWAP_SETUP, msg_id, data.data() + 1, data.size() - 1);
-    if (rv == 0) {
+    int rv{RefusalCodes::MALFORMED};
+    if (0 ==
+        npb::payloadId(swap_id, npb::GLUE_SWAP_SETUP, msg_id, data.data() + 1, data.size() - 1)) {
         rv = tryProcessSwapSetup(swap_id, data);
     }
     // Left unacked, the glue sends it again; any ack ends its resends
@@ -5123,21 +5123,21 @@ int BSXModule::tryProcessSwapLockSigs(const std::vector<unsigned char> &msg_id,
     npb::SwapLockSigs lock_sigs;
     if (0 != lock_sigs.from_bytes(data.data() + 1, data.size() - 1)) {
         LOGE("processSwapLockSigs failed to decode SwapLockSigs");
-        return 4;
+        return RefusalCodes::MALFORMED;
     }
     if (lock_sigs.swap_id.size() != 28 || lock_sigs.lock_tx_a_refund_sig_f.empty() ||
         lock_sigs.lock_tx_a_refund_spend_otves_f.empty()) {
         LOGE("processSwapLockSigs: invalid SwapLockSigs");
-        return 4;
+        return RefusalCodes::MALFORMED;
     }
     if (0 != openDB()) {
-        return 1;
+        return RefusalCodes::INTERNAL;
     }
     SwapInfo swap_info;
     if (0 != loadSwapInfo(swap_info, lock_sigs.swap_id)) {
         LOGE("processSwapLockSigs: unknown swap %s", hex_str(lock_sigs.swap_id).c_str());
         closeDB();
-        return 1;
+        return RefusalCodes::UNKNOWN_SWAP;
     }
     if (!swap_info.m_lock_tx_refund_a_sig_f.empty()) {
         if (swap_info.m_lock_tx_refund_a_sig_f == lock_sigs.lock_tx_a_refund_sig_f) {
@@ -5151,19 +5151,19 @@ int BSXModule::tryProcessSwapLockSigs(const std::vector<unsigned char> &msg_id,
         }
         closeDB();
         LOGE("Swap %s already has lock sigs", hex_str(lock_sigs.swap_id).c_str());
-        return 2;
+        return RefusalCodes::SWAP_STATE;
     }
     if (swap_info.m_state != SwapStates::AWAITING_LOCK_SIGS) {
         LOGE("Swap %s received lock sigs in state %s", hex_str(lock_sigs.swap_id).c_str(),
              SwapStates::to_str(swap_info.m_state));
         closeDB();
-        return 2;
+        return RefusalCodes::SWAP_STATE;
     }
     auto ci_from = ci(swap_info.m_coin_from);
     if (!ci_from) {
         LOGE("processSwapLockSigs unknown coin from.");
         closeDB();
-        return 5;
+        return RefusalCodes::COIN_INACTIVE;
     }
 
     swap_info.m_lock_tx_refund_a_sig_f = lock_sigs.lock_tx_a_refund_sig_f;
@@ -5180,7 +5180,7 @@ int BSXModule::tryProcessSwapLockSigs(const std::vector<unsigned char> &msg_id,
         logEvent(swap_info.m_swap_id, EventLogTypes::ERROR, log_message,
                  npb::MessageTypes::GLUE_SWAP_LOCK_SIGS);
         closeDB();
-        return 1;
+        return RefusalCodes::REFUND_SIGS;
     }
 
     std::vector<std::string> fields = {"lock_tx_refund_a_sig_f", "lock_tx_refund_spend_a_otves_f",
@@ -5266,7 +5266,7 @@ static int readPrivateOffer(OfferData &offer_data, npb::PrivateOffer &private_of
 {
     if (0 != private_offer.from_bytes(data.data() + 1, data.size() - 1)) {
         LOGE("processOffer failed to decode PrivateOffer");
-        return 4;
+        return RefusalCodes::MALFORMED;
     }
     LOGI("Incoming private offer: %s for request: %s", hex_str(offer_data.m_offer_id).c_str(),
          hex_str(private_offer.swap_request_id).c_str());
@@ -5274,7 +5274,7 @@ static int readPrivateOffer(OfferData &offer_data, npb::PrivateOffer &private_of
     // The glue's score of the provider, on a bridged offer's offerer_reliability scale
     if (private_offer.provider_reliability < 0 || private_offer.provider_reliability > 100) {
         LOGE("processOffer bad provider reliability");
-        return 4;
+        return RefusalCodes::MALFORMED;
     }
     offer_data.m_kind = OfferKinds::PRIVATE;
     offer_data.m_offerer_reliability = private_offer.provider_reliability;
@@ -5301,7 +5301,7 @@ static int readBridgedOffer(OfferData &offer_data, const std::vector<unsigned ch
     npb::BridgedOffer bridged_offer;
     if (0 != bridged_offer.from_bytes(data.data() + 1, data.size() - 1)) {
         LOGE("processOffer failed to decode BridgedOffer");
-        return 4;
+        return RefusalCodes::MALFORMED;
     }
     LOGI("Incoming bridged offer: %s for request: %s, bsx offer: %s",
          hex_str(offer_data.m_offer_id).c_str(), hex_str(bridged_offer.swap_request_id).c_str(),
@@ -5309,14 +5309,14 @@ static int readBridgedOffer(OfferData &offer_data, const std::vector<unsigned ch
 
     if (bridged_offer.bsx_offer_id.empty()) {
         LOGE("processOffer no bsx offer id");
-        return 4;
+        return RefusalCodes::MALFORMED;
     }
     // The server's word about the offerer, shown and never enforced - but a
     // server sending nonsense here is not one to take quotes from.
     if (bridged_offer.offerer_address.empty() || bridged_offer.offerer_address.size() > 128 ||
         bridged_offer.offerer_reliability < 0 || bridged_offer.offerer_reliability > 100) {
         LOGE("processOffer bad offerer fields");
-        return 4;
+        return RefusalCodes::MALFORMED;
     }
     offer_data.m_kind = OfferKinds::BRIDGED;
     offer_data.m_bsx_offer_id = bridged_offer.bsx_offer_id;
@@ -5388,7 +5388,7 @@ int BSXModule::checkProviderOffer(OfferData &offer_data, const npb::PrivateOffer
     if (offer.provider_label.size() > npb::MAX_PROVIDER_LABEL_BYTES) {
         LOGE("processOffer: the provider label is over %d bytes",
              (int)npb::MAX_PROVIDER_LABEL_BYTES);
-        return 4;
+        return RefusalCodes::MALFORMED;
     }
     std::vector<unsigned char> context;
     if (0 != npb::providerOfferContext(context, offer) ||
@@ -5396,7 +5396,7 @@ int BSXModule::checkProviderOffer(OfferData &offer_data, const npb::PrivateOffer
                               offer.provider_sig)) {
         LOGE("processOffer: offer %s fails its provider's signature",
              hex_str(offer_data.m_offer_id).c_str());
-        return 4;
+        return RefusalCodes::PROVIDER_SIGNATURE;
     }
     offer_data.m_provider_key = offer.provider_key;
     offer_data.m_provider_label = offer.provider_label;
@@ -5448,15 +5448,15 @@ int BSXModule::readOffer(OfferData &offer_data, const std::vector<unsigned char>
     }
     if (offer_data.m_expire_at <= now) {
         LOGE("processOffer offer expired at %" PRId64, offer_data.m_expire_at);
-        return 4;
+        return RefusalCodes::EXPIRED;
     }
     if (offer_data.m_expire_at > now + m_settings.m_max_offer_valid_seconds) {
         LOGE("processOffer offer expiry too far out: %" PRId64, offer_data.m_expire_at);
-        return 4;
+        return RefusalCodes::BAD_EXPIRY;
     }
     if (offer_data.m_amount_from <= 0 || offer_data.m_amount_to <= 0) {
         LOGE("processOffer invalid amounts");
-        return 4;
+        return RefusalCodes::AMOUNTS;
     }
     return 0;
 }
@@ -5471,7 +5471,7 @@ int BSXModule::tryProcessOffer(const std::vector<unsigned char> &msg_id,
         return rv;
     }
     if (0 != openDB()) {
-        return 1;
+        return RefusalCodes::INTERNAL;
     }
     rv = checkAndSaveOffer(offer_data, now, false);
     closeDB();
@@ -5493,7 +5493,7 @@ int BSXModule::checkAndSaveOffer(OfferData &offer_data, int64_t now, bool recove
     std::vector<SwapRequestInfo> requests;
     if (0 != getSwapRequestList(requests, &offer_data.m_request_id) || requests.empty()) {
         LOGE("processOffer unknown request %s", request_hex.c_str());
-        return 1;
+        return RefusalCodes::UNKNOWN_REQUEST;
     }
     const SwapRequestInfo &request = requests[0];
 
@@ -5501,17 +5501,17 @@ int BSXModule::checkAndSaveOffer(OfferData &offer_data, int64_t now, bool recove
         request.m_state != SwapRequestStates::OFFER_RECEIVED) {
         LOGE("processOffer request %s in state %s", request_hex.c_str(),
              SwapRequestStates::to_str(request.m_state));
-        return 4;
+        return RefusalCodes::REQUEST_ENDED;
     }
     if (request.m_expire_at <= now) {
         LOGE("processOffer request %s expired at %" PRId64, request_hex.c_str(),
              request.m_expire_at);
-        return 4;
+        return RefusalCodes::REQUEST_ENDED;
     }
     if (!recovering && offer_data.m_protocol_version != request.m_protocol_version) {
         LOGE("processOffer offer version %d differs from request %s's %d",
              offer_data.m_protocol_version, request_hex.c_str(), request.m_protocol_version);
-        return 4;
+        return RefusalCodes::PROTOCOL_VERSION;
     }
 
     // A bridged offer mirrors the request unless what it buys cannot hold lock tx a: bsx then
@@ -5527,21 +5527,21 @@ int BSXModule::checkAndSaveOffer(OfferData &offer_data, int64_t now, bool recove
     if (bridged ? !(mirrors || reversed) : !(app_follows ? mirrors : matches)) {
         LOGE("processOffer %s offer coins do not fit request %s",
              OfferKinds::to_str(offer_data.m_kind), request_hex.c_str());
-        return 4;
+        return RefusalCodes::COINS;
     }
     const auto ci_offer_from = ci(offer_data.m_coin_from);
     if (!ci_offer_from) {
         LOGE("processOffer unknown coin from.");
-        return 5;
+        return RefusalCodes::COIN_INACTIVE;
     }
     if (!ci_offer_from->canHoldLockA()) {
         LOGE("processOffer %s cannot hold lock tx a", ci_offer_from->coinTicker());
-        return 4;
+        return RefusalCodes::COINS;
     }
     auto ci_request_to = ci(request.m_coin_to);
     if (!ci(offer_data.m_coin_to) || !ci_request_to) {
         LOGE("processOffer unknown coin to.");
-        return 6;
+        return RefusalCodes::COIN_INACTIVE;
     }
 
     int64_t pays{0}, receives{0};
@@ -5554,14 +5554,14 @@ int BSXModule::checkAndSaveOffer(OfferData &offer_data, int64_t now, bool recove
         dust_to = ci_request_to->dustThreshold();
     } else if (0 != swapAmountFloor(dust_to, request.m_coin_to)) {
         LOGE("processOffer no %s fee estimate yet", ci_request_to->coinTicker());
-        return 1;
+        return RefusalCodes::NO_FEE_ESTIMATE;
     }
     std::string str_error;
     if (!checkOfferFloor(pays, receives, request.m_amount_from, request.m_spend_all, floor_to,
                          dust_to, ci_request_to->MaxMoney(), str_error)) {
         LOGE("processOffer %s offer outside the request's bounds: %s",
              OfferKinds::to_str(offer_data.m_kind), str_error.c_str());
-        return 4;
+        return RefusalCodes::AMOUNTS;
     }
     if (offer_data.m_kind == OfferKinds::BRIDGED &&
         (offer_data.m_lock_type != TxLockTypes::SEQUENCE_LOCK_TIME ||
@@ -5572,7 +5572,7 @@ int BSXModule::checkAndSaveOffer(OfferData &offer_data, int64_t now, bool recove
                       m_settings.m_min_lock_time_bridged, m_settings.m_max_lock_time_bridged);
         if (!m_settings.m_debug || m_settings.m_chain_type != ChainParams::REGTEST) {
             LOGE("processOffer %s", str_error.c_str());
-            return 4;
+            return RefusalCodes::LOCK_TERMS;
         }
         LOGW("processOffer %s", str_error.c_str());
     }
@@ -5586,7 +5586,7 @@ int BSXModule::checkAndSaveOffer(OfferData &offer_data, int64_t now, bool recove
             if (!m_settings.m_debug || m_settings.m_chain_type != ChainParams::REGTEST) {
                 LOGE("processOffer %s offer %s", OfferKinds::to_str(offer_data.m_kind),
                      str_error.c_str());
-                return 4;
+                return RefusalCodes::FEE_RATE;
             }
             LOGW("processOffer %s offer %s", OfferKinds::to_str(offer_data.m_kind),
                  str_error.c_str());
@@ -5601,7 +5601,7 @@ int BSXModule::checkAndSaveOffer(OfferData &offer_data, int64_t now, bool recove
         if (!bridged && app_fee_rate != request.m_fee_rate_from) {
             LOGE("processOffer %s offer cannot fund spend-all request %s at its fee rate",
                  OfferKinds::to_str(offer_data.m_kind), request_hex.c_str());
-            return 4;
+            return RefusalCodes::FEE_RATE;
         }
     }
 
@@ -5618,25 +5618,25 @@ int BSXModule::checkAndSaveOffer(OfferData &offer_data, int64_t now, bool recove
                  ", request %" PRId64 " for %" PRId64,
                  offer_data.m_amount_from, offer_data.m_amount_to, request.m_min_amount_to,
                  request.m_amount_from);
-            return 4;
+            return RefusalCodes::RATE;
         }
     }
 
     if (0 != checkOfferFees(offer_data, request, str_error)) {
         LOGE("processOffer %s offer fees refused: %s", OfferKinds::to_str(offer_data.m_kind),
              str_error.c_str());
-        return 4;
+        return RefusalCodes::FEES;
     }
 
     std::vector<OfferData> stored;
     if (0 != loadOffers(stored, offer_data.m_request_id)) {
         LOGE("processOffer loadOffers failed.");
-        return 1;
+        return RefusalCodes::INTERNAL;
     }
     if ((int)stored.size() >= m_settings.m_max_bridged_offers) {
         LOGE("processOffer request %s already holds %d offers", request_hex.c_str(),
              (int)stored.size());
-        return 4;
+        return RefusalCodes::TOO_MANY_OFFERS;
     }
 
     // Nothing unsigned outlives the request, so neither does its offer.
@@ -5649,19 +5649,19 @@ int BSXModule::checkAndSaveOffer(OfferData &offer_data, int64_t now, bool recove
         if ((0 != found && 2 != found) ||
             0 != noteProvider(offer_data.m_provider_key, offer_data.m_provider_label, now)) {
             LOGE("processOffer noteProvider failed.");
-            return 1;
+            return RefusalCodes::INTERNAL;
         }
         offer_data.m_provider_label_changed =
             0 == found && known.m_label != offer_data.m_provider_label;
     }
     if (0 != saveOffer(offer_data)) {
         LOGE("processOffer saveOffer failed.");
-        return 1;
+        return RefusalCodes::INTERNAL;
     }
     if (request.m_state == SwapRequestStates::SENT &&
         0 != setSwapRequestState(offer_data.m_request_id, SwapRequestStates::OFFER_RECEIVED)) {
         LOGE("processOffer setSwapRequestState failed.");
-        return 1;
+        return RefusalCodes::INTERNAL;
     }
     // Also what tells the app: every logged event notifies it, and the request
     // page has nothing else to react to before a swap exists.
@@ -5674,8 +5674,8 @@ int BSXModule::processOffer(const std::vector<unsigned char> &msg_id,
                             const std::vector<unsigned char> &data)
 {
     std::vector<unsigned char> offer_id;
-    int rv = npb::payloadId(offer_id, data[0], msg_id, data.data() + 1, data.size() - 1);
-    if (rv == 0) {
+    int rv{RefusalCodes::MALFORMED};
+    if (0 == npb::payloadId(offer_id, data[0], msg_id, data.data() + 1, data.size() - 1)) {
         rv = tryProcessOffer(offer_id, data);
     }
 

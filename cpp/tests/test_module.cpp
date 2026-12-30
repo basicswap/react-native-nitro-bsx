@@ -1589,10 +1589,10 @@ MunitResult test_provider_offers(const MunitParameter params[], void *data)
 
     int rv{0};
     munit_assert(offerFrom(key_a, "Alpha", rv, /* tamper */ true).is_null());
-    munit_assert_int(rv, ==, 4);
+    munit_assert_int(rv, ==, bsx::RefusalCodes::PROVIDER_SIGNATURE);
     munit_assert(
         offerFrom(key_a, std::string(bsx::npb::MAX_PROVIDER_LABEL_BYTES + 1, 'A'), rv).is_null());
-    munit_assert_int(rv, ==, 4);
+    munit_assert_int(rv, ==, bsx::RefusalCodes::MALFORMED);
 
     nlohmann::json provider = offerFrom(key_a, "Alpha", rv);
     munit_assert_int(rv, ==, 0);
@@ -1693,7 +1693,7 @@ MunitResult test_offer_below_minimum(const MunitParameter params[], void *data)
         offer.amount_to = amount_to;
         return receiveOffer(offer, id);
     };
-    munit_assert_int(4, ==, send(799999, 0x5b));
+    munit_assert_int(bsx::RefusalCodes::AMOUNTS, ==, send(799999, 0x5b));
     munit_assert(storedOffers(request_id).empty());
     munit_assert_int(0, ==, send(800000, 0x5c));
     offer.core_token_fees = {0x01};
@@ -1740,7 +1740,7 @@ MunitResult test_offer_below_minimum(const MunitParameter params[], void *data)
 
     const int64_t worse_bps = module.m_settings.m_offer_rate_worse_bps;
     module.m_settings.m_offer_rate_worse_bps = 0;
-    munit_assert_int(4, ==, send(999999, 0x5f));
+    munit_assert_int(bsx::RefusalCodes::AMOUNTS, ==, send(999999, 0x5f));
     module.m_settings.m_offer_rate_worse_bps = worse_bps;
 
     munit_assert_int64(bsx::BSXModule::offerLimitFloor(100000000, 100000000, 1000000, 2000), ==,
@@ -1809,11 +1809,11 @@ MunitResult test_offer_fees(const MunitParameter params[], void *data)
     };
     const int A = bsx::npb::FEE_LOCK_A, B = bsx::npb::FEE_LOCK_B,
               SPEND = bsx::npb::FEE_LOCK_A_SPEND, SPEND_B = bsx::npb::FEE_LOCK_B_SPEND;
-    munit_assert_int(4, ==, send(A, ltc_address, 150001, 0x6b));
-    munit_assert_int(4, ==, send(A, "ltc1qsomeoneelse", 1500, 0x6c));
-    munit_assert_int(4, ==, send(B, ltc_address, 1500, 0x6d));
+    munit_assert_int(bsx::RefusalCodes::FEES, ==, send(A, ltc_address, 150001, 0x6b));
+    munit_assert_int(bsx::RefusalCodes::FEES, ==, send(A, "ltc1qsomeoneelse", 1500, 0x6c));
+    munit_assert_int(bsx::RefusalCodes::FEES, ==, send(B, ltc_address, 1500, 0x6d));
     offer.fee_outputs = {0x01};
-    munit_assert_int(4, ==, receiveOffer(offer, 0x6e));
+    munit_assert_int(bsx::RefusalCodes::FEES, ==, receiveOffer(offer, 0x6e));
     munit_assert(storedOffers(request_id).empty());
 
     munit_assert_int(0, ==, send(A, ltc_address, 150000, 0x6f));
@@ -1904,7 +1904,7 @@ MunitResult test_offer_fees(const MunitParameter params[], void *data)
         bridged.bsx_offer_id.assign(28, id);
         return receiveOffer(bridged, id);
     };
-    munit_assert_int(4, ==, send_bridged(300000, 0x75));
+    munit_assert_int(bsx::RefusalCodes::FEES, ==, send_bridged(300000, 0x75));
     munit_assert_int(0, ==, send_bridged(150000, 0x76));
     munit_assert_size(storedOffers(bridged_id).size(), ==, 1);
 
@@ -1942,7 +1942,7 @@ MunitResult test_offer_fees(const MunitParameter params[], void *data)
     offer.coin_type_to = FIRO;
     offer.amount_from = 1000000;
     offer.amount_to = 100000000;
-    munit_assert_int(4, ==, send(A, firo_address, 150000, 0x72, FIRO));
+    munit_assert_int(bsx::RefusalCodes::FEES, ==, send(A, firo_address, 150000, 0x72, FIRO));
     munit_assert_int(0, ==, send(B, firo_address, 150000, 0x73, FIRO));
     munit_assert_size(storedOffers(follows_id).size(), ==, 1);
 
@@ -2039,8 +2039,8 @@ MunitResult test_offer_fees(const MunitParameter params[], void *data)
     offer.coin_type_to = LTC;
     offer.amount_from = 1000000;
     offer.amount_to = 100000000;
-    munit_assert_int(4, ==, send(SPEND_B, ltc_address, 500001, 0x7c, LTC));
-    munit_assert_int(4, ==, send(SPEND, ltc_address, 500000, 0x7d, LTC));
+    munit_assert_int(bsx::RefusalCodes::FEES, ==, send(SPEND_B, ltc_address, 500001, 0x7c, LTC));
+    munit_assert_int(bsx::RefusalCodes::FEES, ==, send(SPEND, ltc_address, 500000, 0x7d, LTC));
     munit_assert_int(0, ==, send(SPEND_B, ltc_address, 500000, 0x7e, LTC));
     munit_assert_size(storedOffers(spend_b_id).size(), ==, 1);
     nlohmann::json spend_b_ri;
@@ -2090,9 +2090,9 @@ MunitResult test_bridged_lock_times(const MunitParameter params[], void *data)
         return receiveOffer(offer, id);
     };
     const int hour = 60 * 60;
-    munit_assert_int(4, ==, send(4 * hour - 1, 4 * hour - 1, 0x60));
-    munit_assert_int(4, ==, send(96 * hour + 1, 96 * hour + 1, 0x61));
-    munit_assert_int(4, ==, send(24 * hour, 12 * hour, 0x62));
+    munit_assert_int(bsx::RefusalCodes::LOCK_TERMS, ==, send(4 * hour - 1, 4 * hour - 1, 0x60));
+    munit_assert_int(bsx::RefusalCodes::LOCK_TERMS, ==, send(96 * hour + 1, 96 * hour + 1, 0x61));
+    munit_assert_int(bsx::RefusalCodes::LOCK_TERMS, ==, send(24 * hour, 12 * hour, 0x62));
     munit_assert(storedOffers(request_id).empty());
     munit_assert_int(0, ==, send(4 * hour, 4 * hour, 0x63));
     munit_assert_int(0, ==, send(12 * hour, 12 * hour, 0x64));
@@ -2111,7 +2111,7 @@ MunitResult test_bridged_lock_times(const MunitParameter params[], void *data)
     munit_assert(!short_by_lock[96 * hour]);
 
     offer.lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_BLOCKS;
-    munit_assert_int(4, ==, send(12 * hour, 12 * hour, 0x66));
+    munit_assert_int(bsx::RefusalCodes::LOCK_TERMS, ==, send(12 * hour, 12 * hour, 0x66));
     module.m_settings.m_debug = true;
     munit_assert_int(0, ==, send(12, 12, 0x67));
     module.m_settings.m_debug = false;
@@ -2214,7 +2214,7 @@ MunitResult test_offer_fee_rate_bounds(const MunitParameter params[], void *data
         offer.fee_rate_from = fee_rate_from;
         return receiveOffer(offer, id);
     };
-    munit_assert_int(4, ==, send(7999, 0x7b));
+    munit_assert_int(bsx::RefusalCodes::FEE_RATE, ==, send(7999, 0x7b));
     munit_assert(storedOffers(request_id).empty());
     munit_assert_int(0, ==, send(8000, 0x7c));
     munit_assert_size(storedOffers(request_id).size(), ==, 1);
@@ -2222,10 +2222,10 @@ MunitResult test_offer_fee_rate_bounds(const MunitParameter params[], void *data
     btc->m_est_low_fee_rate = -1;
 
     btc->setServerFeeRate(1, 195, now);
-    munit_assert_int(4, ==, send(10001, 0x7d));
+    munit_assert_int(bsx::RefusalCodes::FEE_RATE, ==, send(10001, 0x7d));
     munit_assert_size(storedOffers(request_id).size(), ==, 1);
     munit_assert_int(0, ==, send(3000, 0x7e));
-    munit_assert_int(4, ==, send(99, 0x7f));
+    munit_assert_int(bsx::RefusalCodes::FEE_RATE, ==, send(99, 0x7f));
     munit_assert_size(storedOffers(request_id).size(), ==, 2);
     btc->m_server_fee_rates.clear();
     btc->m_est_fee_rate = -1;
@@ -2233,7 +2233,7 @@ MunitResult test_offer_fee_rate_bounds(const MunitParameter params[], void *data
     auto ltc = module.ci(bsx::Coins::LTC);
     ltc->setServerFeeRate(1, 1000, now);
     offer.fee_rate_to = 10001;
-    munit_assert_int(4, ==, send(3000, 0x80));
+    munit_assert_int(bsx::RefusalCodes::FEE_RATE, ==, send(3000, 0x80));
     offer.fee_rate_to = 10000;
     munit_assert_int(0, ==, send(3000, 0x81));
     ltc->m_server_fee_rates.clear();
@@ -2277,8 +2277,8 @@ MunitResult test_offer_arrival(const MunitParameter params[], void *data)
         private_offer.amount_to = amount_to;
         return receiveOffer(private_offer, id);
     };
-    munit_assert_int(4, ==, sendPrivate(100000000, 799999, 0x61));
-    munit_assert_int(4, ==, sendPrivate(100000001, 1000000, 0x62));
+    munit_assert_int(bsx::RefusalCodes::AMOUNTS, ==, sendPrivate(100000000, 799999, 0x61));
+    munit_assert_int(bsx::RefusalCodes::AMOUNTS, ==, sendPrivate(100000001, 1000000, 0x62));
     munit_assert(storedOffers(r_private).empty());
     {
         BSX_SCOPED_LOCK lock(module.m_mtx_db);
@@ -2288,7 +2288,8 @@ MunitResult test_offer_arrival(const MunitParameter params[], void *data)
     }
     private_offer.amount_from = 50000000;
     private_offer.amount_to = 1000000;
-    munit_assert_int(4, ==, receiveOffer(private_offer, 0x6f, MBSX_PROTOCOL_VERSION - 1));
+    munit_assert_int(bsx::RefusalCodes::PROTOCOL_VERSION, ==,
+                     receiveOffer(private_offer, 0x6f, MBSX_PROTOCOL_VERSION - 1));
     munit_assert(storedOffers(r_private).empty());
     munit_assert_int(0, ==, sendPrivate(50000000, 1000000, 0x63));
 
@@ -2311,20 +2312,21 @@ MunitResult test_offer_arrival(const MunitParameter params[], void *data)
 
     private_offer.coin_type_from = bsx::Coins::BTC;
     private_offer.coin_type_to = bsx::Coins::LTC;
-    munit_assert_int(4, ==, sendPrivate(1000000, 100000000, 0x64));
+    munit_assert_int(bsx::RefusalCodes::COINS, ==, sendPrivate(1000000, 100000000, 0x64));
     private_offer.coin_type_from = bsx::Coins::LTC;
     private_offer.coin_type_to = bsx::Coins::BTC;
 
     private_offer.swap_request_id = r_dust;
-    munit_assert_int(4, ==, sendPrivate(100000000, 999, 0x65));
-    munit_assert_int(4, ==, sendPrivate(100000000, 2100000000000001LL, 0x66));
+    munit_assert_int(bsx::RefusalCodes::AMOUNTS, ==, sendPrivate(100000000, 999, 0x65));
+    munit_assert_int(bsx::RefusalCodes::AMOUNTS, ==,
+                     sendPrivate(100000000, 2100000000000001LL, 0x66));
     munit_assert_int(0, ==, sendPrivate(100000000, 1000, 0x67));
 
     private_offer.swap_request_id = r_spend_all;
     private_offer.fee_rate_from = 20000;
-    munit_assert_int(4, ==, sendPrivate(99999999, 2000000, 0x68));
+    munit_assert_int(bsx::RefusalCodes::AMOUNTS, ==, sendPrivate(99999999, 2000000, 0x68));
     private_offer.fee_rate_from = 30000;
-    munit_assert_int(4, ==, sendPrivate(100000000, 1000000, 0x6a));
+    munit_assert_int(bsx::RefusalCodes::FEE_RATE, ==, sendPrivate(100000000, 1000000, 0x6a));
     munit_assert(storedOffers(r_spend_all).empty());
     private_offer.fee_rate_from = 20000;
     munit_assert_int(0, ==, sendPrivate(100000000, 1000000, 0x69));
@@ -2349,9 +2351,9 @@ MunitResult test_offer_arrival(const MunitParameter params[], void *data)
         bridged_offer.amount_to = amount_to;
         return receiveOffer(bridged_offer, id);
     };
-    munit_assert_int(4, ==, sendBridged(1599999, 200000000, 0x81));
+    munit_assert_int(bsx::RefusalCodes::AMOUNTS, ==, sendBridged(1599999, 200000000, 0x81));
     // Twice the request's rate: past the better band, so bait.
-    munit_assert_int(4, ==, sendBridged(2000000, 100000000, 0x82));
+    munit_assert_int(bsx::RefusalCodes::RATE, ==, sendBridged(2000000, 100000000, 0x82));
     munit_assert(storedOffers(r_bridged).empty());
     munit_assert_int(0, ==, sendBridged(2000000, 200000000, 0x83));
     munit_assert_int(0, ==, sendBridged(1500000, 100000000, 0x84));
@@ -2371,8 +2373,8 @@ MunitResult test_offer_arrival(const MunitParameter params[], void *data)
     const int64_t better_bps = module.m_settings.m_bridged_rate_better_bps;
     module.m_settings.m_bridged_rate_better_bps = 10000;
     bridged_offer.swap_request_id = r_dust;
-    munit_assert_int(4, ==, sendBridged(999, 100000000, 0x85));
-    munit_assert_int(4, ==, sendBridged(2100000000000000LL, 1, 0x86));
+    munit_assert_int(bsx::RefusalCodes::AMOUNTS, ==, sendBridged(999, 100000000, 0x85));
+    munit_assert_int(bsx::RefusalCodes::AMOUNTS, ==, sendBridged(2100000000000000LL, 1, 0x86));
     munit_assert_int(0, ==, sendBridged(1000, 100000000, 0x87));
     module.m_settings.m_bridged_rate_better_bps = better_bps;
 
@@ -2668,8 +2670,8 @@ MunitResult test_reverse_bridged_offer(const MunitParameter params[], void *data
         offer.amount_to = amount_to;
         return receiveOffer(offer, id);
     };
-    munit_assert_int(4, ==, send(200000000, 1599999, 0x37));
-    munit_assert_int(4, ==, send(100000000, 2000000, 0x38));
+    munit_assert_int(bsx::RefusalCodes::AMOUNTS, ==, send(200000000, 1599999, 0x37));
+    munit_assert_int(bsx::RefusalCodes::RATE, ==, send(100000000, 2000000, 0x38));
     munit_assert(storedOffers(r_floor).empty());
     munit_assert_int(0, ==, send(200000000, 2000000, 0x39));
     munit_assert_int(0, ==, send(100000000, 1500000, 0x3a));
@@ -2745,11 +2747,11 @@ MunitResult test_reverse_private_offer(const MunitParameter params[], void *data
         offer.amount_to = amount_to;
         return receiveOffer(offer, id);
     };
-    munit_assert_int(4, ==, send(100000000, 1000000, 0xa3));
+    munit_assert_int(bsx::RefusalCodes::COINS, ==, send(100000000, 1000000, 0xa3));
     offer.coin_type_from = LTC;
     offer.coin_type_to = FIRO;
-    munit_assert_int(4, ==, send(799999, 100000000, 0xa4));
-    munit_assert_int(4, ==, send(1000000, 100000001, 0xa5));
+    munit_assert_int(bsx::RefusalCodes::AMOUNTS, ==, send(799999, 100000000, 0xa4));
+    munit_assert_int(bsx::RefusalCodes::AMOUNTS, ==, send(1000000, 100000001, 0xa5));
     munit_assert(storedOffers(r_floor).empty());
     munit_assert_int(0, ==, send(1000000, 50000000, 0xa6));
     munit_assert_size(storedOffers(r_floor).size(), ==, 1);
@@ -2761,9 +2763,9 @@ MunitResult test_reverse_private_offer(const MunitParameter params[], void *data
 
     offer.swap_request_id = r_spend_all;
     offer.fee_rate_to = 20000;
-    munit_assert_int(4, ==, send(1000000, 99999999, 0xa7));
+    munit_assert_int(bsx::RefusalCodes::AMOUNTS, ==, send(1000000, 99999999, 0xa7));
     offer.fee_rate_to = 30000;
-    munit_assert_int(4, ==, send(1000000, 100000000, 0xa8));
+    munit_assert_int(bsx::RefusalCodes::FEE_RATE, ==, send(1000000, 100000000, 0xa8));
     munit_assert(storedOffers(r_spend_all).empty());
     offer.fee_rate_to = 20000;
     const std::vector<unsigned char> accept_id(28, 0xa9);

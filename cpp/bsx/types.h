@@ -166,6 +166,46 @@ enum RejectCodes {
 const char *to_str(int reject_code);
 } // namespace RejectCodes
 
+// Sent in an ERROR Ack's error_code, and named by the same list in the glue's util.py. From 101,
+// clear of RejectCodes.
+namespace RefusalCodes {
+enum RefusalCodes {
+    MALFORMED = 101,
+    INTERNAL = 102,
+    PROTOCOL_VERSION = 103,
+    EXPIRED = 104,
+    BAD_EXPIRY = 105,
+    UNKNOWN_REQUEST = 106,
+    REQUEST_ENDED = 107,
+    REQUEST_HAS_SWAP = 108,
+    NO_ACCEPTED_OFFER = 109,
+    OFFER_MISMATCH = 110,
+    REFUSED_BEFORE = 111,
+    TOO_MANY_OFFERS = 112,
+    COINS = 113,
+    COIN_INACTIVE = 114,
+    AMOUNTS = 115,
+    RATE = 116,
+    LOCK_TERMS = 117,
+    FEE_RATE = 118,
+    FEES = 119,
+    NO_FEE_ESTIMATE = 120,
+    CHANGE_ADDRESS = 121,
+    PROVIDER_SIGNATURE = 122,
+    NO_NETWORK_BID = 123,
+    KEYS = 124,
+    REFUND_SIGS = 125,
+    LOCK_TX_A = 126,
+    LOCK_TX_A_INPUTS = 127,
+    LOCK_TX_A_OUTPUTS = 128,
+    LOCK_SPEND_TX = 129,
+    REFUND_TX = 130,
+    REFUND_SPEND_TX = 131,
+    UNKNOWN_SWAP = 132,
+    SWAP_STATE = 133,
+};
+} // namespace RefusalCodes
+
 namespace ReturnTypes {
 enum ReturnTypes {
     SUCCESS = 0,

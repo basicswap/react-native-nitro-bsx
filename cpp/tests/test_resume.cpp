@@ -774,8 +774,9 @@ MunitResult test_accepted_offer(const MunitParameter params[], void *data)
     mock::EchoServer server(/* echo */ false);
     munit_assert(server.start("15130"));
     auto client = syncLtcChain("15130", 0);
-    munit_assert_int(4, ==, setup(request_c, offer_c, 0xd0, false, {}, MBSX_PROTOCOL_VERSION - 1));
-    munit_assert_int(5, ==, setup(request_c, offer_c, 0xd1));
+    munit_assert_int(bsx::RefusalCodes::PROTOCOL_VERSION, ==,
+                     setup(request_c, offer_c, 0xd0, false, {}, MBSX_PROTOCOL_VERSION - 1));
+    munit_assert_int(bsx::RefusalCodes::CHANGE_ADDRESS, ==, setup(request_c, offer_c, 0xd1));
 
     // A provider's offer takes only a setup that provider signed
     const bsx::RequestId request_p(28, 0xa8);
@@ -794,18 +795,20 @@ MunitResult test_accepted_offer(const MunitParameter params[], void *data)
         munit_assert(0 == module.setOfferChosen(offer_p, true));
         munit_assert(0 == module.closeDB());
     }
-    munit_assert_int(4, ==, setup(request_p, offer_p, 0xf1));
-    munit_assert_int(4, ==,
+    munit_assert_int(bsx::RefusalCodes::PROVIDER_SIGNATURE, ==, setup(request_p, offer_p, 0xf1));
+    munit_assert_int(bsx::RefusalCodes::PROVIDER_SIGNATURE, ==,
                      setup(request_p, offer_p, 0xf2, false, std::vector<unsigned char>(32, 0x52)));
-    munit_assert_int(5, ==, setup(request_p, offer_p, 0xf3, false, provider_key));
-    munit_assert_int(4, ==, setup(request_c, offer_a, 0xd2));
-    munit_assert_int(4, ==, setup(request_c, {}, 0xd3));
+    munit_assert_int(bsx::RefusalCodes::CHANGE_ADDRESS, ==,
+                     setup(request_p, offer_p, 0xf3, false, provider_key));
+    munit_assert_int(bsx::RefusalCodes::NO_ACCEPTED_OFFER, ==, setup(request_c, offer_a, 0xd2));
+    munit_assert_int(bsx::RefusalCodes::NO_ACCEPTED_OFFER, ==, setup(request_c, {}, 0xd3));
     // request_a already holds a swap under its one accept
     save_swap(0xc3, private_swap);
-    munit_assert_int(4, ==, setup(request_a, offer_a, 0xd4));
+    munit_assert_int(bsx::RefusalCodes::REQUEST_HAS_SWAP, ==, setup(request_a, offer_a, 0xd4));
 
     // A setup other than the offer spends that offer and reopens the request
-    munit_assert_int(4, ==, setup(request_c, offer_c, 0xd5, /* reversed */ true));
+    munit_assert_int(bsx::RefusalCodes::COINS, ==,
+                     setup(request_c, offer_c, 0xd5, /* reversed */ true));
     const std::vector<unsigned char> offer_e(28, 0xb5);
     {
         BSX_SCOPED_LOCK lock(module.m_mtx_db);
@@ -846,9 +849,9 @@ MunitResult test_accepted_offer(const MunitParameter params[], void *data)
         munit_assert(0 == module.saveSwapInfo(rowid, rejected_swap));
         munit_assert(0 == module.closeDB());
     }
-    munit_assert_int(5, ==, setup(request_c, offer_e, 0xd7));
+    munit_assert_int(bsx::RefusalCodes::CHANGE_ADDRESS, ==, setup(request_c, offer_e, 0xd7));
     // Resent after the refusal, it is refused again rather than ignored
-    munit_assert_int(6, ==, setup(request_c, offer_e, 0xd6));
+    munit_assert_int(bsx::RefusalCodes::REFUSED_BEFORE, ==, setup(request_c, offer_e, 0xd6));
 
     // Only a private offer the app follows takes the reverse lock time 1
     module.m_settings.m_debug = false;
@@ -895,11 +898,12 @@ MunitResult test_accepted_offer(const MunitParameter params[], void *data)
         munit_assert(0 == msg.to_bytes(data, true));
         return processSetup(std::vector<unsigned char>(28, tag + 2), data);
     };
-    munit_assert_int(4, ==, lock_setup(0xe0, true, 48 * 60 * 60));
+    munit_assert_int(bsx::RefusalCodes::LOCK_TERMS, ==, lock_setup(0xe0, true, 48 * 60 * 60));
     munit_assert_int(4, !=, lock_setup(0xe4, true, 12 * 60 * 60));
-    munit_assert_int(4, ==, lock_setup(0xe8, false, 12 * 60 * 60));
+    munit_assert_int(bsx::RefusalCodes::LOCK_TERMS, ==, lock_setup(0xe8, false, 12 * 60 * 60));
     munit_assert_int(4, !=, lock_setup(0xec, false, 48 * 60 * 60));
-    munit_assert_int(4, ==, lock_setup(0xf0, true, 60 * 60, bsx::OfferKinds::BRIDGED));
+    munit_assert_int(bsx::RefusalCodes::LOCK_TERMS, ==,
+                     lock_setup(0xf0, true, 60 * 60, bsx::OfferKinds::BRIDGED));
     munit_assert_int(4, !=, lock_setup(0xf4, true, 48 * 60 * 60, bsx::OfferKinds::BRIDGED));
     munit_assert_int(4, !=, lock_setup(0xf8, true, 12 * 60 * 60, bsx::OfferKinds::BRIDGED));
 
@@ -943,6 +947,9 @@ MunitResult test_accepted_offer(const MunitParameter params[], void *data)
         munit_assert_int(bsx::ReturnTypes::RETRY, ==, processHeldSetup(msg_id, data));
         return std::pair{msg_id, offer_id};
     };
+    munit_assert_int(
+        bsx::RefusalCodes::MALFORMED, ==,
+        processHeldSetup(std::vector<unsigned char>(28, 0xc7), {bsx::npb::GLUE_SWAP_SETUP, 0x80}));
     const int64_t clock_offset = module.m_time->m_offset;
     const auto [held_id, held_offer] = held_setup(0xc8);
     const int64_t first_try = heldSetupRetryAt(held_id, false);
@@ -1040,12 +1047,13 @@ MunitResult test_lock_sigs(const MunitParameter params[], void *data)
     // Past the signature check its missing chain b pubkey fails it: 1, where the check gives 4
     const auto private_row = accepted_offer(0xa0, bsx::OfferKinds::PRIVATE);
     const auto bridged_row = accepted_offer(0xa2, bsx::OfferKinds::BRIDGED);
-    munit_assert_int(4, ==, setup(private_row, 0xd1, false, false));
-    munit_assert_int(1, ==, setup(private_row, 0xd2, true, true));
-    munit_assert_int(1, ==, setup(bridged_row, 0xd3, false, false));
-    munit_assert_int(4, ==, setup(bridged_row, 0xd4, true, false));
-    munit_assert_int(4, ==, setup(bridged_row, 0xd5, false, true));
-    munit_assert_int(4, ==, setup(bridged_row, 0xd8, false, false, /* bid */ false));
+    munit_assert_int(bsx::RefusalCodes::REFUND_SIGS, ==, setup(private_row, 0xd1, false, false));
+    munit_assert_int(bsx::RefusalCodes::KEYS, ==, setup(private_row, 0xd2, true, true));
+    munit_assert_int(bsx::RefusalCodes::KEYS, ==, setup(bridged_row, 0xd3, false, false));
+    munit_assert_int(bsx::RefusalCodes::REFUND_SIGS, ==, setup(bridged_row, 0xd4, true, false));
+    munit_assert_int(bsx::RefusalCodes::REFUND_SIGS, ==, setup(bridged_row, 0xd5, false, true));
+    munit_assert_int(bsx::RefusalCodes::NO_NETWORK_BID, ==,
+                     setup(bridged_row, 0xd8, false, false, /* bid */ false));
 
     auto save_swap = [&](unsigned char id, int state, size_t sig_f_size) {
         bsx::SwapInfo swap_info;
@@ -1093,13 +1101,14 @@ MunitResult test_lock_sigs(const MunitParameter params[], void *data)
     const auto awaiting = save_swap(0xc2, bsx::SwapStates::AWAITING_LOCK_SIGS, 0);
     const auto accepted = save_swap(0xc3, bsx::SwapStates::ACCEPTED, 71);
 
-    munit_assert_int(4, ==, lock_sigs(awaiting, 0xaa, false));
-    munit_assert_int(2, ==, lock_sigs(received, 0xaa, true));
-    munit_assert_int(1, ==, lock_sigs(std::vector<unsigned char>(28, 0xc9), 0xaa, true));
+    munit_assert_int(bsx::RefusalCodes::MALFORMED, ==, lock_sigs(awaiting, 0xaa, false));
+    munit_assert_int(bsx::RefusalCodes::SWAP_STATE, ==, lock_sigs(received, 0xaa, true));
+    munit_assert_int(bsx::RefusalCodes::UNKNOWN_SWAP, ==,
+                     lock_sigs(std::vector<unsigned char>(28, 0xc9), 0xaa, true));
     munit_assert_int(bsx::ReturnTypes::DUPLICATE, ==, lock_sigs(accepted, 0xaa, true));
-    munit_assert_int(2, ==, lock_sigs(accepted, 0xab, true));
+    munit_assert_int(bsx::RefusalCodes::SWAP_STATE, ==, lock_sigs(accepted, 0xab, true));
     // Its txs are empty here, so the signatures cannot verify and are not kept
-    munit_assert_int(1, ==, lock_sigs(awaiting, 0xaa, true));
+    munit_assert_int(bsx::RefusalCodes::REFUND_SIGS, ==, lock_sigs(awaiting, 0xaa, true));
     const auto unchanged = load(awaiting);
     munit_assert_int(unchanged.m_state, ==, bsx::SwapStates::AWAITING_LOCK_SIGS);
     munit_assert(unchanged.m_lock_tx_refund_a_sig_f.empty());
@@ -1448,9 +1457,11 @@ MunitResult test_offer_orientation(const MunitParameter params[], void *data)
     const int LTC = bsx::Coins::LTC, BTC = bsx::Coins::BTC;
 
     munit_assert_int(0, ==, offer(LTC, BTC, true, BTC, LTC, 100000000, 200000000));
-    munit_assert_int(4, ==, offer(LTC, BTC, true, LTC, BTC, 200000000, 100000000));
+    munit_assert_int(bsx::RefusalCodes::COINS, ==,
+                     offer(LTC, BTC, true, LTC, BTC, 200000000, 100000000));
     munit_assert_int(0, ==, offer(LTC, BTC, false, LTC, BTC, 100000000, 50000000));
-    munit_assert_int(4, ==, offer(LTC, BTC, false, BTC, LTC, 50000000, 100000000));
+    munit_assert_int(bsx::RefusalCodes::COINS, ==,
+                     offer(LTC, BTC, false, BTC, LTC, 50000000, 100000000));
 
     const int FIRO = bsx::Coins::FIRO;
     if (!module.ci(FIRO) && 0 != module.addCi(FIRO)) {
@@ -1458,9 +1469,11 @@ MunitResult test_offer_orientation(const MunitParameter params[], void *data)
     }
     // Firo cannot hold lock tx a, so a bridged offer for it comes reversed
     munit_assert_int(0, ==, offer(LTC, FIRO, true, LTC, FIRO, 200000000, 100000000));
-    munit_assert_int(4, ==, offer(LTC, FIRO, true, FIRO, LTC, 100000000, 200000000));
+    munit_assert_int(bsx::RefusalCodes::COINS, ==,
+                     offer(LTC, FIRO, true, FIRO, LTC, 100000000, 200000000));
     munit_assert_int(0, ==, offer(LTC, FIRO, false, LTC, FIRO, 100000000, 50000000));
-    munit_assert_int(4, ==, offer(FIRO, LTC, false, FIRO, LTC, 100000000, 50000000));
+    munit_assert_int(bsx::RefusalCodes::COINS, ==,
+                     offer(FIRO, LTC, false, FIRO, LTC, 100000000, 50000000));
 
     return MUNIT_OK;
 }
