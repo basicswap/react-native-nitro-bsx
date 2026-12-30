@@ -59,6 +59,8 @@ const int64_t FEE_ESTIMATE_DISPUTE_RATIO = 2;
 // share of the slow estimate is refused
 const int LOW_FEE_CONF_TARGET = 24;
 const int64_t LOW_FEE_RATE_PERCENT = 80;
+// basicswap's least rate for a swap: a market below it lowers no offer's rate, so not the ceiling
+const int64_t FEE_CEILING_MIN_ESTIMATE = 1000;
 
 class CoinInterface {
   public:

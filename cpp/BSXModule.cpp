@@ -5576,14 +5576,13 @@ int BSXModule::checkAndSaveOffer(OfferData &offer_data, int64_t now, bool recove
         }
         LOGW("processOffer %s", str_error.c_str());
     }
-    // The setup refuses rates under the floor, so an offer carrying them is never shown
+    // The setup refuses rates outside the bounds, so an offer carrying them is never shown
     if (!recovering) {
         auto ci_offer_from = ci(offer_data.m_coin_from);
         auto ci_offer_to = ci(offer_data.m_coin_to);
         if ((ci_offer_from &&
-             !ci_offer_from->checkFeeRateFloor(offer_data.m_fee_rate_from, now, str_error)) ||
-            (ci_offer_to &&
-             !ci_offer_to->checkFeeRateFloor(offer_data.m_fee_rate_to, now, str_error))) {
+             !ci_offer_from->checkFeeRate(offer_data.m_fee_rate_from, now, str_error)) ||
+            (ci_offer_to && !ci_offer_to->checkFeeRate(offer_data.m_fee_rate_to, now, str_error))) {
             if (!m_settings.m_debug || m_settings.m_chain_type != ChainParams::REGTEST) {
                 LOGE("processOffer %s offer %s", OfferKinds::to_str(offer_data.m_kind),
                      str_error.c_str());

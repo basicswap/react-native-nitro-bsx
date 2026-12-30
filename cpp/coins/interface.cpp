@@ -113,11 +113,12 @@ bool CoinInterface::checkFeeRate(int64_t fee_rate, int64_t now, std::string &str
                               maxFeeRate());
         return false;
     }
+    const int64_t ceiling =
+        std::max(m_est_fee_rate, FEE_CEILING_MIN_ESTIMATE) * maxFeeRateMultiple();
     if (m_est_fee_rate > 0 && !m_est_fee_rate_from_relay &&
-        now - m_est_fee_rate_at < FEE_ESTIMATE_MAX_AGE &&
-        fee_rate > m_est_fee_rate * maxFeeRateMultiple()) {
-        str_error = strprintf("%s fee rate %d above %dx the estimated %d", coinTicker(), fee_rate,
-                              maxFeeRateMultiple(), m_est_fee_rate);
+        now - m_est_fee_rate_at < FEE_ESTIMATE_MAX_AGE && fee_rate > ceiling) {
+        str_error = strprintf("%s fee rate %d above %d, the most at the estimated %d", coinTicker(),
+                              fee_rate, ceiling, m_est_fee_rate);
         return false;
     }
     return checkFeeRateFloor(fee_rate, now, str_error);

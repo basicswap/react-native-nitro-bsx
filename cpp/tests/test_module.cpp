@@ -1572,6 +1572,8 @@ MunitResult test_provider_offers(const MunitParameter params[], void *data)
         offer.swap_request_id = request_id;
         offer.coin_type_from = bsx::Coins::LTC;
         offer.coin_type_to = bsx::Coins::BTC;
+        offer.fee_rate_from = 1000;
+        offer.fee_rate_to = 1000;
         offer.amount_from = 100000000;
         offer.amount_to = 1000000;
         offer.expire_at = now + 600;
@@ -1683,6 +1685,8 @@ MunitResult test_offer_below_minimum(const MunitParameter params[], void *data)
     offer.swap_request_id = request_id;
     offer.coin_type_from = bsx::Coins::LTC;
     offer.coin_type_to = bsx::Coins::BTC;
+    offer.fee_rate_from = 1000;
+    offer.fee_rate_to = 1000;
     offer.expire_at = now + 600;
     auto send = [&](int64_t amount_to, unsigned char id) {
         offer.amount_from = 100000000;
@@ -1787,6 +1791,8 @@ MunitResult test_offer_fees(const MunitParameter params[], void *data)
     offer.swap_request_id = request_id;
     offer.coin_type_from = bsx::Coins::LTC;
     offer.coin_type_to = bsx::Coins::BTC;
+    offer.fee_rate_from = 1000;
+    offer.fee_rate_to = 1000;
     offer.amount_from = 100000000;
     offer.amount_to = 1000000;
     offer.expire_at = now + 600;
@@ -1879,6 +1885,8 @@ MunitResult test_offer_fees(const MunitParameter params[], void *data)
     bridged.offerer_address.assign(offerer.begin(), offerer.end());
     bridged.coin_type_from = bsx::Coins::BTC;
     bridged.coin_type_to = bsx::Coins::LTC;
+    bridged.fee_rate_from = 1000;
+    bridged.fee_rate_to = 1000;
     bridged.amount_from = 2000000;
     bridged.amount_to = 200000000;
     bridged.lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_TIME;
@@ -2069,6 +2077,8 @@ MunitResult test_bridged_lock_times(const MunitParameter params[], void *data)
     offer.offerer_address.assign(address.begin(), address.end());
     offer.coin_type_from = bsx::Coins::BTC;
     offer.coin_type_to = bsx::Coins::LTC;
+    offer.fee_rate_from = 1000;
+    offer.fee_rate_to = 1000;
     offer.amount_from = 2000000;
     offer.amount_to = 200000000;
     offer.lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_TIME;
@@ -2137,6 +2147,8 @@ MunitResult test_bridged_offer_network(const MunitParameter params[], void *data
     offer.offerer_address.assign(address.begin(), address.end());
     offer.coin_type_from = bsx::Coins::BTC;
     offer.coin_type_to = bsx::Coins::LTC;
+    offer.fee_rate_from = 1000;
+    offer.fee_rate_to = 1000;
     offer.amount_from = 2000000;
     offer.amount_to = 200000000;
     offer.lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_TIME;
@@ -2165,7 +2177,7 @@ MunitResult test_bridged_offer_network(const MunitParameter params[], void *data
     return MUNIT_OK;
 }
 
-MunitResult test_offer_fee_rate_floor(const MunitParameter params[], void *data)
+MunitResult test_offer_fee_rate_bounds(const MunitParameter params[], void *data)
 {
     module.m_settings.m_debug = false;
     for (int coin : {bsx::Coins::LTC, bsx::Coins::BTC}) {
@@ -2206,9 +2218,26 @@ MunitResult test_offer_fee_rate_floor(const MunitParameter params[], void *data)
     munit_assert(storedOffers(request_id).empty());
     munit_assert_int(0, ==, send(8000, 0x7c));
     munit_assert_size(storedOffers(request_id).size(), ==, 1);
-
     btc->m_server_low_fee_rates.clear();
     btc->m_est_low_fee_rate = -1;
+
+    btc->setServerFeeRate(1, 195, now);
+    munit_assert_int(4, ==, send(10001, 0x7d));
+    munit_assert_size(storedOffers(request_id).size(), ==, 1);
+    munit_assert_int(0, ==, send(3000, 0x7e));
+    munit_assert_int(4, ==, send(99, 0x7f));
+    munit_assert_size(storedOffers(request_id).size(), ==, 2);
+    btc->m_server_fee_rates.clear();
+    btc->m_est_fee_rate = -1;
+
+    auto ltc = module.ci(bsx::Coins::LTC);
+    ltc->setServerFeeRate(1, 1000, now);
+    offer.fee_rate_to = 10001;
+    munit_assert_int(4, ==, send(3000, 0x80));
+    offer.fee_rate_to = 10000;
+    munit_assert_int(0, ==, send(3000, 0x81));
+    ltc->m_server_fee_rates.clear();
+    ltc->m_est_fee_rate = -1;
     return MUNIT_OK;
 }
 
@@ -2239,6 +2268,8 @@ MunitResult test_offer_arrival(const MunitParameter params[], void *data)
     private_offer.swap_request_id = r_private;
     private_offer.coin_type_from = bsx::Coins::LTC;
     private_offer.coin_type_to = bsx::Coins::BTC;
+    private_offer.fee_rate_from = 1000;
+    private_offer.fee_rate_to = 1000;
     private_offer.expire_at = now + 600;
 
     auto sendPrivate = [&](int64_t amount_from, int64_t amount_to, unsigned char id) {
@@ -2306,6 +2337,8 @@ MunitResult test_offer_arrival(const MunitParameter params[], void *data)
     bridged_offer.offerer_address.assign(address.begin(), address.end());
     bridged_offer.coin_type_from = bsx::Coins::BTC;
     bridged_offer.coin_type_to = bsx::Coins::LTC;
+    bridged_offer.fee_rate_from = 1000;
+    bridged_offer.fee_rate_to = 1000;
     bridged_offer.lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_TIME;
     bridged_offer.lock_time_1 = 48 * 60 * 60;
     bridged_offer.lock_time_2 = 48 * 60 * 60;
@@ -2442,6 +2475,8 @@ MunitResult test_offer_accept(const MunitParameter params[], void *data)
     private_offer.swap_request_id = r_private;
     private_offer.coin_type_from = bsx::Coins::LTC;
     private_offer.coin_type_to = bsx::Coins::BTC;
+    private_offer.fee_rate_from = 1000;
+    private_offer.fee_rate_to = 1000;
     private_offer.amount_from = 100000000;
     private_offer.amount_to = 1000000;
     private_offer.expire_at = now + 600;
@@ -2455,6 +2490,8 @@ MunitResult test_offer_accept(const MunitParameter params[], void *data)
     bridged_offer.offerer_address.assign(address.begin(), address.end());
     bridged_offer.coin_type_from = bsx::Coins::BTC;
     bridged_offer.coin_type_to = bsx::Coins::LTC;
+    bridged_offer.fee_rate_from = 1000;
+    bridged_offer.fee_rate_to = 1000;
     bridged_offer.lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_TIME;
     bridged_offer.lock_time_1 = 48 * 60 * 60;
     bridged_offer.lock_time_2 = 48 * 60 * 60;
@@ -2620,6 +2657,8 @@ MunitResult test_reverse_bridged_offer(const MunitParameter params[], void *data
     offer.offerer_address.assign(address.begin(), address.end());
     offer.coin_type_from = bsx::Coins::LTC;
     offer.coin_type_to = FIRO;
+    offer.fee_rate_from = 1000;
+    offer.fee_rate_to = 1000;
     offer.lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_TIME;
     offer.lock_time_1 = 48 * 60 * 60;
     offer.lock_time_2 = 48 * 60 * 60;
@@ -2698,6 +2737,8 @@ MunitResult test_reverse_private_offer(const MunitParameter params[], void *data
     offer.swap_request_id = r_floor;
     offer.coin_type_from = FIRO;
     offer.coin_type_to = LTC;
+    offer.fee_rate_from = 1000;
+    offer.fee_rate_to = 1000;
     offer.expire_at = now + 600;
     auto send = [&](int64_t amount_from, int64_t amount_to, unsigned char id) {
         offer.amount_from = amount_from;
@@ -2775,6 +2816,8 @@ MunitResult test_offer_pricing(const MunitParameter params[], void *data)
     private_offer.swap_request_id = request_id;
     private_offer.coin_type_from = bsx::Coins::LTC;
     private_offer.coin_type_to = bsx::Coins::BTC;
+    private_offer.fee_rate_from = 1000;
+    private_offer.fee_rate_to = 1000;
     private_offer.amount_from = 50000000;
     private_offer.amount_to = 1000000;
     private_offer.expire_at = now + 600;
@@ -2787,6 +2830,8 @@ MunitResult test_offer_pricing(const MunitParameter params[], void *data)
     bridged_offer.offerer_address.assign(address.begin(), address.end());
     bridged_offer.coin_type_from = bsx::Coins::BTC;
     bridged_offer.coin_type_to = bsx::Coins::LTC;
+    bridged_offer.fee_rate_from = 1000;
+    bridged_offer.fee_rate_to = 1000;
     bridged_offer.lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_TIME;
     bridged_offer.lock_time_1 = 48 * 60 * 60;
     bridged_offer.lock_time_2 = 48 * 60 * 60;
@@ -3380,7 +3425,7 @@ static MunitTest tests[] = {
      teardown_test_module, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_offer_fees", test_offer_fees, setup_test_module, teardown_test_module,
      MUNIT_TEST_OPTION_NONE, NULL},
-    {(char *)"test_offer_fee_rate_floor", test_offer_fee_rate_floor, setup_test_lifecycle,
+    {(char *)"test_offer_fee_rate_bounds", test_offer_fee_rate_bounds, setup_test_lifecycle,
      teardown_test_module, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_bridged_lock_times", test_bridged_lock_times, setup_test_lifecycle,
      teardown_test_module, MUNIT_TEST_OPTION_NONE, NULL},

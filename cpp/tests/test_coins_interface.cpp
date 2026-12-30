@@ -515,6 +515,25 @@ MunitResult test_coins_interface(const MunitParameter params[], void *data)
         ci_from->m_est_fee_rate = -1;
     }
     {
+        // A market under 1 sat/vB doesn't lower the ceiling, nor raise the floor
+        std::string str_error;
+        const int64_t now = 1000000;
+        munit_assert(module.ci(bsx::Coins::BTC) || 0 == module.addCi(bsx::Coins::BTC));
+        auto btc = module.ci(bsx::Coins::BTC);
+        btc->setServerFeeRate(1, 195, now);
+        munit_assert(btc->checkFeeRate(195, now, str_error));
+        munit_assert(btc->checkFeeRate(3000, now, str_error));
+        munit_assert(btc->checkFeeRate(10000, now, str_error));
+        munit_assert(!btc->checkFeeRate(10001, now, str_error));
+        munit_assert_string_equal(str_error.c_str(),
+                                  "BTC fee rate 10001 above 10000, the most at the estimated 195");
+        btc->setServerFeeRate(1, 1001, now);
+        munit_assert(btc->checkFeeRate(10010, now, str_error));
+        munit_assert(!btc->checkFeeRate(10011, now, str_error));
+        btc->m_server_fee_rates.clear();
+        btc->m_est_fee_rate = -1;
+    }
+    {
         auto response = std::make_shared<bsx::ElectrumResponse>();
         response->m_coin_type = bsx::Coins::LTC;
         response->m_jdata = {{"result", 1.0}};
