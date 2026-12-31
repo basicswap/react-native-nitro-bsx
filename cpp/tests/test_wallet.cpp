@@ -3665,7 +3665,12 @@ MunitResult test_wallet_deposit_watch(const MunitParameter params[], void *data)
     munit_assert(jlimits["error"] == "Invalid min_reputation or min_lock_time");
 
     munit_assert(!activeSwaps());
-    munit_assert(0 == create(expiring, options));
+    bsx::DepositOptions limited = options;
+    limited.m_min_reputation = 65;
+    limited.m_min_lock_time = 7200;
+    munit_assert(0 == create(expiring, limited));
+    munit_assert_int(loadDeposit(expiring).m_min_reputation, ==, 65);
+    munit_assert_int(loadDeposit(expiring).m_min_lock_time, ==, 7200);
     nlohmann::json jf;
     munit_assert(0 == module.getSwapFundingOutputs(jf, bsx::Coins::LTC, options.m_coin_to,
                                                    options.m_amount_from));

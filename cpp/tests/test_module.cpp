@@ -2161,6 +2161,26 @@ MunitResult test_offer_limits(const MunitParameter params[], void *data)
     munit_assert_int(0, ==, sendPrivate(patient, 0, 48 * hour, false));
     munit_assert_size(storedOffers(patient).size(), ==, 2);
 
+    // Rebuilt by a recovery, the offer the user accepted is taken whatever its score and lock
+    const auto save = [&](const bsx::RequestId &request_id, bool recovering) {
+        bsx::OfferData offer = storedOffers(usual).at(0);
+        offer.m_protocol_version = MBSX_PROTOCOL_VERSION;
+        offer.m_request_id = request_id;
+        offer.m_offer_id.assign(28, next_id++);
+        offer.m_offerer_reliability = 0;
+        offer.m_lock_time_1 = offer.m_lock_time_2 = 12 * hour;
+        BSX_SCOPED_LOCK lock(module.m_mtx_db);
+        munit_assert(0 == module.openDB());
+        const int rv = module.checkAndSaveOffer(offer, now, recovering);
+        munit_assert(0 == module.closeDB());
+        return rv;
+    };
+    munit_assert_int(storedOffers(usual).at(0).m_kind, ==, bsx::OfferKinds::BRIDGED);
+    munit_assert_int(bsx::RefusalCodes::REPUTATION, ==, save(usual, false));
+    munit_assert_int(0, ==, save(usual, true));
+    munit_assert_int(bsx::RefusalCodes::LOCK_TERMS, ==, save(patient, false));
+    munit_assert_int(0, ==, save(patient, true));
+
     nlohmann::json ri;
     munit_assert(0 == module.getSwapRequestInfo(ri, patient));
     munit_assert(ri["min_reputation"] == 0);

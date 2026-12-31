@@ -1326,6 +1326,8 @@ class BSXModule : public BSXContext, public BSXDB {
     // spend margins are checked again once it confirms
     int lockBMinMargin(const CoinInterface &ci_b) const;
     bool fundsAtRisk(const SwapId &swap_id, const SwapInfo &swap_info) REQUIRES(m_mtx_db);
+    int sendDepositRequest(const DepositInfo &deposit, SwapOptions &options, int64_t total)
+        LOCKS_EXCLUDED(m_mtx_swap_state, m_mtx_db);
 
   private:
     int initialiseModule(bool start_thread);
@@ -1376,8 +1378,6 @@ class BSXModule : public BSXContext, public BSXDB {
         LOCKS_EXCLUDED(m_mtx_view_key_chains);
     int requestFromViewKeyDeposit(const DepositInfo &deposit,
                                   const std::vector<DepositUtxo> &confirmed)
-        LOCKS_EXCLUDED(m_mtx_swap_state, m_mtx_db);
-    int sendDepositRequest(const DepositInfo &deposit, SwapOptions &options, int64_t total)
         LOCKS_EXCLUDED(m_mtx_swap_state, m_mtx_db);
     int sweepViewKeyDeposit(const DepositInfo &deposit, const std::vector<DepositUtxo> &utxos)
         LOCKS_EXCLUDED(m_mtx_swap_state, m_mtx_db);

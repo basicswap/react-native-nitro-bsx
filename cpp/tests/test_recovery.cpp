@@ -10,10 +10,13 @@
 #include "coins/btc_base/primitives.h"
 #include "coins/part/primitives.h"
 #include "crypto/extkey.h"
+#include "crypto/util.h"
 #include "height_search.h"
+#include "network/bridge_link.h"
 #include "smsg.h"
 #include "util/str.h"
 #include "version.h"
+#include "wallet/debug_wallet.h"
 
 #include <filesystem>
 #include <fstream>
@@ -172,6 +175,8 @@ static Accepted acceptedSwap(bsx::BSXModule &m, int request_version, int offer_v
     sr.amount_from = 100000100;
     sr.min_amount_to = 50000000;
     sr.expire_at = s.request_at + 3600;
+    sr.min_reputation = 40;
+    sr.min_lock_time = 3600;
     bsx::SwapInput input;
     fundRequest(s, input, *m.ci(LTC), 150000000, 0x55);
     munit_assert(input.m_outpoint->to_bytes(sr.utxos, true) > 0);
@@ -310,6 +315,8 @@ static void assertRebuilt(bsx::BSXModule &m, const Accepted &s)
     munit_assert_int64(requests[0].m_created_at, ==, s.request_at);
     munit_assert_int(requests[0].m_coin_from, ==, LTC);
     munit_assert_int64(requests[0].m_amount_from, ==, 100000100);
+    munit_assert_int(requests[0].m_min_reputation, ==, 40);
+    munit_assert_int(requests[0].m_min_lock_time, ==, 3600);
 
     bsx::db::SwapRequestData request_data;
     std::vector<std::string> fields = {"script_to", "change_script"};
@@ -391,6 +398,140 @@ static bsx::DepositInfo depositRow(bsx::BSXModule &m, const std::vector<unsigned
     m.closeDB();
     munit_assert_size(rows.size(), ==, 1);
     return rows[0];
+}
+
+// A connected server that keeps what the app sends it
+class FakeLink : public bsx::BridgeLink {
+  public:
+    int connect() override { return 0; }
+    int finalise() override { return 0; }
+    int send(const std::vector<unsigned char> &msg) override
+    {
+        m_sent.push_back(msg);
+        return 0;
+    }
+    bool isConnected() const override { return true; }
+    bool hasReceived() override { return false; }
+    bool popReceived(std::vector<unsigned char> &msg) override { return false; }
+    bool maintain(int64_t now) override { return false; }
+
+    std::vector<std::vector<unsigned char>> m_sent;
+};
+
+class RequestModule : public bsx::BSXModule {
+  public:
+    using bsx::BSXModule::sendDepositRequest;
+};
+
+// The requests the server got, as it reads them
+static std::vector<bsx::npb::SwapRequest> requestsSent(bsx::BSXModule &m, const FakeLink &link)
+{
+    std::vector<bsx::npb::SwapRequest> requests;
+    for (const auto &msg : link.m_sent) {
+        std::vector<unsigned char> decoded, pk_from;
+        munit_assert_int(0, ==, bsx::smsg::decrypt(decoded, pk_from, GLUE_KEY, msg, &m));
+        if (decoded.at(0) == bsx::npb::GLUE_SWAP_REQUEST) {
+            requests.emplace_back();
+            munit_assert_int(0, ==,
+                             requests.back().from_bytes(decoded.data() + 1, decoded.size() - 1));
+        }
+    }
+    return requests;
+}
+
+static bsx::SwapRequestInfo storedRequest(bsx::BSXModule &m,
+                                          const unsigned char *id) NO_THREAD_SAFETY_ANALYSIS;
+
+static bsx::SwapRequestInfo storedRequest(bsx::BSXModule &m, const unsigned char *id)
+{
+    BSX_SCOPED_LOCK lock(m.m_mtx_db);
+    munit_assert_int(0, ==, m.openDB());
+    const bsx::RequestId request_id(id, id + 28);
+    std::vector<bsx::SwapRequestInfo> requests;
+    munit_assert_int(0, ==, m.getSwapRequestList(requests, &request_id));
+    munit_assert_size(requests.size(), ==, 1);
+    munit_assert_int(0, ==, m.closeDB());
+    return requests[0];
+}
+
+MunitResult test_a_request_sends_and_keeps_its_limits(const MunitParameter params[], void *data)
+{
+    RequestModule app;
+    start(app, "limits", 0x5a);
+    auto fake_link = std::make_unique<FakeLink>();
+    FakeLink &link = *fake_link;
+    link.m_state = 1;
+    app.m_bridge = std::move(fake_link);
+
+    const std::vector<unsigned char> key(32, 0x61);
+    std::vector<unsigned char> pubkey;
+    munit_assert_int(0, ==, app.getPubkey(pubkey, key));
+    unsigned char key_id[20];
+    munit_assert_int(0, ==, bsx::get_pubkeyid(key_id, pubkey.data()));
+    std::dynamic_pointer_cast<bsx::DebugWallet>(app.wallet(LTC))
+        ->setGetKeyCallback([&key](std::vector<unsigned char> &found, const std::string &coin,
+                                   const std::vector<unsigned char> &wanted) {
+            found = key;
+            return 0;
+        });
+
+    Accepted funding;
+    bsx::SwapInput input;
+    fundRequest(funding, input, *app.ci(LTC), 150000000, 0x55);
+    *input.m_output->script() = {0x00, 0x14};
+    input.m_output->script()->insert(input.m_output->script()->end(), key_id, key_id + 20);
+    bsx::SwapOptions options;
+    options.m_coin_from = LTC;
+    options.m_coin_to = BTC;
+    options.m_amount_from = 100000000;
+    options.m_amount_to = 50000000;
+    options.m_outputs_from = {input};
+    munit_assert_int(0, ==,
+                     app.ci(BTC)->encodeSegwitAddress(options.m_address_to, 0,
+                                                      std::vector<unsigned char>(20, 0x44)));
+    options.m_min_reputation = 65;
+    options.m_min_lock_time = 7200;
+
+    bsx::SwapRequestReturn srr;
+    munit_assert_int(0, ==, app.requestSwap(options, srr));
+    munit_assert_size(requestsSent(app, link).size(), ==, 1);
+    munit_assert_int(requestsSent(app, link)[0].min_reputation, ==, 65);
+    munit_assert_int(requestsSent(app, link)[0].min_lock_time, ==, 7200);
+    munit_assert_int(storedRequest(app, srr.m_request_id).m_min_reputation, ==, 65);
+    munit_assert_int(storedRequest(app, srr.m_request_id).m_min_lock_time, ==, 7200);
+
+    // An earlier server refuses fields it doesn't know, so the app alone holds the offers to them
+    app.m_glue_protocol_version = bsx::npb::PROTOCOL_OFFER_LIMITS - 1;
+    munit_assert_int(0, ==, app.requestSwap(options, srr));
+    app.m_glue_protocol_version = MBSX_PROTOCOL_VERSION;
+    munit_assert_size(requestsSent(app, link).size(), ==, 2);
+    munit_assert_int(requestsSent(app, link)[1].min_reputation, ==, 0);
+    munit_assert_int(requestsSent(app, link)[1].min_lock_time, ==, 0);
+    munit_assert_int(storedRequest(app, srr.m_request_id).m_min_reputation, ==, 65);
+    munit_assert_int(storedRequest(app, srr.m_request_id).m_min_lock_time, ==, 7200);
+
+    bsx::DepositInfo deposit;
+    deposit.m_min_reputation = 70;
+    deposit.m_min_lock_time = 3600;
+    app.sendDepositRequest(deposit, options, 100000000);
+    munit_assert_size(requestsSent(app, link).size(), ==, 3);
+    munit_assert_int(requestsSent(app, link)[2].min_reputation, ==, 70);
+    munit_assert_int(requestsSent(app, link)[2].min_lock_time, ==, 3600);
+
+    options.m_min_reputation = 101;
+    munit_assert_int(1, ==, app.requestSwap(options, srr));
+    munit_assert_string_equal(srr.m_str_error.c_str(), "Invalid min_reputation or min_lock_time");
+    munit_assert_size(requestsSent(app, link).size(), ==, 3);
+    bsx::DepositOptions estimate;
+    estimate.m_coin_from = LTC;
+    estimate.m_coin_to = BTC;
+    estimate.m_amount_from = 100000000;
+    estimate.m_min_amount_to = 50000000;
+    estimate.m_min_lock_time = -1;
+    nlohmann::json jr;
+    munit_assert_int(1, ==, app.requestOffersEstimate(jr, estimate));
+    munit_assert(jr["error"] == "Invalid min_reputation or min_lock_time");
+    return MUNIT_OK;
 }
 
 MunitResult test_recovery_rebuilds_the_accepted_offer(const MunitParameter params[], void *data)
@@ -1571,6 +1712,8 @@ static MunitTest tests[] = {
      test_recovery_backfills_part_below_the_anchor, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_recovered_pay_in_below_the_anchor_is_counted",
      test_recovered_pay_in_below_the_anchor_is_counted, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"test_a_request_sends_and_keeps_its_limits", test_a_request_sends_and_keeps_its_limits,
+     NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_recovery_rebuilds_the_accepted_offer", test_recovery_rebuilds_the_accepted_offer,
      NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_recovery_rebuilds_an_offer_at_another_version",
