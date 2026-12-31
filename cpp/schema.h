@@ -97,6 +97,8 @@ class SwapRequestData {
     int m_state{0};
     std::vector<unsigned char> m_script_to;
     std::vector<unsigned char> m_change_script;
+    int m_min_reputation{0};
+    int m_min_lock_time{0};
 
     std::vector<std::vector<unsigned char>> m_data_stack; // null field pointers will point here
 };

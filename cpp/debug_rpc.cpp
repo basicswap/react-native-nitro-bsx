@@ -299,6 +299,8 @@ int process_rpc_message(bsx::BSXModule &module, std::vector<unsigned char> &msg_
         options.m_refund_address = jparams["refund_address"].get<std::string>();
         options.m_address_to = jparams["address_to"].get<std::string>();
         options.m_referrer = jparams.value("referrer", "");
+        options.m_min_reputation = jparams.value("min_reputation", options.m_min_reputation);
+        options.m_min_lock_time = jparams.value("min_lock_time", options.m_min_lock_time);
         nlohmann::json jr;
         if (0 != module.createDeposit(jr, options)) {
             str_response = strprintf(
@@ -455,6 +457,9 @@ int process_rpc_message(bsx::BSXModule &module, std::vector<unsigned char> &msg_
         swap_options.m_amount_to = jparams["amount_to"].get<int64_t>();
         swap_options.m_address_to = jparams["address_to"].get<std::string>();
         swap_options.m_referrer = jparams.value("referrer", "");
+        swap_options.m_min_reputation =
+            jparams.value("min_reputation", swap_options.m_min_reputation);
+        swap_options.m_min_lock_time = jparams.value("min_lock_time", swap_options.m_min_lock_time);
 
         auto ci_from = module.ci(swap_options.m_coin_from);
 

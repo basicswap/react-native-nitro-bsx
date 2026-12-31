@@ -2078,6 +2078,103 @@ MunitResult test_offer_fees(const MunitParameter params[], void *data)
     return MUNIT_OK;
 }
 
+MunitResult test_offer_limits(const MunitParameter params[], void *data)
+{
+    for (int coin : {bsx::Coins::LTC, bsx::Coins::BTC}) {
+        if (!module.ci(coin)) {
+            munit_assert(0 == module.addCi(coin));
+        }
+    }
+    const int64_t now = module.getTime();
+    const int hour = 60 * 60;
+    const auto request = [&](unsigned char marker, int min_reputation, int min_lock_time) {
+        const bsx::RequestId request_id(28, marker);
+        BSX_SCOPED_LOCK lock(module.m_mtx_db);
+        munit_assert(0 == module.openDB());
+        munit_assert(0 == saveTestRequest(request_id, bsx::SwapRequestStates::SENT, now + 3600));
+        const std::string sql =
+            "UPDATE swaprequests SET min_reputation = " + std::to_string(min_reputation) +
+            ", min_lock_time = " + std::to_string(min_lock_time) + " WHERE swap_request_id = x'" +
+            bsx::hex_str(request_id) + "';";
+        munit_assert(SQLITE_OK == sqlite3_exec(module.m_db, sql.c_str(), 0, 0, 0));
+        munit_assert(0 == module.closeDB());
+        return request_id;
+    };
+    unsigned char next_id = 0x01;
+    const auto sendBridged = [&](const bsx::RequestId &request_id, int reputation, int lock_time) {
+        bsx::npb::BridgedOffer offer;
+        offer.swap_request_id = request_id;
+        offer.bsx_offer_id.assign(28, next_id);
+        const std::string address = "bcrt1qofferer";
+        offer.offerer_address.assign(address.begin(), address.end());
+        offer.offerer_reliability = reputation;
+        offer.coin_type_from = bsx::Coins::BTC;
+        offer.coin_type_to = bsx::Coins::LTC;
+        offer.fee_rate_from = 1000;
+        offer.fee_rate_to = 1000;
+        offer.amount_from = 2000000;
+        offer.amount_to = 200000000;
+        offer.lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_TIME;
+        offer.lock_time_1 = lock_time;
+        offer.lock_time_2 = lock_time;
+        offer.expire_at = now + 600;
+        return receiveOffer(offer, next_id++);
+    };
+    const auto sendPrivate = [&](const bsx::RequestId &request_id, int reputation, int lock_time,
+                                 bool from_provider) {
+        bsx::npb::PrivateOffer offer;
+        offer.swap_request_id = request_id;
+        offer.coin_type_from = bsx::Coins::LTC;
+        offer.coin_type_to = bsx::Coins::BTC;
+        offer.fee_rate_from = 1000;
+        offer.fee_rate_to = 1000;
+        offer.amount_from = 100000000;
+        offer.amount_to = 1000000;
+        offer.lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_TIME;
+        offer.lock_time_1 = lock_time;
+        offer.lock_time_2 = 48 * hour;
+        offer.expire_at = now + 600;
+        offer.provider_reliability = reputation;
+        if (from_provider) {
+            signProviderOffer(offer, std::vector<unsigned char>(32, 0x41), "Alpha");
+        }
+        return receiveOffer(offer, next_id++);
+    };
+
+    const auto usual = request(0xc1, bsx::DEFAULT_MIN_REPUTATION, 0);
+    munit_assert_int(bsx::RefusalCodes::REPUTATION, ==, sendBridged(usual, 45, 24 * hour));
+    munit_assert_int(0, ==, sendBridged(usual, 50, 24 * hour));
+    munit_assert_int(bsx::RefusalCodes::REPUTATION, ==, sendPrivate(usual, 45, 48 * hour, true));
+    munit_assert_int(0, ==, sendPrivate(usual, 50, 48 * hour, true));
+    // The server's own offer has none
+    munit_assert_int(0, ==, sendPrivate(usual, 0, 48 * hour, false));
+    munit_assert_size(storedOffers(usual).size(), ==, 3);
+
+    const auto lenient = request(0xc2, 40, 0);
+    munit_assert_int(bsx::RefusalCodes::REPUTATION, ==, sendBridged(lenient, 35, 24 * hour));
+    munit_assert_int(0, ==, sendBridged(lenient, 40, 24 * hour));
+
+    const auto patient = request(0xc3, 0, 24 * hour);
+    munit_assert_int(bsx::RefusalCodes::LOCK_TERMS, ==, sendBridged(patient, 50, 24 * hour - 1));
+    munit_assert_int(0, ==, sendBridged(patient, 0, 24 * hour));
+    munit_assert_int(bsx::RefusalCodes::LOCK_TERMS, ==, sendPrivate(patient, 0, 12 * hour, false));
+    munit_assert_int(0, ==, sendPrivate(patient, 0, 48 * hour, false));
+    munit_assert_size(storedOffers(patient).size(), ==, 2);
+
+    nlohmann::json ri;
+    munit_assert(0 == module.getSwapRequestInfo(ri, patient));
+    munit_assert(ri["min_reputation"] == 0);
+    munit_assert(ri["min_lock_time"] == 24 * hour);
+
+    munit_assert(module.validOfferLimits(0, 0));
+    munit_assert(module.validOfferLimits(100, 96 * hour));
+    munit_assert(!module.validOfferLimits(-1, 0));
+    munit_assert(!module.validOfferLimits(101, 0));
+    munit_assert(!module.validOfferLimits(50, -1));
+    munit_assert(!module.validOfferLimits(50, 96 * hour + 1));
+    return MUNIT_OK;
+}
+
 MunitResult test_bridged_lock_times(const MunitParameter params[], void *data)
 {
     module.m_settings.m_debug = false;
@@ -3456,6 +3553,8 @@ static MunitTest tests[] = {
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_offer_fee_rate_bounds", test_offer_fee_rate_bounds, setup_test_lifecycle,
      teardown_test_module, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"test_offer_limits", test_offer_limits, setup_test_lifecycle, teardown_test_module,
+     MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_bridged_lock_times", test_bridged_lock_times, setup_test_lifecycle,
      teardown_test_module, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_bridged_offer_network", test_bridged_offer_network, setup_test_lifecycle,

@@ -16,7 +16,7 @@
 
 namespace bsx {
 namespace db {
-const static int CURRENT_DB_VERSION = 30;
+const static int CURRENT_DB_VERSION = 31;
 const static int CURRENT_DB_DATA_VERSION = 3;
 
 std::vector<Table> tables = {
@@ -118,6 +118,8 @@ std::vector<Table> tables = {
               Column("spend_all", CT_INT),
               Column("fee_rate_from", CT_INT64),
               Column("referrer", CT_STRING),
+              Column("min_reputation", CT_INT),
+              Column("min_lock_time", CT_INT),
           },
           {
               Index("swaprequests_request_id", {"swap_request_id"}, /* unique */ true),
@@ -334,6 +336,8 @@ std::vector<Table> tables = {
               Column("sweep_signed_at", CT_INT64),
               Column("replaced_sweeps", CT_BYTES),
               Column("referrer", CT_STRING),
+              Column("min_reputation", CT_INT),
+              Column("min_lock_time", CT_INT),
           },
           {
               Index("deposits_deposit_id", {"deposit_id"}, /* unique */ true),
@@ -758,6 +762,12 @@ static int fill_request_spend_columns(sqlite3 *db)
 
 static int migrate_after_sync(sqlite3 *db, int user_version)
 {
+    if (user_version < 31 &&
+        0 != exec_sql(db, strprintf("UPDATE swaprequests SET min_reputation = %d;"
+                                    "UPDATE deposits SET min_reputation = %d;",
+                                    DEFAULT_MIN_REPUTATION, DEFAULT_MIN_REPUTATION))) {
+        return 1;
+    }
     if (user_version < 23 && column_exists(db, "offers", "offerer_address_blob") &&
         0 != exec_sql(db, "UPDATE offers SET offerer_address = CAST(offerer_address_blob AS TEXT);"
                           "ALTER TABLE offers DROP COLUMN offerer_address_blob;")) {

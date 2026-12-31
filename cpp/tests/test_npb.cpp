@@ -654,6 +654,41 @@ static bool feeRulesRefused(const bsx::npb::FeeRule &rule)
     return 0 != settings.unpackFeeRules(rules);
 }
 
+MunitResult test_offer_limits_wire(const MunitParameter params[], void *data)
+{
+    // At zero they are left out, so an earlier server and a proof signed over the request see
+    // nothing new
+    bsx::npb::SwapRequest request;
+    std::vector<unsigned char> bytes;
+    request.to_bytes(bytes);
+    const std::vector<unsigned char> plain{0x08, 0, 0x10, 0, 0x18, 0, 0x20, 0,
+                                           0x28, 0, 0x38, 0, 0x48, 0, 0x50, 0};
+    munit_assert(bytes == plain);
+    request.min_reputation = 50;
+    request.min_lock_time = 300;
+    request.to_bytes(bytes);
+    std::vector<unsigned char> limited = plain;
+    limited.insert(limited.end(), {0x68, 50, 0x70, 0xac, 0x02});
+    munit_assert(bytes == limited);
+    bsx::npb::SwapRequest decoded;
+    munit_assert_int(0, ==, decoded.from_bytes(bytes.data(), bytes.size()));
+    munit_assert_int(decoded.min_reputation, ==, 50);
+    munit_assert_int(decoded.min_lock_time, ==, 300);
+
+    bsx::npb::OffersEstimateRequest estimate;
+    estimate.to_bytes(bytes);
+    const std::vector<unsigned char> plain_estimate{0x08, 0, 0x10, 0, 0x18, 0,
+                                                    0x20, 0, 0x28, 0, 0x30, 0};
+    munit_assert(bytes == plain_estimate);
+    estimate.min_reputation = 50;
+    estimate.min_lock_time = 300;
+    estimate.to_bytes(bytes);
+    limited = plain_estimate;
+    limited.insert(limited.end(), {0x38, 50, 0x40, 0xac, 0x02});
+    munit_assert(bytes == limited);
+    return MUNIT_OK;
+}
+
 MunitResult test_referrer_wire(const MunitParameter params[], void *data)
 {
     for (const char *name : {"", "alice", "a.b_c-9", "ABC"}) {
@@ -1000,6 +1035,7 @@ static MunitTest tests[] = {
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"server_settings", test_server_settings, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"fee_rules", test_fee_rules, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"offer_limits_wire", test_offer_limits_wire, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"referrer_wire", test_referrer_wire, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"fee_outputs", test_fee_outputs, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"bridged_offer", test_bridged_offer, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},

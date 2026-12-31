@@ -4382,6 +4382,7 @@ MunitResult test_offers_estimate_round_trip(const MunitParameter params[], void 
     options.m_coin_to = bsx::Coins::PART;
     options.m_amount_from = 100000000;
     options.m_min_amount_to = 5000000000;
+    options.m_min_lock_time = 3600;
 
     nlohmann::json jr;
     munit_assert(0 == module.requestOffersEstimate(jr, options));
@@ -4395,6 +4396,8 @@ MunitResult test_offers_estimate_round_trip(const MunitParameter params[], void 
     munit_assert_int(sent.spend_all, ==, 1);
     const int confirmations = std::max(module.ci(bsx::Coins::LTC)->m_blocks_confirmed, 1);
     munit_assert_int(sent.wait_seconds, ==, (confirmations + 1) * 150);
+    munit_assert_int(sent.min_reputation, ==, bsx::DEFAULT_MIN_REPUTATION);
+    munit_assert_int(sent.min_lock_time, ==, 3600);
     const std::string message_id_hex = jr["message_id"];
     munit_assert(estimateState(message_id_hex) == "waiting");
 
@@ -4426,8 +4429,17 @@ MunitResult test_offers_estimate_round_trip(const MunitParameter params[], void 
 
     module.m_time->m_offset += bsx::BSXModule::OFFERS_ESTIMATE_INTERVAL;
     nlohmann::json later;
+    // A server before protocol 18 refuses fields it doesn't know
+    const int glue_version = module.m_glue_protocol_version;
+    module.m_glue_protocol_version = bsx::npb::PROTOCOL_OFFER_LIMITS - 1;
     munit_assert(0 == module.requestOffersEstimate(later, options));
+    module.m_glue_protocol_version = glue_version;
     munit_assert_size(module.m_sent.size(), ==, 2);
+    bsx::npb::OffersEstimateRequest unlimited;
+    munit_assert(
+        0 == unlimited.from_bytes(module.m_sent[1].second.data(), module.m_sent[1].second.size()));
+    munit_assert_int(unlimited.min_reputation, ==, 0);
+    munit_assert_int(unlimited.min_lock_time, ==, 0);
     module.m_time->m_offset += bsx::BSXModule::OFFERS_ESTIMATE_TIMEOUT;
     munit_assert(estimateState(later["message_id"]) == "none");
     munit_assert(estimateState(message_id_hex) == "answered");

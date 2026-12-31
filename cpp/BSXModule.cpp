@@ -4409,6 +4409,12 @@ bool BSXModule::bridgedLockTimesFit(int lock_time_1, int lock_time_2) const
            lock_time_2 <= m_settings.m_max_lock_time_bridged && lock_time_2 >= lock_time_1;
 }
 
+bool BSXModule::validOfferLimits(int min_reputation, int min_lock_time) const
+{
+    return min_reputation >= 0 && min_reputation <= 100 && min_lock_time >= 0 &&
+           min_lock_time <= m_settings.m_max_lock_time_bridged;
+}
+
 int64_t BSXModule::lockTxAFeeRate(const SwapRequestInfo &request, int64_t swap_fee_rate)
 {
     return request.m_spend_all ? request.m_fee_rate_from : swap_fee_rate;
@@ -5523,6 +5529,22 @@ int BSXModule::checkAndSaveOffer(OfferData &offer_data, int64_t now, bool recove
              offer_data.m_protocol_version, request_hex.c_str(), request.m_protocol_version);
         return RefusalCodes::PROTOCOL_VERSION;
     }
+    // Checked here too, as a server before protocol 18 isn't told. Its own offers carry no
+    // reputation, and no provider's key
+    if (!recovering && (bridged || !offer_data.m_provider_key.empty()) &&
+        offer_data.m_offerer_reliability < request.m_min_reputation) {
+        LOGW("processOffer %s offer reputation %d under the request's %d",
+             OfferKinds::to_str(offer_data.m_kind), offer_data.m_offerer_reliability,
+             request.m_min_reputation);
+        return RefusalCodes::REPUTATION;
+    }
+    if (!recovering && offer_data.m_lock_type == TxLockTypes::SEQUENCE_LOCK_TIME &&
+        offer_data.m_lock_time_1 < request.m_min_lock_time) {
+        LOGW("processOffer %s offer lock time %d under the request's %d",
+             OfferKinds::to_str(offer_data.m_kind), offer_data.m_lock_time_1,
+             request.m_min_lock_time);
+        return RefusalCodes::LOCK_TERMS;
+    }
 
     // A bridged offer mirrors the request unless what it buys cannot hold lock tx a: bsx then
     // reverses the bid, and the offer comes in the request's orientation with the app leading.
@@ -5980,6 +6002,11 @@ int BSXModule::requestSwap(SwapOptions &swap_options, SwapRequestReturn &srr)
             LOGE("requestSwap - %s.", srr.m_str_error.c_str());
             return 1;
         }
+        if (!validOfferLimits(swap_options.m_min_reputation, swap_options.m_min_lock_time)) {
+            srr.m_str_error = "Invalid min_reputation or min_lock_time";
+            LOGE("requestSwap - %s.", srr.m_str_error.c_str());
+            return 1;
+        }
 
         if (0 != ci_to->getScriptForAddress(script_to, swap_options.m_address_to)) {
             srr.m_str_error = "getScriptForAddress failed";
@@ -5996,6 +6023,10 @@ int BSXModule::requestSwap(SwapOptions &swap_options, SwapRequestReturn &srr)
         sr.fee_rate_from = swap_options.m_fee_rate_from;
         if (sr.protocol_version >= npb::PROTOCOL_REFERRER) {
             sr.referrer = swap_options.m_referrer;
+        }
+        if (sr.protocol_version >= npb::PROTOCOL_OFFER_LIMITS) {
+            sr.min_reputation = swap_options.m_min_reputation;
+            sr.min_lock_time = swap_options.m_min_lock_time;
         }
     }
 
@@ -6097,6 +6128,8 @@ int BSXModule::requestSwap(SwapOptions &swap_options, SwapRequestReturn &srr)
     swap_request_data.m_state = SwapRequestStates::SENT;
     swap_request_data.m_script_to = script_to;
     swap_request_data.m_change_script = change_dest;
+    swap_request_data.m_min_reputation = swap_options.m_min_reputation;
+    swap_request_data.m_min_lock_time = swap_options.m_min_lock_time;
 
     openDB();
     std::vector<SwapRequestInfo> stored;
@@ -7266,6 +7299,9 @@ int BSXModule::getSwapRequestInfo(nlohmann::json &sri, const std::vector<unsigne
     sri["coin_to"] = Coins::to_str(request_info.m_coin_to);
     sri["amount_from"] = formatAmount(request_info.m_coin_from, request_info.m_amount_from);
     sri["min_amount_to"] = formatAmount(request_info.m_coin_to, request_info.m_min_amount_to);
+
+    sri["min_reputation"] = request_info.m_min_reputation;
+    sri["min_lock_time"] = request_info.m_min_lock_time;
 
     // Priced on the request's amounts, whichever role an offer assigns
     addSwapFeesJson(sri, request_info.m_coin_from, request_info.m_coin_to,
@@ -9904,6 +9940,10 @@ int BSXModule::createDeposit(nlohmann::json &jr, const DepositOptions &options)
         jr["error"] = "Invalid referrer";
         return 1;
     }
+    if (!validOfferLimits(options.m_min_reputation, options.m_min_lock_time)) {
+        jr["error"] = "Invalid min_reputation or min_lock_time";
+        return 1;
+    }
     auto native = std::dynamic_pointer_cast<NativeWallet>(wallet(options.m_coin_from));
     auto ci_from = ci(options.m_coin_from);
     auto ci_to = ci(options.m_coin_to);
@@ -10009,6 +10049,8 @@ int BSXModule::createDeposit(nlohmann::json &jr, const DepositOptions &options)
     deposit.m_min_amount_to = options.m_min_amount_to;
     deposit.m_address_to = options.m_address_to;
     deposit.m_referrer = options.m_referrer;
+    deposit.m_min_reputation = options.m_min_reputation;
+    deposit.m_min_lock_time = options.m_min_lock_time;
     deposit.m_created_height =
         view_key ? (int)std::max<int64_t>(viewKeyChainHeight(options.m_coin_from), 0)
                  : std::max(ci_from->getChainHeight(), 0);
@@ -10110,6 +10152,10 @@ int BSXModule::requestOffersEstimate(nlohmann::json &jr, const DepositOptions &o
         jr["error"] = "Invalid amounts";
         return 1;
     }
+    if (!validOfferLimits(options.m_min_reputation, options.m_min_lock_time)) {
+        jr["error"] = "Invalid min_reputation or min_lock_time";
+        return 1;
+    }
     npb::OffersEstimateRequest request;
     request.coin_type_from = options.m_coin_from;
     request.coin_type_to = options.m_coin_to;
@@ -10118,6 +10164,10 @@ int BSXModule::requestOffersEstimate(nlohmann::json &jr, const DepositOptions &o
     request.spend_all = 1;
     request.wait_seconds =
         (std::max(ci_from->m_blocks_confirmed, 1) + 1) * ci_from->targetSpacing();
+    if (connectionProtocolVersion() >= npb::PROTOCOL_OFFER_LIMITS) {
+        request.min_reputation = options.m_min_reputation;
+        request.min_lock_time = options.m_min_lock_time;
+    }
     std::vector<unsigned char> request_bytes;
     if (0 != request.to_bytes(request_bytes)) {
         jr["error"] = "Could not encode the estimate request";
@@ -11982,6 +12032,8 @@ int BSXModule::viewKeyDepositRequest(SwapOptions &options, int64_t &total,
 int BSXModule::sendDepositRequest(const DepositInfo &deposit, SwapOptions &options, int64_t total)
 {
     options.m_referrer = deposit.m_referrer;
+    options.m_min_reputation = deposit.m_min_reputation;
+    options.m_min_lock_time = deposit.m_min_lock_time;
     SwapRequestReturn srr;
     int rv = requestSwap(options, srr);
     if (rv != 0) {
@@ -20792,6 +20844,8 @@ int BSXModule::rebuildRecoveredSwap(std::vector<unsigned char> &swap_id, Recover
     request_data.m_state = SwapRequestStates::SENT;
     request_data.m_script_to = script_to;
     request_data.m_change_script = accepted.m_change_script;
+    request_data.m_min_reputation = sr.min_reputation;
+    request_data.m_min_lock_time = sr.min_lock_time;
 
     Savepoint step(*this, "recover_swap");
     int64_t rowid{0};

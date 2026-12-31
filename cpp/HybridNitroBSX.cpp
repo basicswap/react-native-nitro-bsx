@@ -12,6 +12,7 @@
 #include "wallet/debug_wallet.h"
 #include "wallet/host_wallet.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -136,6 +137,19 @@ static int64_t getInt(const std::shared_ptr<AnyMap> &data, const std::string &ke
         return static_cast<int64_t>(data->getDouble(key));
     }
     throw std::runtime_error(strprintf("Unexpected type for property: '%s'", key));
+}
+
+template <typename Options>
+static void getOfferLimits(const std::shared_ptr<AnyMap> &data, Options &options)
+{
+    if (data->contains("min_reputation")) {
+        options.m_min_reputation =
+            (int)std::clamp<int64_t>(getInt(data, "min_reputation"), -1, 101);
+    }
+    if (data->contains("min_lock_time")) {
+        options.m_min_lock_time =
+            (int)std::clamp<int64_t>(getInt(data, "min_lock_time"), -1, INT32_MAX);
+    }
 }
 
 static std::string getStr(const std::shared_ptr<AnyMap> &data, const std::string &key)
@@ -1186,6 +1200,7 @@ std::shared_ptr<AnyMap> HybridNitroBSX::createDeposit(const std::shared_ptr<AnyM
         if (data->contains("referrer")) {
             options.m_referrer = getStr(data, "referrer");
         }
+        getOfferLimits(data, options);
         nlohmann::json jr;
         if (0 != BSXModule::createDeposit(jr, options)) {
             throw std::runtime_error(bsx::json_error(jr, "Unknown error"));
@@ -1213,6 +1228,7 @@ std::shared_ptr<AnyMap> HybridNitroBSX::requestOffersEstimate(const std::shared_
         options.m_coin_to = getCoin(*this, data, "coin_to");
         options.m_amount_from = getAmount(*this, data, "amount_from", options.m_coin_from);
         options.m_min_amount_to = getAmount(*this, data, "min_amount_to", options.m_coin_to);
+        getOfferLimits(data, options);
         nlohmann::json jr;
         BSXModule::requestOffersEstimate(jr, options);
         convert_json(rvo, jr, 0);
@@ -1462,6 +1478,7 @@ std::shared_ptr<AnyMap> HybridNitroBSX::requestSwapSync(const std::shared_ptr<An
         if (data->contains("referrer")) {
             swap_options.m_referrer = getStr(data, "referrer");
         }
+        getOfferLimits(data, swap_options);
 
         if (!data->contains("outputs") || !data->isArray("outputs")) {
             throw std::runtime_error("Missing or invalid property: 'outputs'");

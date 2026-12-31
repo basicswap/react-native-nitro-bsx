@@ -60,6 +60,8 @@ class SwapOptions {
     std::vector<unsigned char> m_deposit_id;
     std::vector<std::pair<std::vector<unsigned char>, uint32_t>> m_deposit_outputs;
     std::string m_referrer;
+    int m_min_reputation{DEFAULT_MIN_REPUTATION};
+    int m_min_lock_time{0};
 };
 
 class DepositOptions {
@@ -71,6 +73,8 @@ class DepositOptions {
     std::string m_address_to;
     std::string m_refund_address;
     std::string m_referrer;
+    int m_min_reputation{DEFAULT_MIN_REPUTATION};
+    int m_min_lock_time{0};
 };
 
 // amount is what the address receives, or with m_subtract_fee what the wallet spends
@@ -707,6 +711,7 @@ class BSXModule : public BSXContext, public BSXDB {
     static int64_t offerLimitFloor(int64_t pays, int64_t request_amount_from, int64_t min_amount_to,
                                    int64_t worse_bps);
     bool bridgedLockTimesFit(int lock_time_1, int lock_time_2) const;
+    bool validOfferLimits(int min_reputation, int min_lock_time) const;
     // A spend-all lock tx a pays the request's rate, and the txs after it the swap's.
     static int64_t lockTxAFeeRate(const SwapRequestInfo &request, int64_t swap_fee_rate);
     bool marketAmount(int coin_from, int coin_to, int64_t amount_from, int64_t &market)

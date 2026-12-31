@@ -228,11 +228,11 @@ int BSXDB::saveSwapRequest(int64_t &rowid, const db::SwapRequestData &data,
         "INSERT INTO swaprequests (protocol_version, created_at, expire_at, day_key_count, "
         " swap_request_id, state, "
         " coin_from, coin_to, amount_from, min_amount_to, script_to, change_script, spend_all,"
-        " fee_rate_from, referrer)"
+        " fee_rate_from, referrer, min_reputation, min_lock_time)"
         " VALUES (@protocol_version, @created_at, @expire_at, @day_key_count, @swap_request_id, "
         "@state, @coin_from, "
         "@coin_to, @amount_from, @min_amount_to, @script_to, @change_script, @spend_all, "
-        "@fee_rate_from, @referrer);";
+        "@fee_rate_from, @referrer, @min_reputation, @min_lock_time);";
     int rc = sqlite3_prepare_v2(m_db, sql_insert, -1, &stmt, 0);
     if (rc != SQLITE_OK) {
         LOGE("Failed to prepare statement: %s", sqlite3_errmsg(m_db));
@@ -267,6 +267,10 @@ int BSXDB::saveSwapRequest(int64_t &rowid, const db::SwapRequestData &data,
                        swap_request.fee_rate_from);
     sqlite3_bind_text(stmt, sqlite3_bind_parameter_index(stmt, "@referrer"),
                       swap_request.referrer.c_str(), -1, SQLITE_STATIC);
+    sqlite3_bind_int(stmt, sqlite3_bind_parameter_index(stmt, "@min_reputation"),
+                     data.m_min_reputation);
+    sqlite3_bind_int(stmt, sqlite3_bind_parameter_index(stmt, "@min_lock_time"),
+                     data.m_min_lock_time);
     int rv = 0;
     rc = sqlite3_step(stmt);
     if (rc != SQLITE_DONE) {
@@ -861,7 +865,8 @@ int BSXDB::getSwapRequestList(std::vector<SwapRequestInfo> &requests,
     sqlite3_stmt *stmt;
     std::string sql_query =
         "SELECT protocol_version, swap_request_id, created_at, expire_at, state, coin_from,"
-        " coin_to, amount_from, min_amount_to, spend_all, fee_rate_from, referrer"
+        " coin_to, amount_from, min_amount_to, spend_all, fee_rate_from, referrer,"
+        " min_reputation, min_lock_time"
         " FROM swaprequests";
     if (swap_request_id) {
         sql_query += " WHERE swap_request_id = ?";
@@ -894,6 +899,8 @@ int BSXDB::getSwapRequestList(std::vector<SwapRequestInfo> &requests,
         request_info.m_spend_all = spend_all != 0;
         setInt64(stmt, "fee_rate_from", request_info.m_fee_rate_from);
         setString(stmt, "referrer", request_info.m_referrer);
+        setInt(stmt, "min_reputation", request_info.m_min_reputation);
+        setInt(stmt, "min_lock_time", request_info.m_min_lock_time);
         requests.push_back(std::move(request_info));
     }
     if (rc != SQLITE_DONE) {
@@ -3473,8 +3480,8 @@ int BSXDB::saveDeposit(const DepositInfo &deposit)
     const char *sql = "INSERT INTO deposits"
                       " (deposit_id, coin_type, script, created_at, expire_at, state, amount_due,"
                       "  received, refund_address, coin_to, min_amount_to, address_to,"
-                      "  created_height, spent_outpoints, referrer)"
-                      " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
+                      "  created_height, spent_outpoints, referrer, min_reputation, min_lock_time)"
+                      " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);";
 
     int rc = sqlite3_prepare_v2(m_db, sql, -1, &stmt, 0);
     if (rc != SQLITE_OK) {
@@ -3498,6 +3505,8 @@ int BSXDB::saveDeposit(const DepositInfo &deposit)
     sqlite3_bind_blob(stmt, 14, deposit.m_spent_outpoints.data(), deposit.m_spent_outpoints.size(),
                       SQLITE_STATIC);
     sqlite3_bind_text(stmt, 15, deposit.m_referrer.c_str(), -1, SQLITE_STATIC);
+    sqlite3_bind_int(stmt, 16, deposit.m_min_reputation);
+    sqlite3_bind_int(stmt, 17, deposit.m_min_lock_time);
 
     int rv = 0;
     rc = sqlite3_step(stmt);
@@ -3575,7 +3584,8 @@ int BSXDB::loadDeposits(std::vector<DepositInfo> &deposits, const std::vector<Fi
                   " swap_request_id, sweep_txid, sweep_tx, spent_outpoints, created_height,"
                   " scan_height, sweep_inputs, sweep_signed_at, replaced_sweeps, referrer,"
                   " EXISTS (SELECT 1 FROM eventlog e WHERE e.linked_type = %d"
-                  " AND e.linked_id = deposits.deposit_id AND e.event_type = %d) FROM deposits"
+                  " AND e.linked_id = deposits.deposit_id AND e.event_type = %d),"
+                  " min_reputation, min_lock_time FROM deposits"
                   " WHERE 1 = 1 %s ORDER BY created_at, id;",
                   Concepts::DEPOSIT, EventLogTypes::DEPOSIT_CANCELLED, filter_columns);
 
@@ -3620,6 +3630,8 @@ int BSXDB::loadDeposits(std::vector<DepositInfo> &deposits, const std::vector<Fi
         setDataVector(stmt, 20, deposit.m_replaced_sweeps);
         deposit.m_referrer = column_text(21);
         deposit.m_cancelled = sqlite3_column_int(stmt, 22) != 0;
+        deposit.m_min_reputation = sqlite3_column_int(stmt, 23);
+        deposit.m_min_lock_time = sqlite3_column_int(stmt, 24);
         deposits.push_back(std::move(deposit));
     }
     if (rc != SQLITE_DONE) {

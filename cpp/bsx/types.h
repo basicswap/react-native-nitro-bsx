@@ -9,6 +9,9 @@
 
 namespace bsx {
 
+// One never seen, or whose completed swaps make up for its failed ones
+constexpr int DEFAULT_MIN_REPUTATION = 50;
+
 namespace SwapRequestStates {
 enum SwapRequestStates {
     SENT = 1,
@@ -203,6 +206,7 @@ enum RefusalCodes {
     REFUND_SPEND_TX = 131,
     UNKNOWN_SWAP = 132,
     SWAP_STATE = 133,
+    REPUTATION = 134,
 };
 } // namespace RefusalCodes
 

@@ -3532,6 +3532,10 @@ MunitResult test_wallet_deposit_refund_address_open(const MunitParameter params[
         bsx::DepositInfo deposit;
         deposit.m_deposit_id.assign(20, marker);
         deposit.m_referrer = referrer;
+        if (!referrer.empty()) {
+            deposit.m_min_reputation = 65;
+            deposit.m_min_lock_time = 7200;
+        }
         munit_assert(0 == ci->getScriptForPubkeyHash(deposit.m_script, deposit.m_deposit_id));
         deposit.m_coin_type = bsx::Coins::LTC;
         deposit.m_state = state;
@@ -3565,6 +3569,9 @@ MunitResult test_wallet_deposit_refund_address_open(const MunitParameter params[
     const auto referred = add(0x34, bsx::DepositStates::RECOVERED, 0, "alice");
     munit_assert(loadDeposit(referred).m_referrer == "alice");
     munit_assert(loadDeposit(running).m_referrer.empty());
+    munit_assert_int(loadDeposit(referred).m_min_reputation, ==, 65);
+    munit_assert_int(loadDeposit(referred).m_min_lock_time, ==, 7200);
+    munit_assert_int(loadDeposit(running).m_min_reputation, ==, bsx::DEFAULT_MIN_REPUTATION);
 
     nlohmann::json jr;
     munit_assert_int(1, ==, module.setDepositRefundAddress(jr, finished, refund));
@@ -3651,6 +3658,11 @@ MunitResult test_wallet_deposit_watch(const MunitParameter params[], void *data)
     nlohmann::json jreferrer;
     munit_assert(0 != module.createDeposit(jreferrer, bad_referrer));
     munit_assert(jreferrer["error"] == "Invalid referrer");
+    bsx::DepositOptions bad_limits = options;
+    bad_limits.m_min_reputation = 101;
+    nlohmann::json jlimits;
+    munit_assert(0 != module.createDeposit(jlimits, bad_limits));
+    munit_assert(jlimits["error"] == "Invalid min_reputation or min_lock_time");
 
     munit_assert(!activeSwaps());
     munit_assert(0 == create(expiring, options));

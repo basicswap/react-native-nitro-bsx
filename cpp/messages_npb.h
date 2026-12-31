@@ -75,6 +75,8 @@ constexpr int SETTINGS_VERSION_FEE_TX = 3;
 constexpr int SETTINGS_VERSION_REFERRERS = 4;
 constexpr int PROTOCOL_REFERRER = 15;
 constexpr int PROTOCOL_REFUND_HANDOVER = 18;
+// A request names the lowest reputation and the shortest lock time its offers may have
+constexpr int PROTOCOL_OFFER_LIMITS = 18;
 constexpr size_t MAX_REFERRER_BYTES = 64;
 // Empty, or letters, digits and ._- as a client name
 bool validReferrer(const std::string &referrer);
@@ -361,6 +363,8 @@ class SwapRequest : public NonProtobuf {
     // A view-key chain's: the address ownership_proof's reserve proof is for
     std::vector<unsigned char> address_from;
     std::string referrer;
+    int min_reputation{0}; // of the offerer or provider, 0-100
+    int min_lock_time{0};  // seconds
 
     int ownershipCommitment(unsigned char *out,
                             const std::vector<unsigned char> &server_pubkey) const;
@@ -378,6 +382,8 @@ const static std::vector<Field> SwapRequest_map = {
     {Field(10, (void *NonProtobuf::*)&SwapRequest::fee_rate_from, NPB_INT, NPB_INT64)},
     {Field(11, (void *NonProtobuf::*)&SwapRequest::address_from, NPB_BYTES, 0)},
     {Field(12, (void *NonProtobuf::*)&SwapRequest::referrer, NPB_BYTES, NPB_STR)},
+    {Field(13, (void *NonProtobuf::*)&SwapRequest::min_reputation, NPB_INT, 0, true)},
+    {Field(14, (void *NonProtobuf::*)&SwapRequest::min_lock_time, NPB_INT, 0, true)},
 };
 
 class SwapSetup : public NonProtobuf {
@@ -524,6 +530,8 @@ class OffersEstimateRequest : public NonProtobuf {
     int64_t min_amount_to{0};
     int spend_all{0};
     int64_t wait_seconds{0}; // until the request would go out
+    int min_reputation{0};
+    int min_lock_time{0};
 };
 const static std::vector<Field> OffersEstimateRequest_map = {
     {Field(1, (void *NonProtobuf::*)&OffersEstimateRequest::coin_type_from, NPB_INT, 0)},
@@ -532,6 +540,8 @@ const static std::vector<Field> OffersEstimateRequest_map = {
     {Field(4, (void *NonProtobuf::*)&OffersEstimateRequest::min_amount_to, NPB_INT, NPB_INT64)},
     {Field(5, (void *NonProtobuf::*)&OffersEstimateRequest::spend_all, NPB_INT, 0)},
     {Field(6, (void *NonProtobuf::*)&OffersEstimateRequest::wait_seconds, NPB_INT, NPB_INT64)},
+    {Field(7, (void *NonProtobuf::*)&OffersEstimateRequest::min_reputation, NPB_INT, 0, true)},
+    {Field(8, (void *NonProtobuf::*)&OffersEstimateRequest::min_lock_time, NPB_INT, 0, true)},
 };
 
 class OffersEstimate : public NonProtobuf {

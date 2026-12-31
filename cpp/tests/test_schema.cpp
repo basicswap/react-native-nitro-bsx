@@ -315,7 +315,12 @@ MunitResult test_schema_upgrade(const MunitParameter params[], void *data)
                      " with version %d's schema",
                      DB_PREVIOUS_SCHEMA_VERSION, current_version, current_version - 1);
     }
-    check_upgrade(DB_PREVIOUS_SCHEMA, DB_PREVIOUS_SCHEMA_VERSION);
+    check_upgrade(DB_PREVIOUS_SCHEMA, DB_PREVIOUS_SCHEMA_VERSION, [](sqlite3 *db) {
+        for (const char *table : {"swaprequests", "deposits"}) {
+            munit_assert(query_column(db, std::string("SELECT min_reputation FROM ") + table, 0) ==
+                         std::set<std::string>({std::to_string(bsx::DEFAULT_MIN_REPUTATION)}));
+        }
+    });
     return MUNIT_OK;
 }
 
