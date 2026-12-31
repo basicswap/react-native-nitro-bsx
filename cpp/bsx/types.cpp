@@ -317,6 +317,8 @@ const char *to_str(int event_log_type)
             return "SWAP_RECOVERED";
         case WAITING_FOR_HOST_SIGNATURE:
             return "WAITING_FOR_HOST_SIGNATURE";
+        case REFUND_HANDED_OVER:
+            return "REFUND_HANDED_OVER";
         default:
             break;
     }
@@ -453,6 +455,8 @@ const char *to_str(int action_type)
             return "SEND_SWAP_ENDED";
         case SIGN_LOCK_TXB:
             return "SIGN_LOCK_TXB";
+        case SEND_REFUND_HANDOVER:
+            return "SEND_REFUND_HANDOVER";
         case DEACTIVATE_SWAP:
             return "DEACTIVATE_SWAP";
         default:

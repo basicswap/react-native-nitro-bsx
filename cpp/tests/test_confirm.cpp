@@ -1908,6 +1908,11 @@ MunitResult test_follower_swipes_only_with_lock_b(const MunitParameter params[],
             }
         }
         munit_assert_int(stored.m_state, ==, bsx::SwapStates::FAILED_NOTHING_TO_RECOVER);
+        size_t deactivates = 0;
+        for (const auto &action : loadActions(swap_id)) {
+            deactivates += action.m_action_type == bsx::ActionTypes::DEACTIVATE_SWAP;
+        }
+        munit_assert_size(deactivates, ==, 1);
         munit_assert(0 == module.checkActions(module.getTime()));
         for (const auto &action : loadActions(swap_id)) {
             munit_assert_int(action.m_action_type, ==, bsx::ActionTypes::SEND_SWAP_ENDED);
@@ -4496,18 +4501,18 @@ endedResends(int64_t cutoff) NO_THREAD_SAFETY_ANALYSIS
     return swap_ids;
 }
 
-// Acks the newest SwapEnded sent for the swap, by the smsg id it went out under
-static void ackSwap(const std::vector<unsigned char> &swap_id) NO_THREAD_SAFETY_ANALYSIS
+// Acks the newest message of the type sent for the swap, by the smsg id it went out under
+static void ackSwap(const std::vector<unsigned char> &swap_id,
+                    int msg_type = bsx::npb::GLUE_SWAP_ENDED) NO_THREAD_SAFETY_ANALYSIS
 {
     std::vector<bsx::Event> sent;
     {
         BSX_SCOPED_LOCK lock(module.m_mtx_db);
         munit_assert(0 == module.openDB());
-        munit_assert(
-            0 ==
-            module.getEvents(sent, {bsx::FilterData("swap_id", swap_id),
-                                    bsx::FilterData("event_type", bsx::EventLogTypes::SENT_MESSAGE),
-                                    bsx::FilterData("event_sub_type", bsx::npb::GLUE_SWAP_ENDED)}));
+        munit_assert(0 == module.getEvents(sent, {bsx::FilterData("swap_id", swap_id),
+                                                  bsx::FilterData("event_type",
+                                                                  bsx::EventLogTypes::SENT_MESSAGE),
+                                                  bsx::FilterData("event_sub_type", msg_type)}));
         munit_assert(0 == module.closeDB());
     }
     munit_assert(!sent.empty());
@@ -4518,6 +4523,273 @@ static void ackSwap(const std::vector<unsigned char> &swap_id) NO_THREAD_SAFETY_
     munit_assert(0 == ack.to_bytes(data, true));
     BSX_SCOPED_LOCK lock(module.m_mtx_db);
     munit_assert(0 == module.processAck({}, data));
+}
+
+static void watchScript(const bsx::SwapInfo &swap_info, int tx_type,
+                        const std::vector<unsigned char> &script) NO_THREAD_SAFETY_ANALYSIS
+{
+    bsx::WatchedScript watch;
+    watch.m_coin_type = swap_info.m_coin_to;
+    watch.m_tx_type = tx_type;
+    watch.m_swap_id = swap_info.m_swap_id;
+    watch.m_script = script;
+    munit_assert(0 == module.addWatchedScript(watch));
+}
+
+// By default the server has nothing paying the script of any watch in the range
+static void answerWatches(int64_t from_id, int64_t to_id,
+                          const nlohmann::json &reply = {{"result", nlohmann::json::array()}},
+                          int expect_rv = 0) NO_THREAD_SAFETY_ANALYSIS
+{
+    for (int64_t id = from_id; id < to_id; id++) {
+        auto response = std::make_shared<bsx::ElectrumResponse>();
+        response->m_coin_type = bsx::Coins::PART;
+        response->m_request.m_watched_id = id;
+        response->m_jdata = reply;
+        munit_assert_int(module.processListUnspent(response), ==, expect_rv);
+    }
+}
+
+MunitResult test_refund_handover(const MunitParameter params[],
+                                 void *data) NO_THREAD_SAFETY_ANALYSIS
+{
+    auto c_i = module.ci(bsx::Coins::PART);
+    c_i->setVerifyStake(false);
+    anchoredTx(c_i);
+    bsx::BlockIndex *tip = c_i->getBlockIndexAtHeight(TX_HEIGHT);
+    const uint32_t anchor_time = tip->getBlockTime();
+    for (int i = 1; i <= 20; i++) {
+        tip = timedChild(c_i, tip, anchor_time + 600 * i);
+    }
+    const int64_t clock_offset = module.m_time->m_offset;
+    module.m_time->m_offset += c_i->getMedianChainTimePast() - 60 - module.getTime();
+
+    mock::EchoServer server(/* echo */ false);
+    munit_assert(server.start("15076"));
+    auto client = std::make_shared<bsx::ElectrumClient>(module.m_time);
+    munit_assert(0 == client->initialise("tcp://127.0.0.1:15076", c_i.get(), 1, 0));
+    c_i->addElectrumServer(client);
+    munit_assert(0 == client->start(module.getTime()));
+    c_i->setServerTipHeight(client->m_client_id, tip->m_height);
+
+    const int margin = module.m_settings.m_sc_lock_release_min_margin;
+    const auto save = [&](unsigned char tag, bool leads, int coin_to = bsx::Coins::PART,
+                          int watch_type = bsx::TxTypes::B_LOCK) {
+        bsx::SwapInfo swap_info = refundSwapInfo(leads);
+        swap_info.m_swap_id.assign(28, tag);
+        swap_info.m_coin_to = coin_to;
+        swap_info.m_state = bsx::SwapStates::SCRIPT_COIN_LOCKED;
+        swap_info.m_lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_TIME;
+        swap_info.m_lock_time_1 = 3 * 60 * 60;
+        swap_info.m_lock_refund_tx_a = partSpend(std::vector<unsigned char>(32, 0x30));
+        swap_info.m_lock_refund_spend_tx_a = partSpend(std::vector<unsigned char>(32, 0x31));
+        swap_info.m_lock_tx_refund_a_sig_l.assign(71, 0x41);
+        swap_info.m_lock_tx_refund_a_sig_f.assign(71, 0x42);
+        swap_info.m_lock_tx_a_script.assign(40, 0x43);
+        bsx::SwapTx lock_a =
+            refundTx(swap_info.m_swap_id, bsx::TxTypes::A_LOCK, tag, bsx::TxStates::CONFIRMED);
+        lock_a.m_block_height = TX_HEIGHT + 2;
+        queueAction(swap_info, {lock_a}, bsx::ActionTypes::SEND_REFUND_HANDOVER);
+        watchScript(swap_info, watch_type, payTo(tag));
+        module.m_sent.clear();
+        return swap_info;
+    };
+    const auto hand_over = [&](const bsx::SwapInfo &swap_info) {
+        bsx::Action action = loadActions(swap_info.m_swap_id)[0];
+        return module.sendRefundHandover(action);
+    };
+    const auto marked = [&](const bsx::SwapInfo &swap_info) {
+        return swapEvents(swap_info.m_swap_id, bsx::EventLogTypes::REFUND_HANDED_OVER).size();
+    };
+    const auto log_event = [&](const bsx::SwapInfo &swap_info, int event_type, int sub_type) {
+        BSX_SCOPED_LOCK lock(module.m_mtx_db);
+        munit_assert(0 == module.openDB());
+        munit_assert(0 == module.logEvent(swap_info.m_swap_id, event_type, sub_type));
+        module.closeDB();
+    };
+    const auto waits = [&](const bsx::SwapInfo &swap_info) {
+        const int64_t now = module.getTime();
+        munit_assert_int(hand_over(swap_info), ==, bsx::ReturnTypes::SUCCESS);
+        munit_assert_int64(loadActions(swap_info.m_swap_id)[0].m_trigger_at, >=,
+                           now + module.m_settings.m_resend_msg_seconds);
+        munit_assert_size(module.m_sent.size(), ==, 0);
+        munit_assert_size(marked(swap_info), ==, 0);
+    };
+
+    // One condition short at a time. No server has answered for lock tx b's script yet
+    module.m_settings.m_sc_lock_release_min_margin = 3600;
+    bsx::SwapInfo swap_info = save(0x81, true);
+    waits(swap_info);
+    answerWatches(100000, 100001);
+    waits(swap_info);
+    // An error isn't an answer
+    answerWatches(0, 1000, {{"error", {{"code", 1}, {"message", "busy"}}}}, 1);
+    answerWatches(0, 1000, {{"result", nullptr}}, 1);
+    waits(swap_info);
+    answerWatches(0, 1000);
+    // The lock has 1800 s left: a release could still go out with a margin below that
+    module.m_settings.m_sc_lock_release_min_margin = 600;
+    waits(swap_info);
+    module.m_settings.m_sc_lock_release_min_margin = 3600;
+    module.m_glue_protocol_version = bsx::npb::PROTOCOL_REFUND_HANDOVER - 1;
+    waits(swap_info);
+    module.m_glue_protocol_version = 0;
+    c_i->setServerTipHeight(client->m_client_id, tip->m_height + 1);
+    waits(swap_info);
+    c_i->setServerTipHeight(client->m_client_id, tip->m_height);
+
+    munit_assert_int(hand_over(swap_info), ==, bsx::ReturnTypes::SUCCESS);
+    munit_assert_size(module.m_sent.size(), ==, 1);
+    munit_assert_int(module.m_sent[0].first, ==, bsx::npb::GLUE_REFUND_HANDOVER);
+    bsx::npb::RefundHandover sent;
+    munit_assert(0 ==
+                 sent.from_bytes(module.m_sent[0].second.data(), module.m_sent[0].second.size()));
+    std::vector<unsigned char> refund_tx;
+    std::string str_error;
+    munit_assert(0 == c_i->setSCLockRefundTxSig(refund_tx, swap_info, str_error));
+    munit_assert(sent.swap_id == swap_info.m_swap_id);
+    munit_assert(sent.lock_refund_tx_a == refund_tx);
+    munit_assert(sent.lock_refund_tx_a != swap_info.m_lock_refund_tx_a);
+    munit_assert(sent.lock_refund_spend_tx_a == swap_info.m_lock_refund_spend_tx_a);
+    munit_assert_size(marked(swap_info), ==, 1);
+
+    // Never released after, even where the timelock alone would allow it
+    module.m_settings.m_sc_lock_release_min_margin = 600;
+    munit_assert_int(module.sendSwapLockARelease(swap_info.m_swap_id), ==,
+                     bsx::ReturnTypes::REMOVE);
+    munit_assert_size(module.m_sent.size(), ==, 1);
+    munit_assert_size(
+        swapEvents(swap_info.m_swap_id, bsx::EventLogTypes::LOCK_RELEASE_ABANDONED_LOCK_CLOSE)
+            .size(),
+        ==, 1);
+
+    // Resent until the server has it, whatever the conditions read by then
+    munit_assert_int(hand_over(swap_info), ==, bsx::ReturnTypes::SUCCESS);
+    munit_assert_size(module.m_sent.size(), ==, 2);
+    munit_assert_size(marked(swap_info), ==, 1);
+    ackSwap(swap_info.m_swap_id, bsx::npb::GLUE_REFUND_HANDOVER);
+    munit_assert_int(hand_over(swap_info), ==, bsx::ReturnTypes::REMOVE);
+    munit_assert_size(module.m_sent.size(), ==, 2);
+    module.m_settings.m_sc_lock_release_min_margin = 3600;
+
+    // A failed send keeps the mark: the server may have the message
+    bsx::SwapInfo unsent = save(0x82, true);
+    answerWatches(0, 1000);
+    module.m_fail_sends = true;
+    munit_assert_int(hand_over(unsent), ==, bsx::ReturnTypes::SUCCESS);
+    module.m_fail_sends = false;
+    munit_assert_size(marked(unsent), ==, 1);
+
+    // A block count lock has no release margin, its refund goes over once the lock has passed
+    for (const bool passed : {false, true}) {
+        bsx::SwapInfo blocks = save(passed ? 0x8a : 0x8b, true);
+        blocks.m_lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_BLOCKS;
+        // Lock tx a is 18 blocks below the tip
+        blocks.m_lock_time_1 = passed ? 18 : 19;
+        {
+            BSX_SCOPED_LOCK lock(module.m_mtx_db);
+            munit_assert(0 == module.openDB());
+            std::vector<std::string> fields = {"lock_type", "lock_time_1"};
+            munit_assert(0 == module.updateSwapInfo(blocks, &fields));
+            module.closeDB();
+        }
+        answerWatches(0, 1000);
+        munit_assert_int(hand_over(blocks), ==, bsx::ReturnTypes::SUCCESS);
+        munit_assert_size(module.m_sent.size(), ==, passed ? 1 : 0);
+        munit_assert_size(marked(blocks), ==, passed ? 1 : 0);
+    }
+
+    const auto never = [&](const bsx::SwapInfo &swap_info) {
+        munit_assert_int(hand_over(swap_info), ==, bsx::ReturnTypes::REMOVE);
+        munit_assert_size(module.m_sent.size(), ==, 0);
+        munit_assert_size(marked(swap_info), ==, 0);
+    };
+    bsx::SwapInfo released = save(0x83, true);
+    log_event(released, bsx::EventLogTypes::SENT_MESSAGE, bsx::npb::GLUE_SWAP_RELEASE);
+    never(released);
+    bsx::SwapInfo recovered = save(0x84, true);
+    log_event(recovered, bsx::EventLogTypes::SWAP_RECOVERED, 0);
+    never(recovered);
+    never(save(0x85, /* leads */ false));
+    bsx::SwapInfo ended = save(0x88, true);
+    setEndedState(ended, bsx::SwapStates::FAILED_REFUNDED);
+    module.m_sent.clear();
+    never(ended);
+
+    bsx::SwapInfo lock_b_seen = save(0x86, true);
+    {
+        BSX_SCOPED_LOCK lock(module.m_mtx_db);
+        munit_assert(0 == module.openDB());
+        int64_t rowid;
+        munit_assert(0 ==
+                     module.saveSwapTx(rowid, refundTx(lock_b_seen.m_swap_id, bsx::TxTypes::B_LOCK,
+                                                       0x87, bsx::TxStates::IN_MEMPOOL)));
+        module.closeDB();
+    }
+    answerWatches(0, 1000);
+    waits(lock_b_seen);
+    bsx::SwapInfo other_watch =
+        save(0x8c, true, bsx::Coins::PART, bsx::TxTypes::A_LOCK_REFUND_SWIPE);
+    answerWatches(0, 1000);
+    waits(other_watch);
+    // No server for chain b, so nothing says there is no lock tx b
+    munit_assert(0 == module.addCi(bsx::Coins::LTC));
+    bsx::SwapInfo no_server = save(0x89, true, bsx::Coins::LTC);
+    answerWatches(0, 1000);
+    waits(no_server);
+
+    module.m_settings.m_sc_lock_release_min_margin = margin;
+    module.m_time->m_offset = clock_offset;
+    client->stop();
+    server.stop();
+    return MUNIT_OK;
+}
+
+MunitResult test_refund_handover_is_queued_for_a_leader(const MunitParameter params[], void *data)
+{
+    for (const bool leads : {true, false}) {
+        bsx::SwapInfo swap_info = refundSwapInfo(leads);
+        swap_info.m_swap_id.assign(28, leads ? 0x91 : 0x92);
+        swap_info.m_coin_to = bsx::Coins::PART;
+        swap_info.m_state = bsx::SwapStates::SCRIPT_COIN_LOCKED;
+        swap_info.m_lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_BLOCKS;
+        swap_info.m_lock_time_1 = 10;
+        swap_info.m_lock_time_2 = 10;
+        saveRows(swap_info, {refundTx(swap_info.m_swap_id, bsx::TxTypes::A_LOCK, 0x30,
+                                      bsx::TxStates::CONFIRMED)});
+        for (int i = 0; i < 2; i++) {
+            activateSaved(swap_info);
+            size_t queued = 0;
+            for (const auto &action : loadActions(swap_info.m_swap_id)) {
+                queued += action.m_action_type == bsx::ActionTypes::SEND_REFUND_HANDOVER;
+            }
+            munit_assert_size(queued, ==, leads ? 1 : 0);
+        }
+        munit_assert(0 == module.deactivateSwap(swap_info.m_swap_id));
+    }
+
+    // First tried an hour before the release margin starts, counted from the swap's creation
+    const int margin = module.m_settings.m_sc_lock_release_min_margin;
+    munit_assert_int(margin, ==, 60 * 60);
+    bsx::SwapInfo timed = refundSwapInfo(/* initiating */ true);
+    timed.m_swap_id.assign(28, 0x93);
+    timed.m_coin_to = bsx::Coins::PART;
+    timed.m_state = bsx::SwapStates::SCRIPT_COIN_LOCKED;
+    timed.m_lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_TIME;
+    timed.m_lock_time_1 = timed.m_lock_time_2 = 512 * 40;
+    timed.m_created_at = module.getTime();
+    saveRows(timed,
+             {refundTx(timed.m_swap_id, bsx::TxTypes::A_LOCK, 0x32, bsx::TxStates::CONFIRMED)});
+    activateSaved(timed);
+    int64_t first_try{0};
+    for (const auto &action : loadActions(timed.m_swap_id)) {
+        if (action.m_action_type == bsx::ActionTypes::SEND_REFUND_HANDOVER) {
+            first_try = action.m_trigger_at;
+        }
+    }
+    munit_assert_int64(first_try, ==, timed.m_created_at + 512 * 40 - 2 * margin);
+    munit_assert(0 == module.deactivateSwap(timed.m_swap_id));
+    return MUNIT_OK;
 }
 
 MunitResult test_swap_ended_reported_until_acked(const MunitParameter params[],
@@ -5263,6 +5535,10 @@ static MunitTest tests[] = {
      teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"bad_tx_reply_closes_db", test_bad_tx_reply_closes_db, setup_test_confirm,
      teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"refund_handover", test_refund_handover, setup_test_confirm, teardown_test_confirm,
+     MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"refund_handover_is_queued_for_a_leader", test_refund_handover_is_queued_for_a_leader,
+     setup_test_confirm, teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"swap_ended_reported_until_acked", test_swap_ended_reported_until_acked,
      setup_test_confirm, teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"swap_ended_report_outlives_the_swap", test_swap_ended_report_outlives_the_swap,

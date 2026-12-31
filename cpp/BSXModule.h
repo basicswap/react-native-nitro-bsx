@@ -106,6 +106,8 @@ class WatchedScript {
     // Set once the tx is found for merkle responses
     std::vector<unsigned char> m_txid;
     int m_txout_n{-1};
+    // A server said what pays the script, since this app started
+    bool m_answered{false};
     // Height a merkle reply reported for m_txid, when it disagreed with the one
     // listunspent gave.  Outranks listunspent for the life of the pin, so a
     // correction isn't undone by the next poll.  Note most servers echo back
@@ -1077,6 +1079,9 @@ class BSXModule : public BSXContext, public BSXDB {
     int sendSwipeSweepTx(Action &action) LOCKS_EXCLUDED(m_mtx_swap_state, m_mtx_db);
     int resendSwapSign(Action &action) LOCKS_EXCLUDED(m_mtx_swap_state, m_mtx_db);
     int sendSwapEnded(Action &action) LOCKS_EXCLUDED(m_mtx_swap_state, m_mtx_db);
+    int sendRefundHandover(Action &action) LOCKS_EXCLUDED(m_mtx_swap_state, m_mtx_db);
+    int canHandOverRefund(const SwapInfo &swap_info) REQUIRES(m_mtx_swap_state, m_mtx_db);
+    bool lockBMissing(const SwapInfo &swap_info) REQUIRES(m_mtx_swap_state, m_mtx_db);
     void queueSwapEnded(const std::vector<unsigned char> &swap_id, int new_state);
     int resendAccept(Action &action) LOCKS_EXCLUDED(m_mtx_swap_state, m_mtx_db);
     int sendRequestRevoke(Action &action) LOCKS_EXCLUDED(m_mtx_swap_state, m_mtx_db);

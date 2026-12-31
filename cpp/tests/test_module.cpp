@@ -922,6 +922,31 @@ MunitResult test_expire_header_requests(const MunitParameter params[], void *dat
     return MUNIT_OK;
 }
 
+MunitResult test_swipe_only_with_lock_b_config(const MunitParameter params[], void *data)
+{
+    const std::string dir = "/tmp/mbsx_unittests_swipe_config";
+    const auto setting = [&](const std::string &entry) {
+        std::filesystem::remove_all(dir);
+        std::filesystem::create_directories(dir);
+        std::ofstream f(dir + "/config.json");
+        f << "{\"chain\":\"regtest\",\"client\":\"test\"" << entry << "}";
+        f.close();
+        bsx::BSXModule m;
+        m.setDataDir(dir);
+        m.setDataChainType(bsx::ChainParams::REGTEST);
+        m.m_bridge_enabled = false;
+        writeGlueKey(dir);
+        munit_assert_int(0, ==, m.initialise(/* start_thread */ false));
+        const bool on = m.m_settings.m_swipe_only_with_lock_b;
+        m.finalise();
+        return on;
+    };
+    munit_assert_true(setting(""));
+    munit_assert_false(setting(",\"swipe_only_with_lock_b\":false"));
+    std::filesystem::remove_all(dir);
+    return MUNIT_OK;
+}
+
 MunitResult test_proxy_config(const MunitParameter params[], void *data)
 {
     const std::string dir = "/tmp/mbsx_unittests_proxy";
@@ -3400,6 +3425,8 @@ static MunitTest tests[] = {
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_interrupted_query_fails", test_interrupted_query_fails, setup_test_module,
      teardown_test_module, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"test_swipe_only_with_lock_b_config", test_swipe_only_with_lock_b_config, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_proxy_config", test_proxy_config, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_node_rpc_entry", test_node_rpc_entry, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_node_scan_kept", test_node_scan_kept, setup_test_module, teardown_test_module,

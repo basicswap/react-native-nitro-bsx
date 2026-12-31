@@ -1730,6 +1730,64 @@ MunitResult test_xmr_module_deactivate_forgets_lock(const MunitParameter params[
     return MUNIT_OK;
 }
 
+static bool lockBMissing(bsx::BSXModule &m, const bsx::SwapInfo &info) NO_THREAD_SAFETY_ANALYSIS;
+
+static bool lockBMissing(bsx::BSXModule &m, const bsx::SwapInfo &info)
+{
+    munit_assert_int(0, ==, m.openDB());
+    const bool missing = m.lockBMissing(info);
+    munit_assert_int(0, ==, m.closeDB());
+    return missing;
+}
+
+MunitResult test_xmr_module_lock_b_missing(const MunitParameter params[], void *data)
+{
+    bsx::BSXContext context;
+    bsx::xmr::Interface ci(&context, bsx::ChainParams::REGTEST);
+    const TestWallet miner = testWallet(ci), user = testWallet(ci);
+    constexpr uint64_t base = 20000;
+    constexpr int64_t amount_to = 1500000000000;
+    auto fake = std::make_shared<FakeChain>(ci, miner, base, 200000);
+    for (int i = 0; i < 12; ++i) {
+        fake->addBlock();
+    }
+    FakeDaemon daemon(fake);
+    const std::string dir = "/tmp/mbsx_unittests_xmr_lock_b_missing";
+    bsx::BSXModule m;
+    initialiseXmrModule(m, dir, {daemon.m_server.url()});
+    tuneChain(m);
+    int64_t now = 1000;
+    const auto pump = [&](const std::function<bool()> &done) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (std::chrono::steady_clock::now() < deadline) {
+            pumpChain(m, now);
+            if (done()) {
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return false;
+    };
+    munit_assert_true(pump([&] { return m.viewKeyChainHeight(bsx::Coins::XMR) == base + 11; }));
+    LeadingSwap s = saveLeadingSwap(m, ci, base + 11, amount_to, user.std_dest);
+    const int64_t id = viewKeyIdOf(m, s.info.m_swap_id);
+    munit_assert_int(lockState(m, id), ==, bsx::ViewKeyLockStates::SCANNING);
+    munit_assert_false(lockBMissing(m, s.info));
+    munit_assert_true(pump([&] { return lockState(m, id) == bsx::ViewKeyLockStates::MISSING; }));
+    munit_assert_true(lockBMissing(m, s.info));
+
+    // Seen by the scan, not recorded as a row yet
+    fake->addBlock({sendTx({toDest(s.lock_dest, amount_to)}, false)});
+    munit_assert_true(pump([&] { return lockState(m, id) == bsx::ViewKeyLockStates::CONFIRMING; }));
+    munit_assert_false(lockBMissing(m, s.info));
+
+    munit_assert_int(0, ==, m.deactivateSwap(s.info.m_swap_id));
+    munit_assert_false(lockBMissing(m, s.info));
+    m.finalise();
+    std::filesystem::remove_all(dir);
+    return MUNIT_OK;
+}
+
 static int64_t depositViewKeyOf(bsx::BSXModule &m, const std::vector<unsigned char> &deposit_id)
     NO_THREAD_SAFETY_ANALYSIS;
 
@@ -5233,6 +5291,8 @@ static MunitTest tests[] = {
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_module_deactivate_forgets_lock", test_xmr_module_deactivate_forgets_lock, NULL,
      NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"xmr_module_lock_b_missing", test_xmr_module_lock_b_missing, NULL, NULL,
+     MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_module_skips_onion_without_proxy", test_xmr_module_skips_onion_without_proxy,
      NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"xmr_module_daemon_login", test_xmr_module_daemon_login, NULL, NULL,

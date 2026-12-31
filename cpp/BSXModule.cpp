@@ -4268,6 +4268,13 @@ int BSXModule::processAck(const std::vector<unsigned char> &msg_id,
         return 0;
     }
 
+    if (msg_type == npb::GLUE_REFUND_HANDOVER) {
+        // A refused one would be refused again
+        logEvent(subject_id, acked);
+        closeDB();
+        return 0;
+    }
+
     if (msg_type != npb::GLUE_SWAP_SIGN) {
         LOGW("processAck: unexpected ack of %s for %s", npb::to_str(msg_type),
              hex_str(subject_id).c_str());
@@ -8318,6 +8325,20 @@ int BSXModule::activateSwap(SwapInfo &swap)
             int64_t rowid;
             rv = saveAction(rowid, new_action);
             if (0 != rv) {
+                LOGE("saveAction failed.");
+            }
+        }
+        if (swap.m_initiating && std::none_of(actions.begin(), actions.end(), [](const Action &a) {
+                return ActionTypes::SEND_REFUND_HANDOVER == a.m_action_type;
+            })) {
+            Action new_action = initSwapAction(swap.m_swap_id, ActionTypes::SEND_REFUND_HANDOVER);
+            if (swap.m_lock_type == TxLockTypes::SEQUENCE_LOCK_TIME) {
+                // The timelock counts from a median time, which can be before the swap's creation
+                new_action.m_trigger_at =
+                    swap.m_created_at + lock_value - 2 * m_settings.m_sc_lock_release_min_margin;
+            }
+            int64_t rowid;
+            if (0 != saveAction(rowid, new_action)) {
                 LOGE("saveAction failed.");
             }
         }
@@ -14266,6 +14287,9 @@ int BSXModule::checkActions(int64_t now)
             case ActionTypes::SEND_SWAP_ENDED:
                 action.m_try_result = sendSwapEnded(action);
                 break;
+            case ActionTypes::SEND_REFUND_HANDOVER:
+                action.m_try_result = sendRefundHandover(action);
+                break;
             case ActionTypes::DEACTIVATE_SWAP:
                 deactivateSwap(action.m_linked_id);
                 action.m_try_result = ReturnTypes::REMOVE;
@@ -14924,6 +14948,11 @@ int BSXModule::processListUnspent(std::shared_ptr<ElectrumResponse> response)
             m_deposit_watches.erase(it);
         }
         return rv;
+    }
+    for (auto &watched_script : m_watched_scripts) {
+        if (watched_script->m_watched_id == response->m_request.m_watched_id) {
+            watched_script->m_answered = true;
+        }
     }
     bool pin_matched{false};
     for (const auto &result : jdata["result"]) {
@@ -17769,6 +17798,21 @@ int BSXModule::sendSwapLockARelease(const SwapId &swap_id)
         closeDB();
         return ReturnTypes::REMOVE;
     }
+    int64_t handed_over{0};
+    if (0 !=
+        countEvents(handed_over, {FilterData("swap_id", swap_id),
+                                  FilterData("event_type", EventLogTypes::REFUND_HANDED_OVER)})) {
+        closeDB();
+        return ReturnTypes::RETRY;
+    }
+    if (handed_over > 0) {
+        std::string event_msg = "The refund was handed to the server";
+        LOGW("Not sending SwapRelease for swap %s: %s", hex_str(swap_id).c_str(),
+             event_msg.c_str());
+        logEvent(swap_id, EventLogTypes::LOCK_RELEASE_ABANDONED_LOCK_CLOSE, event_msg);
+        closeDB();
+        return ReturnTypes::REMOVE;
+    }
     bool lock_close{false};
     if (0 != lockARefundClose(lock_close, swap_info, m_settings.m_sc_lock_release_min_margin)) {
         LOGW("Can't determine the chain A lock refund timelock for swap %s",
@@ -18721,6 +18765,154 @@ int BSXModule::sendSwapEnded(Action &action)
     logSentMessage(swap_id, npb::MessageTypes::GLUE_SWAP_ENDED, smsg_id, swap_info.m_state);
     closeDB();
     return ReturnTypes::REMOVE;
+}
+
+// False too while chain b isn't known up to its tip
+bool BSXModule::lockBMissing(const SwapInfo &swap_info)
+{
+    SwapTx lock_b_tx;
+    if (2 != loadSwapTx(lock_b_tx, {FilterData("swap_id", swap_info.m_swap_id),
+                                    FilterData("tx_type", int(TxTypes::B_LOCK))})) {
+        return false;
+    }
+    auto ci_to = ci(swap_info.m_coin_to);
+    if (!ci_to) {
+        return false;
+    }
+    if (!ci_to->viewKeyChain()) {
+        return ci_to->chainSynced(getTime()) &&
+               std::any_of(m_watched_scripts.begin(), m_watched_scripts.end(), [&](const auto &w) {
+                   return w->m_answered && w->m_tx_type == TxTypes::B_LOCK &&
+                          w->m_swap_id == swap_info.m_swap_id;
+               });
+    }
+    const int64_t id = viewKeyId(swap_info.m_swap_id);
+    ViewKeyLockStatus status;
+    return id != 0 &&
+           0 == withViewKeyChain(swap_info.m_coin_to,
+                                 [&](ViewKeyChain &chain) {
+                                     status = chain.lockStatus(id);
+                                     return 0;
+                                 }) &&
+           status.m_state == ViewKeyLockStates::MISSING;
+}
+
+// SUCCESS when the refund can be handed over, RETRY while it can't be yet, REMOVE when it never can
+int BSXModule::canHandOverRefund(const SwapInfo &swap_info)
+{
+    const auto &swap_id = swap_info.m_swap_id;
+    int64_t released{0}, recovered{0};
+    if (0 != countEvents(released,
+                         {FilterData("swap_id", swap_id),
+                          FilterData("event_type", EventLogTypes::SENT_MESSAGE),
+                          FilterData("event_sub_type", npb::MessageTypes::GLUE_SWAP_RELEASE)}) ||
+        0 != countEvents(recovered, {FilterData("swap_id", swap_id),
+                                     FilterData("event_type", EventLogTypes::SWAP_RECOVERED)})) {
+        return ReturnTypes::RETRY;
+    }
+    // The app before a restore may have sent a release this one doesn't know of
+    if (released > 0 || recovered > 0) {
+        return ReturnTypes::REMOVE;
+    }
+    if (swap_info.m_lock_type == TxLockTypes::SEQUENCE_LOCK_TIME) {
+        bool lock_close{false};
+        if (0 != lockARefundClose(lock_close, swap_info, m_settings.m_sc_lock_release_min_margin) ||
+            !lock_close) {
+            return ReturnTypes::RETRY;
+        }
+    } else {
+        // Block count locks are regtest only and have no release margin
+        SwapTx a_lock_tx;
+        if (0 != loadSwapTx(a_lock_tx, {FilterData("swap_id", swap_id),
+                                        FilterData("tx_type", int(TxTypes::A_LOCK))}) ||
+            !relativeLockExpired(ci(swap_info.m_coin_from), swap_info.m_lock_type,
+                                 swap_info.m_lock_time_1, a_lock_tx)) {
+            return ReturnTypes::RETRY;
+        }
+    }
+    return lockBMissing(swap_info) ? ReturnTypes::SUCCESS : ReturnTypes::RETRY;
+}
+
+int BSXModule::sendRefundHandover(Action &action)
+{
+    const auto &swap_id = action.m_linked_id;
+    BSX_SCOPED_LOCK2(m_mtx_swap_state, m_mtx_db);
+
+    SwapInfo swap_info;
+    openDB();
+    if (0 != loadSwapInfo(swap_info, swap_id)) {
+        LOGE("sendRefundHandover: loadSwapInfo failed.");
+        closeDB();
+        return ReturnTypes::RETRY;
+    }
+    int64_t acked{0}, handed_over{0};
+    if (0 != countEvents(acked,
+                         {FilterData("swap_id", swap_id),
+                          FilterData("event_type", EventLogTypes::ACK_RECEIVED),
+                          FilterData("event_sub_type", npb::MessageTypes::GLUE_REFUND_HANDOVER)}) ||
+        0 != countEvents(handed_over,
+                         {FilterData("swap_id", swap_id),
+                          FilterData("event_type", EventLogTypes::REFUND_HANDED_OVER)})) {
+        closeDB();
+        return ReturnTypes::RETRY;
+    }
+    if (!swap_info.m_initiating || acked > 0 || SwapStates::ended(swap_info.m_state)) {
+        closeDB();
+        return ReturnTypes::REMOVE;
+    }
+
+    const auto try_later = [&]() {
+        // Increase action tries here, to avoid retry event
+        action.m_num_tries++;
+        action.m_trigger_at = getTime() + getActionInterval(action.m_action_type);
+        std::vector<std::string> fields = {"num_tries", "trigger_at"};
+        updateAction(action, &fields);
+        closeDB();
+        return ReturnTypes::SUCCESS;
+    };
+    if (connectionProtocolVersion() < npb::PROTOCOL_REFUND_HANDOVER) {
+        return try_later();
+    }
+    if (m_settings.m_debug &&
+        haveDebugFlag(swap_id, DebugTypes::BID_DONT_SPEND_COIN_A_LOCK_REFUND2)) {
+        return try_later();
+    }
+    if (handed_over < 1) {
+        const int rv = canHandOverRefund(swap_info);
+        if (rv == ReturnTypes::REMOVE) {
+            closeDB();
+            return rv;
+        }
+        if (rv != ReturnTypes::SUCCESS) {
+            return try_later();
+        }
+        // On disk before the refund leaves the app: it must never be released after
+        if (0 != logEvent(swap_id, EventLogTypes::REFUND_HANDED_OVER) || 0 != closeDB()) {
+            LOGE("sendRefundHandover: swap %s not marked", hex_str(swap_id).c_str());
+            return ReturnTypes::RETRY;
+        }
+        openDB();
+    }
+
+    npb::RefundHandover msg;
+    msg.protocol_version = connectionProtocolVersion();
+    msg.swap_id = swap_id;
+    msg.lock_refund_spend_tx_a = swap_info.m_lock_refund_spend_tx_a;
+    std::string str_error;
+    if (0 != ci(swap_info.m_coin_from)
+                 ->setSCLockRefundTxSig(msg.lock_refund_tx_a, swap_info, str_error)) {
+        LOGE("sendRefundHandover: setSCLockRefundTxSig failed: %s", str_error.c_str());
+        closeDB();
+        return ReturnTypes::RETRY;
+    }
+    std::vector<unsigned char> smsg_id;
+    if (0 != sendMessage(msg, &smsg_id)) {
+        LOGW("sendRefundHandover: not sent for swap %s", hex_str(swap_id).c_str());
+        return try_later();
+    }
+    LOGI("RefundHandover sent for swap %s", hex_str(swap_id).c_str());
+    logSentMessage(swap_id, npb::MessageTypes::GLUE_REFUND_HANDOVER, smsg_id, 0);
+    return try_later();
 }
 
 int BSXModule::resendAccept(Action &action)
@@ -21558,7 +21750,8 @@ int BSXModule::loadKeySL(std::vector<unsigned char> &key,
 
 int64_t BSXModule::getActionInterval(int action_type)
 {
-    if (action_type == ActionTypes::SEND_SWAP_ENDED) {
+    if (action_type == ActionTypes::SEND_SWAP_ENDED ||
+        action_type == ActionTypes::SEND_REFUND_HANDOVER) {
         return m_settings.m_resend_msg_seconds;
     }
     int64_t min_interval{1};

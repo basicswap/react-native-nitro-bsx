@@ -243,6 +243,7 @@ enum EventLogTypes {
     SWIPE_PAYOUT_SWEPT,
     SWAP_RECOVERED,
     WAITING_FOR_HOST_SIGNATURE,
+    REFUND_HANDED_OVER, // The swap is never released from here on
 };
 const char *to_str(int event_log_type);
 bool visible(int event_log_type);
@@ -310,6 +311,7 @@ enum ActionTypes {
     RECOVER_SWAP,
     SEND_SWAP_ENDED,
     SIGN_LOCK_TXB,
+    SEND_REFUND_HANDOVER,
 };
 const char *to_str(int action_type);
 } // namespace ActionTypes

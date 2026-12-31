@@ -443,6 +443,10 @@ static int get_map(const std::vector<Field> *&out, const NonProtobuf *instance)
         out = &SwapEnded_map;
         return 0;
     }
+    if (typeid(*instance) == typeid(RefundHandover)) {
+        out = &RefundHandover_map;
+        return 0;
+    }
     if (typeid(*instance) == typeid(CoreTokens)) {
         out = &CoreTokens_map;
         return 0;
@@ -785,6 +789,8 @@ const char *to_str(int message_type)
             return "GLUE_CORE_TOKENS";
         case GLUE_KEEPALIVE:
             return "GLUE_KEEPALIVE";
+        case GLUE_REFUND_HANDOVER:
+            return "GLUE_REFUND_HANDOVER";
         default:
             break;
     }

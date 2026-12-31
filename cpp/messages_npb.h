@@ -66,6 +66,7 @@ enum MessageTypes {
     GLUE_SWAP_ENDED = 123,              // node -> server
     GLUE_CORE_TOKENS = 124,             // server -> node
     GLUE_KEEPALIVE = 125,               // node <-> server
+    GLUE_REFUND_HANDOVER = 126,         // node -> server
 };
 const char *to_str(int message_type);
 
@@ -73,6 +74,7 @@ constexpr int SETTINGS_VERSION_FEE_TX = 3;
 // Each fee also says whether a request's referrer may take a share of it
 constexpr int SETTINGS_VERSION_REFERRERS = 4;
 constexpr int PROTOCOL_REFERRER = 15;
+constexpr int PROTOCOL_REFUND_HANDOVER = 18;
 constexpr size_t MAX_REFERRER_BYTES = 64;
 // Empty, or letters, digits and ._- as a client name
 bool validReferrer(const std::string &referrer);
@@ -615,6 +617,23 @@ const static std::vector<Field> SwapEnded_map = {
     {Field(1, (void *NonProtobuf::*)&SwapEnded::protocol_version, NPB_INT, 0)},
     {Field(2, (void *NonProtobuf::*)&SwapEnded::swap_id, NPB_BYTES, 0)},
     {Field(3, (void *NonProtobuf::*)&SwapEnded::state, NPB_INT, 0)},
+};
+
+// The leader's signed refund txs, for the server to post while the app is away. The refund spend
+// gives the follower the leader's half of lock tx b's key: only for a swap that is never released.
+class RefundHandover : public NonProtobuf {
+  public:
+    int messageType() const override { return GLUE_REFUND_HANDOVER; };
+    int protocol_version{0};
+    std::vector<unsigned char> swap_id;
+    std::vector<unsigned char> lock_refund_tx_a;
+    std::vector<unsigned char> lock_refund_spend_tx_a;
+};
+const static std::vector<Field> RefundHandover_map = {
+    {Field(1, (void *NonProtobuf::*)&RefundHandover::protocol_version, NPB_INT, 0)},
+    {Field(2, (void *NonProtobuf::*)&RefundHandover::swap_id, NPB_BYTES, 0)},
+    {Field(3, (void *NonProtobuf::*)&RefundHandover::lock_refund_tx_a, NPB_BYTES, 0)},
+    {Field(4, (void *NonProtobuf::*)&RefundHandover::lock_refund_spend_tx_a, NPB_BYTES, 0)},
 };
 
 class SwapRelease : public NonProtobuf {
