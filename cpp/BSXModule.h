@@ -1200,6 +1200,8 @@ class BSXModule : public BSXContext, public BSXDB {
     // what is passed is never written to disk.
     int setMainExtkey(const unsigned char *data /* ExtKey::SERIALISED_SIZE */);
     int getIdentityPubkey(std::vector<unsigned char> &out);
+    // hash160 of it, by which the server knows the app
+    int getIdentityPkh(std::vector<unsigned char> &out);
 
     int sealSwapKey(std::vector<unsigned char> &out, std::span<const unsigned char> key,
                     const std::vector<unsigned char> &swap_id, int key_type);

@@ -2563,11 +2563,12 @@ static ReadProof readProof(const std::vector<unsigned char> &bytes)
 
 static crypto::hash proofPrefixHash(const bsx::npb::SwapRequest &sr,
                                     const std::vector<unsigned char> &server_pubkey,
+                                    const std::vector<unsigned char> &app_pkh,
                                     const std::vector<unsigned char> &address_dest,
                                     const ReadProof &read)
 {
     unsigned char commitment[32];
-    munit_assert_int(0, ==, sr.ownershipCommitment(commitment, server_pubkey));
+    munit_assert_int(0, ==, sr.ownershipCommitment(commitment, server_pubkey, app_pkh));
     std::string prefix = bsx::hex_str(commitment, 32);
     prefix.append((const char *)address_dest.data() + 1, 64);
     for (const auto &entry : read.entries) {
@@ -2916,7 +2917,9 @@ MunitResult test_xmr_module_reserve_proof(const MunitParameter params[], void *d
     }));
 
     bsx::npb::SwapRequest sr;
-    sr.protocol_version = 3;
+    sr.protocol_version = MBSX_PROTOCOL_VERSION;
+    std::vector<unsigned char> app_pkh;
+    munit_assert_int(0, ==, m.getIdentityPkh(app_pkh));
     sr.coin_type_from = bsx::Coins::XMR;
     sr.coin_type_to = bsx::Coins::LTC;
     sr.amount_from = options.m_amount_from;
@@ -2933,8 +2936,13 @@ MunitResult test_xmr_module_reserve_proof(const MunitParameter params[], void *d
     const std::vector<unsigned char> &address = deposit.m_script;
     munit_assert_memory_equal(32, read.spend_pubkey.data, address.data() + 1);
     const crypto::hash prefix_hash =
-        proofPrefixHash(sr, m.m_settings.m_bridge_pubkey, address, read);
+        proofPrefixHash(sr, m.m_settings.m_bridge_pubkey, app_pkh, address, read);
     munit_assert_true(crypto::check_signature(prefix_hash, read.spend_pubkey, read.signature));
+    // and to the app: another's commitment doesn't verify
+    const std::vector<unsigned char> other_pkh(20, 0x62);
+    munit_assert_false(crypto::check_signature(
+        proofPrefixHash(sr, m.m_settings.m_bridge_pubkey, other_pkh, address, read),
+        read.spend_pubkey, read.signature));
 
     const bsx::secure_bytes view_key = depositKeys(m, deposit).second;
     crypto::public_key view_pubkey;
@@ -2980,9 +2988,9 @@ MunitResult test_xmr_module_reserve_proof(const MunitParameter params[], void *d
     // Bound to the request: another amount's commitment doesn't verify
     bsx::npb::SwapRequest other = sr;
     other.amount_from += 1;
-    munit_assert_false(
-        crypto::check_signature(proofPrefixHash(other, m.m_settings.m_bridge_pubkey, address, read),
-                                read.spend_pubkey, read.signature));
+    munit_assert_false(crypto::check_signature(
+        proofPrefixHash(other, m.m_settings.m_bridge_pubkey, app_pkh, address, read),
+        read.spend_pubkey, read.signature));
 
     // A fee the server charges on XMR is kept back for lock tx b to pay, which then builds
     std::string fee_address;

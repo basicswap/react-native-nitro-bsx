@@ -20,6 +20,7 @@
 #include "wallet/xmr/fee.h"
 #include "wallet/xmr/scanner.h"
 
+#include "version.h"
 #include "xmr_scanner_helpers.h"
 #include "xmr_swap_helpers.h"
 #include "xmr_test_helpers.h"
@@ -1094,7 +1095,7 @@ MunitResult test_xmr_rig_reserve_proof_checked(const MunitParameter params[], vo
     munit_assert_int64(options.m_fee_rate_from, >=, (int64_t)(estimate / 10));
     munit_assert_int64(options.m_fee_rate_from, <=, (int64_t)(estimate * 10));
     bsx::npb::SwapRequest sr;
-    sr.protocol_version = 3;
+    sr.protocol_version = MBSX_PROTOCOL_VERSION;
     sr.coin_type_from = bsx::Coins::XMR;
     sr.coin_type_to = bsx::Coins::LTC;
     sr.amount_from = options.m_amount_from;
@@ -1107,8 +1108,10 @@ MunitResult test_xmr_rig_reserve_proof_checked(const MunitParameter params[], vo
 
     const auto check = [&](const bsx::npb::SwapRequest &request) {
         unsigned char commitment[32];
-        munit_assert_int(0, ==,
-                         request.ownershipCommitment(commitment, m.m_settings.m_bridge_pubkey));
+        std::vector<unsigned char> app_pkh;
+        munit_assert_int(0, ==, m.getIdentityPkh(app_pkh));
+        munit_assert_int(
+            0, ==, request.ownershipCommitment(commitment, m.m_settings.m_bridge_pubkey, app_pkh));
         return r->wallet.call(
             "check_reserve_proof",
             {{"address", std::string(sr.address_from.begin(), sr.address_from.end())},

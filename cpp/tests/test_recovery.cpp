@@ -18,6 +18,7 @@
 #include "version.h"
 #include "wallet/debug_wallet.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -439,6 +440,20 @@ static std::vector<bsx::npb::SwapRequest> requestsSent(bsx::BSXModule &m, const 
     return requests;
 }
 
+// What the request's proof has in its OP_RETURN is what the server works out for this app
+static void assertProofFits(bsx::BSXModule &m, const bsx::npb::SwapRequest &request)
+{
+    std::vector<unsigned char> app_pkh, signed_for{0x6a, 0x20};
+    munit_assert_int(0, ==, m.getIdentityPkh(app_pkh));
+    unsigned char commitment[32];
+    munit_assert_int(
+        0, ==, request.ownershipCommitment(commitment, m.m_settings.m_bridge_pubkey, app_pkh));
+    signed_for.insert(signed_for.end(), commitment, commitment + 32);
+    munit_assert(std::search(request.ownership_proof.begin(), request.ownership_proof.end(),
+                             signed_for.begin(),
+                             signed_for.end()) != request.ownership_proof.end());
+}
+
 static bsx::SwapRequestInfo storedRequest(bsx::BSXModule &m,
                                           const unsigned char *id) NO_THREAD_SAFETY_ANALYSIS;
 
@@ -497,6 +512,7 @@ MunitResult test_a_request_sends_and_keeps_its_limits(const MunitParameter param
     munit_assert_size(requestsSent(app, link).size(), ==, 1);
     munit_assert_int(requestsSent(app, link)[0].min_reputation, ==, 65);
     munit_assert_int(requestsSent(app, link)[0].min_lock_time, ==, 7200);
+    assertProofFits(app, requestsSent(app, link)[0]);
     munit_assert_int(storedRequest(app, srr.m_request_id).m_min_reputation, ==, 65);
     munit_assert_int(storedRequest(app, srr.m_request_id).m_min_lock_time, ==, 7200);
 
@@ -507,6 +523,7 @@ MunitResult test_a_request_sends_and_keeps_its_limits(const MunitParameter param
     munit_assert_size(requestsSent(app, link).size(), ==, 2);
     munit_assert_int(requestsSent(app, link)[1].min_reputation, ==, 0);
     munit_assert_int(requestsSent(app, link)[1].min_lock_time, ==, 0);
+    assertProofFits(app, requestsSent(app, link)[1]);
     munit_assert_int(storedRequest(app, srr.m_request_id).m_min_reputation, ==, 65);
     munit_assert_int(storedRequest(app, srr.m_request_id).m_min_lock_time, ==, 7200);
 

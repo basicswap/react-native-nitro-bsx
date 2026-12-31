@@ -6,6 +6,7 @@
 
 #include "coins/chainparams.h"
 #include "coins/types.h"
+#include "crypto/util.h"
 #include "messages_npb.h"
 #include "util/int.h"
 #include "util/str.h"
@@ -82,7 +83,7 @@ MunitResult test_ownership_proof_fields(const MunitParameter params[], void *dat
                               "21212121212121212121212121212121212121213890c0a7da06480150b960");
 
     unsigned char commitment[32];
-    munit_assert_int(0, ==, request.ownershipCommitment(commitment, server_pubkey));
+    munit_assert_int(0, ==, request.ownershipCommitment(commitment, server_pubkey, {}));
     const std::string commitment_hex = bsx::hex_str(commitment, 32);
     munit_assert_string_equal(commitment_hex.c_str(),
                               "ca1d9a4a8d4de1adacba9acb602b6bd09e2cbd48ef4edd26439c3295829e94c7");
@@ -97,7 +98,7 @@ MunitResult test_ownership_proof_fields(const MunitParameter params[], void *dat
 
     request.ownership_proof = {0x02, 0x00, 0x00, 0x00};
     unsigned char with_proof[32];
-    munit_assert_int(0, ==, request.ownershipCommitment(with_proof, server_pubkey));
+    munit_assert_int(0, ==, request.ownershipCommitment(with_proof, server_pubkey, {}));
     munit_assert_memory_equal(32, commitment, with_proof);
 
     std::vector<unsigned char> bytes;
@@ -109,8 +110,30 @@ MunitResult test_ownership_proof_fields(const MunitParameter params[], void *dat
 
     request.address_from.assign(95, 0x34);
     unsigned char with_address[32];
-    munit_assert_int(0, ==, request.ownershipCommitment(with_address, server_pubkey));
+    munit_assert_int(0, ==, request.ownershipCommitment(with_address, server_pubkey, {}));
     munit_assert_memory_not_equal(32, commitment, with_address);
+
+    // From protocol 18 on it names the app that sends the request
+    bsx::npb::SwapRequest named = request;
+    named.ownership_proof.clear();
+    named.protocol_version = bsx::npb::PROTOCOL_PROOF_NAMES_APP;
+    const std::string tag = "mbsx app ownership proof";
+    const std::vector<unsigned char> app_pkh(20, 0x61), other_pkh(20, 0x62);
+    std::vector<unsigned char> covered(tag.begin(), tag.end());
+    covered.insert(covered.end(), server_pubkey.begin(), server_pubkey.end());
+    covered.insert(covered.end(), app_pkh.begin(), app_pkh.end());
+    munit_assert_int(0, ==, named.to_bytes(covered, true));
+    unsigned char expect[32], of_app[32], of_other[32];
+    munit_assert_int(0, ==, bsx::sha256(expect, covered.data(), covered.size()));
+    munit_assert_int(0, ==, named.ownershipCommitment(of_app, server_pubkey, app_pkh));
+    munit_assert_memory_equal(32, expect, of_app);
+    munit_assert_int(0, ==, named.ownershipCommitment(of_other, server_pubkey, other_pkh));
+    munit_assert_memory_not_equal(32, of_app, of_other);
+    munit_assert_int(1, ==, named.ownershipCommitment(of_other, server_pubkey, {}));
+    named.protocol_version = bsx::npb::PROTOCOL_PROOF_NAMES_APP - 1;
+    munit_assert_int(0, ==, named.ownershipCommitment(of_app, server_pubkey, app_pkh));
+    munit_assert_int(0, ==, named.ownershipCommitment(of_other, server_pubkey, other_pkh));
+    munit_assert_memory_equal(32, of_app, of_other);
     std::vector<unsigned char> address_bytes;
     munit_assert_int(0, ==, request.to_bytes(address_bytes));
     bsx::npb::SwapRequest with_address_received;

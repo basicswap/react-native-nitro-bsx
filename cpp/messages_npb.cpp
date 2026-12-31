@@ -613,13 +613,21 @@ int NonProtobuf::to_bytes(std::vector<unsigned char> &out, bool append) const
 }
 
 int SwapRequest::ownershipCommitment(unsigned char *out,
-                                     const std::vector<unsigned char> &server_pubkey) const
+                                     const std::vector<unsigned char> &server_pubkey,
+                                     const std::vector<unsigned char> &app_pkh) const
 {
+    const bool names_app = protocol_version >= PROTOCOL_PROOF_NAMES_APP;
+    if (names_app && app_pkh.size() != 20) {
+        return 1;
+    }
     SwapRequest unsigned_request(*this);
     unsigned_request.ownership_proof.clear();
-    static const char tag[] = "mbsx ownership proof";
-    std::vector<unsigned char> data(tag, tag + sizeof(tag) - 1);
+    const std::string tag = names_app ? "mbsx app ownership proof" : "mbsx ownership proof";
+    std::vector<unsigned char> data(tag.begin(), tag.end());
     data.insert(data.end(), server_pubkey.begin(), server_pubkey.end());
+    if (names_app) {
+        data.insert(data.end(), app_pkh.begin(), app_pkh.end());
+    }
     if (0 != unsigned_request.to_bytes(data, true)) {
         return 1;
     }

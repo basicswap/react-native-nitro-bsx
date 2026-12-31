@@ -77,6 +77,7 @@ constexpr int PROTOCOL_REFERRER = 15;
 constexpr int PROTOCOL_REFUND_HANDOVER = 18;
 // A request names the lowest reputation and the shortest lock time its offers may have
 constexpr int PROTOCOL_OFFER_LIMITS = 18;
+constexpr int PROTOCOL_PROOF_NAMES_APP = 18;
 constexpr size_t MAX_REFERRER_BYTES = 64;
 // Empty, or letters, digits and ._- as a client name
 bool validReferrer(const std::string &referrer);
@@ -366,8 +367,11 @@ class SwapRequest : public NonProtobuf {
     int min_reputation{0}; // of the offerer or provider, 0-100
     int min_lock_time{0};  // seconds
 
-    int ownershipCommitment(unsigned char *out,
-                            const std::vector<unsigned char> &server_pubkey) const;
+    // What the proof signs: the request without it, the server it is for and, from
+    // PROTOCOL_PROOF_NAMES_APP on, the app that sends it, by its identity key's hash160. Before
+    // that a provider sent the request could pass it off as its own
+    int ownershipCommitment(unsigned char *out, const std::vector<unsigned char> &server_pubkey,
+                            const std::vector<unsigned char> &app_pkh) const;
 };
 const static std::vector<Field> SwapRequest_map = {
     {Field(1, (void *NonProtobuf::*)&SwapRequest::protocol_version, NPB_INT, 0)},

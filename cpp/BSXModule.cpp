@@ -2198,6 +2198,16 @@ int BSXModule::getIdentityPubkey(std::vector<unsigned char> &out)
     return getPubkey(out, *m_key);
 }
 
+int BSXModule::getIdentityPkh(std::vector<unsigned char> &out)
+{
+    std::vector<unsigned char> pubkey;
+    if (0 != getIdentityPubkey(pubkey)) {
+        return 1;
+    }
+    out.resize(20);
+    return get_pubkeyid(out.data(), pubkey.data());
+}
+
 int BSXModule::setMainKeyPassword(const std::string &password)
 {
     if (password.empty()) {
@@ -6072,13 +6082,15 @@ int BSXModule::requestSwap(SwapOptions &swap_options, SwapRequestReturn &srr)
     } else {
         // Unlocked until the proof is signed: the wallets take m_mtx_db, a host wallet calls js.
         unsigned char commitment[32];
+        std::vector<unsigned char> app_pkh;
         std::map<int, SwapInput> prevouts;
         for (size_t i = 0; i < proof_inputs.size(); i++) {
             prevouts[i] = proof_inputs[i];
         }
         auto w = wallet(swap_options.m_coin_from);
         std::string sign_error;
-        if (0 != sr.ownershipCommitment(commitment, m_settings.m_bridge_pubkey) ||
+        if (0 != getIdentityPkh(app_pkh) ||
+            0 != sr.ownershipCommitment(commitment, m_settings.m_bridge_pubkey, app_pkh) ||
             0 != ci_from->createOwnershipProofTx(sr.ownership_proof, proof_inputs, commitment) ||
             !w || 0 != w->signTx(sr.ownership_proof, prevouts, sign_error)) {
             srr.m_str_error = "Failed to sign the ownership proof";
@@ -12103,7 +12115,9 @@ int BSXModule::proveViewKeyRequest(npb::SwapRequest &sr, const SwapOptions &opti
     }
     sr.address_from.assign(address.begin(), address.end());
     unsigned char commitment[32];
-    if (0 != sr.ownershipCommitment(commitment, m_settings.m_bridge_pubkey)) {
+    std::vector<unsigned char> app_pkh;
+    if (0 != getIdentityPkh(app_pkh) ||
+        0 != sr.ownershipCommitment(commitment, m_settings.m_bridge_pubkey, app_pkh)) {
         str_error = "no commitment";
         return 1;
     }
