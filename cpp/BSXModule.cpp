@@ -318,6 +318,9 @@ int BSXModule::initialiseModule(bool start_thread)
             if (j.contains("altruistic")) {
                 m_settings.m_altruistic = j["altruistic"].get<bool>();
             }
+            if (j.contains("swipe_only_with_lock_b")) {
+                m_settings.m_swipe_only_with_lock_b = j["swipe_only_with_lock_b"].get<bool>();
+            }
             if (j.contains("store_mnemonic")) {
                 m_settings.m_store_mnemonic = j["store_mnemonic"].get<bool>();
             }
@@ -18263,6 +18266,27 @@ int BSXModule::sendSwapLockARefundSwipeTx(Action &action)
             return ReturnTypes::REMOVE;
         }
     } else {
+        bool never_built{false};
+        if (m_settings.m_swipe_only_with_lock_b && 0 != lockBNeverBuilt(never_built, swap_id)) {
+            LOGE("lockBNeverBuilt failed.");
+            closeDB();
+            return ReturnTypes::RETRY;
+        }
+        if (never_built) {
+            LOGI("Not swiping swap %s: no lock tx b was sent", hex_str(swap_id).c_str());
+            Savepoint step(*this, "swap_step");
+            Action new_action = initSwapAction(swap_id, ActionTypes::DEACTIVATE_SWAP);
+            int64_t rowid;
+            if (!step.isOpen() ||
+                0 != setSwapState(swap_info, SwapStates::FAILED_NOTHING_TO_RECOVER) ||
+                0 != saveAction(rowid, new_action) || 0 != step.release()) {
+                LOGE("sendSwapLockARefundSwipeTx: ending the swap failed.");
+                closeDB();
+                return ReturnTypes::RETRY;
+            }
+            closeDB();
+            return ReturnTypes::REMOVE;
+        }
         std::vector<unsigned char> key_id_af(20);
         secure_bytes ka;
         if (swap_info.m_Kaf.size() != 33 ||

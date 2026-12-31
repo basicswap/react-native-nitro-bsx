@@ -267,6 +267,8 @@ class BSXSettings {
     // The swipe pays a key this module derives so it can sign the mercy tx; with
     // this off it pays the host wallet directly and no keyshare is sent.
     bool m_altruistic{true};
+    // Leave the leader's refund alone where no lock tx b was ever sent for it
+    bool m_swipe_only_with_lock_b{true};
     // Off where the host's own seed restores the key (Nexus)
     bool m_store_mnemonic{false};
     bool m_encrypt_db{false};

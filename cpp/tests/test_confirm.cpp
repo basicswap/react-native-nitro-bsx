@@ -67,6 +67,17 @@ class ConfirmModule : public bsx::BSXModule {
         m_notified.emplace_back(type, message);
     }
 
+    int getSigningKey(bsx::secure_bytes &key, int coin_type,
+                      const std::vector<unsigned char> &key_id) override NO_THREAD_SAFETY_ANALYSIS
+    {
+        if (m_signing_key.empty()) {
+            return bsx::BSXModule::getSigningKey(key, coin_type, key_id);
+        }
+        key = m_signing_key;
+        return 0;
+    }
+
+    bsx::secure_bytes m_signing_key;
     std::vector<std::pair<int, std::vector<unsigned char>>> m_sent;
     std::vector<int64_t> m_sent_timestamps;
     std::vector<std::pair<std::string, std::string>> m_notified;
@@ -1835,6 +1846,86 @@ MunitResult test_swipe_waits_for_lock_time_2(const MunitParameter params[],
 
     client->stop();
     server.stop();
+    return MUNIT_OK;
+}
+
+MunitResult test_follower_swipes_only_with_lock_b(const MunitParameter params[],
+                                                  void *data) NO_THREAD_SAFETY_ANALYSIS
+{
+    auto c_i = module.ci(bsx::Coins::PART);
+    c_i->setVerifyStake(false);
+    anchoredTx(c_i);
+    module.m_signing_key.assign(32, 0x01);
+    module.m_settings.m_altruistic = false;
+
+    const auto swipes = [&](unsigned char tag, int lock_b_state, bool recovered, bool setting) {
+        module.m_settings.m_swipe_only_with_lock_b = setting;
+        bsx::SwapInfo swap_info = swipeSwapInfo(/* lock_time_2 */ 1);
+        swap_info.m_swap_id.assign(28, tag);
+        swap_info.m_state = bsx::SwapStates::SCRIPT_COIN_LOCK_PREREFUND;
+        swap_info.m_fee_rate_from = 1000;
+        swap_info.m_Kal.assign(33, 0x02);
+        swap_info.m_Kaf.assign(33, 0x03);
+        swap_info.m_script_to = payTo(0x66);
+        auto refund_tx = c_i->getTransaction();
+        auto input = refund_tx->makeInput();
+        munit_assert(0 == input->setPrevout(std::vector<unsigned char>(32, 0x30), 0));
+        refund_tx->m_vin.push_back(std::move(input));
+        auto output = refund_tx->makeOutput();
+        output->setValue(100000);
+        refund_tx->m_vout.push_back(std::move(output));
+        munit_assert(0 < refund_tx->to_bytes(swap_info.m_lock_refund_tx_a));
+
+        const auto &swap_id = swap_info.m_swap_id;
+        std::vector<bsx::SwapTx> rows = {
+            refundTx(swap_id, bsx::TxTypes::A_LOCK_REFUND, tag, bsx::TxStates::CONFIRMED)};
+        if (lock_b_state != 0) {
+            rows.push_back(refundTx(swap_id, bsx::TxTypes::B_LOCK, tag + 1, lock_b_state));
+        }
+        queueAction(swap_info, rows, bsx::ActionTypes::SEND_LOCK_TXA_REFUND_SWIPE_TX);
+        if (recovered) {
+            BSX_SCOPED_LOCK lock(module.m_mtx_db);
+            munit_assert(0 == module.openDB());
+            munit_assert(0 == module.logEvent(swap_id, bsx::EventLogTypes::SWAP_RECOVERED));
+            module.closeDB();
+        }
+        munit_assert(0 == module.checkActions(module.getTime()));
+
+        bsx::SwapInfo stored;
+        bsx::SwapTx swipe;
+        {
+            BSX_SCOPED_LOCK lock(module.m_mtx_db);
+            munit_assert(0 == module.openDB());
+            munit_assert(0 == module.loadSwapInfo(stored, swap_id));
+            const int rv = module.loadSwapTx(
+                swipe, {bsx::FilterData("swap_id", swap_id),
+                        bsx::FilterData("tx_type", int(bsx::TxTypes::A_LOCK_REFUND_SWIPE))});
+            module.closeDB();
+            if (rv == 0) {
+                munit_assert_int(stored.m_state, ==, bsx::SwapStates::SCRIPT_COIN_LOCK_PREREFUND);
+                munit_assert_size(swipe.m_tx_data.size(), >, 0);
+                return true;
+            }
+        }
+        munit_assert_int(stored.m_state, ==, bsx::SwapStates::FAILED_NOTHING_TO_RECOVER);
+        munit_assert(0 == module.checkActions(module.getTime()));
+        for (const auto &action : loadActions(swap_id)) {
+            munit_assert_int(action.m_action_type, ==, bsx::ActionTypes::SEND_SWAP_ENDED);
+        }
+        return false;
+    };
+
+    munit_assert_false(swipes(0x61, /* no row */ 0, /* recovered */ false, true));
+    // Signed ahead, never sent
+    munit_assert_false(swipes(0x63, bsx::TxStates::CREATED, false, true));
+    munit_assert_true(swipes(0x65, bsx::TxStates::PUBLISHING, false, true));
+    // The app before the restore may have sent one
+    munit_assert_true(swipes(0x67, 0, /* recovered */ true, true));
+    munit_assert_true(swipes(0x69, 0, false, /* setting */ false));
+
+    module.m_signing_key.clear();
+    module.m_settings.m_altruistic = true;
+    module.m_settings.m_swipe_only_with_lock_b = true;
     return MUNIT_OK;
 }
 
@@ -5092,6 +5183,8 @@ static MunitTest tests[] = {
      test_swipe_resubmits_until_refund_spend_confirmed, setup_test_confirm, teardown_test_confirm,
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_swipe_waits_for_lock_time_2", test_swipe_waits_for_lock_time_2,
+     setup_test_confirm, teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"test_follower_swipes_only_with_lock_b", test_follower_swipes_only_with_lock_b,
      setup_test_confirm, teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_in_chain_follows_the_best_chain", test_in_chain_follows_the_best_chain,
      setup_test_confirm, teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
