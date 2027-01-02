@@ -708,7 +708,8 @@ MunitResult test_xmr_scanner_reorg_and_failover(const MunitParameter params[], v
     munit_assert_true(fresh_pump.until(
         [&] { return fresh.lockB(1).m_state == bsx::xmr::LockBStates::CONFIRMED; }));
     const std::array<unsigned char, 32> lock_txid = txidOf(ci, lock_tx);
-    munit_assert_memory_equal(32, fresh.lockB(1).m_lock->m_txid.data(), lock_txid.data());
+    const auto fresh_lock = fresh.lockB(1);
+    munit_assert_memory_equal(32, fresh_lock.m_lock->m_txid.data(), lock_txid.data());
 
     FakeDaemon shifted(std::make_shared<FakeChain>(*chain));
     shifted.m_chain->m_serve_next_block = true;
