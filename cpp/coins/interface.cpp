@@ -421,10 +421,9 @@ int64_t CoinInterface::getChainTime() const
 int64_t CoinInterface::getMedianChainTimePast(int height) const
 {
     BSX_SCOPED_LOCK lock(m_mtx_chain);
-    const int num_samples{11};
-    int64_t pmedian[num_samples];
-    int64_t *pbegin = &pmedian[num_samples];
-    int64_t *pend = &pmedian[num_samples];
+    int64_t pmedian[MEDIAN_TIME_SPAN];
+    int64_t *pbegin = &pmedian[MEDIAN_TIME_SPAN];
+    int64_t *pend = &pmedian[MEDIAN_TIME_SPAN];
 
     const BlockIndex *pindex = m_best_block;
     if (height > 0) {
@@ -437,10 +436,13 @@ int64_t CoinInterface::getMedianChainTimePast(int height) const
             return -1;
         }
     }
-    for (int i = 0; i < num_samples && pindex; i++, pindex = pindex->m_prev) {
+    int lowest{-1};
+    for (; pbegin != pmedian && pindex; pindex = pindex->m_prev) {
         *(--pbegin) = pindex->getBlockTime();
+        lowest = pindex->m_height;
     }
-    if (pbegin == pend) {
+    // Without the older headers the median of the rest is later than the block's own
+    if (pbegin == pend || (pbegin != pmedian && lowest > 0)) {
         return -1;
     }
 

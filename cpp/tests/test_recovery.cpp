@@ -955,6 +955,14 @@ MunitResult test_recovery_backfills_below_the_anchor(const MunitParameter params
     }
     munit_assert(c_i->getBlockIndexAtHeight(lowered)->m_chain_work <
                  c_i->getBlockIndexAtHeight(anchor_height)->m_chain_work);
+    // A lock mined at the start height counts from the median time of the block below
+    munit_assert_int64(c_i->getMedianChainTimePast(start_height - 1), ==,
+                       (int64_t)blockTime(start_height - 6));
+    // The anchor's parent is the lowest header; a median that needs one below it isn't known
+    const int lowest = lowered - 1;
+    munit_assert_int64(c_i->getMedianChainTimePast(lowest + 10), ==,
+                       (int64_t)blockTime(lowest + 5));
+    munit_assert_int64(c_i->getMedianChainTimePast(lowest + 9), ==, -1);
     munit_assert_int(storedAnchorHeight(m, start_height), ==, lowered);
     m.finalise();
 
@@ -967,6 +975,26 @@ MunitResult test_recovery_backfills_below_the_anchor(const MunitParameter params
     munit_assert_int(restarted_ci->anchorHeight(), ==, lowered);
     munit_assert_int(restarted_ci->getChainHeight(), ==, anchor_height);
     restarted.finalise();
+    return MUNIT_OK;
+}
+
+MunitResult test_recovery_backfills_to_the_chain_start(const MunitParameter params[], void *data)
+{
+    const int start_height = 5, anchor_height = 20;
+    bsx::BSXModule m;
+    start(m, "backfill_start", 0x5d);
+    auto c_i = m.ci(LTC);
+    const auto chain = minedChain(c_i, 0, anchor_height);
+    const std::vector<unsigned char> chain_work(32, 0x01);
+    munit_assert(nullptr != c_i->newChainAnchorDBLock(anchor_height, uint256(chain_work.data(), 32),
+                                                      chain.at(anchor_height),
+                                                      chain.at(anchor_height - 1)));
+    munit_assert_int(bsx::ReturnTypes::RETRY, ==, backfill(m, start_height));
+    replyHeaderBatches(m, chain);
+    munit_assert_int(0, ==, backfill(m, start_height));
+    // No header is missing from a median over fewer blocks than usual
+    munit_assert_int64(c_i->getMedianChainTimePast(start_height - 1), ==, (int64_t)blockTime(2));
+    m.finalise();
     return MUNIT_OK;
 }
 
@@ -1725,6 +1753,8 @@ static MunitTest tests[] = {
      MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_recovery_backfills_below_the_anchor", test_recovery_backfills_below_the_anchor,
      NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"test_recovery_backfills_to_the_chain_start",
+     test_recovery_backfills_to_the_chain_start, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_recovery_backfills_part_below_the_anchor",
      test_recovery_backfills_part_below_the_anchor, NULL, NULL, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"test_recovered_pay_in_below_the_anchor_is_counted",

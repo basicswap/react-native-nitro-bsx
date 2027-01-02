@@ -21359,7 +21359,8 @@ int BSXModule::recoveryBackfill(int coin_type, int64_t height)
     if (c_i->needsChainCommitment(anchor)) {
         return ReturnTypes::RETRY;
     }
-    const int target = c_i->lowerAnchorHeight((int)height);
+    // Down to where the median time a lock mined at height counts from can be worked out
+    const int target = c_i->lowerAnchorHeight((int)height - (CoinInterface::MEDIAN_TIME_SPAN - 1));
     if (height > 0 && target > height) {
         LOGW("Swap recovery: %s height %" PRId64 " is below the pinned checkpoint",
              c_i->coinTicker(), height);

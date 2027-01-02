@@ -360,8 +360,10 @@ class CoinInterface {
 
     int getChainHeight() const;
     int64_t getChainTime() const;
-    // height <= 0 means the chain tip; -1 is returned if the height is no longer
-    // covered by the stored headers
+    // Blocks the median time past of one is taken over, itself included
+    static constexpr int MEDIAN_TIME_SPAN{11};
+    // height <= 0 means the chain tip; -1 is returned if the stored headers no
+    // longer cover the height and the blocks below it that its median counts
     int64_t getMedianChainTimePast(int height = -1) const;
     void setServerTipHeight(int client_id, int height) LOCKS_EXCLUDED(m_mtx_chain);
     bool chainSynced(int64_t now) LOCKS_EXCLUDED(m_mtx_chain);
