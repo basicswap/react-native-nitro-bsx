@@ -18864,15 +18864,19 @@ bool BSXModule::lockBMissing(const SwapInfo &swap_info)
            status.m_state == ViewKeyLockStates::MISSING;
 }
 
+int BSXModule::countReleasesSent(int64_t &sent, const SwapId &swap_id)
+{
+    return countEvents(sent, {FilterData("swap_id", swap_id),
+                              FilterData("event_type", EventLogTypes::SENT_MESSAGE),
+                              FilterData("event_sub_type", npb::MessageTypes::GLUE_SWAP_RELEASE)});
+}
+
 // SUCCESS when the refund can be handed over, RETRY while it can't be yet, REMOVE when it never can
 int BSXModule::canHandOverRefund(const SwapInfo &swap_info)
 {
     const auto &swap_id = swap_info.m_swap_id;
     int64_t released{0}, recovered{0};
-    if (0 != countEvents(released,
-                         {FilterData("swap_id", swap_id),
-                          FilterData("event_type", EventLogTypes::SENT_MESSAGE),
-                          FilterData("event_sub_type", npb::MessageTypes::GLUE_SWAP_RELEASE)}) ||
+    if (0 != countReleasesSent(released, swap_id) ||
         0 != countEvents(recovered, {FilterData("swap_id", swap_id),
                                      FilterData("event_type", EventLogTypes::SWAP_RECOVERED)})) {
         return ReturnTypes::RETRY;
@@ -21965,6 +21969,16 @@ void BSXModule::addRefundTimes(nlohmann::json &j, const SwapInfo &swap_info,
     const bool opens = 0 == timeLockEnd(opens_at, *c_i, swap_info.m_lock_time_1, lock_height);
     if (opens) {
         j["refund_opens_at"] = unix_to_iso(opens_at);
+        const auto &swap_id = swap_info.m_swap_id;
+        int64_t released{0}, gave_up{0};
+        if (swap_info.m_initiating && 0 == countReleasesSent(released, swap_id) &&
+            0 == countEvents(gave_up,
+                             {FilterData("swap_id", swap_id),
+                              FilterData("event_type",
+                                         EventLogTypes::LOCK_RELEASE_ABANDONED_MISSING_FEES)}) &&
+            released + gave_up == 0) {
+            j["gives_up_at"] = unix_to_iso(opens_at - m_settings.m_sc_lock_release_min_margin);
+        }
     }
     if (0 == timeLockEnd(closes_at, *c_i, swap_info.m_lock_time_2, refund_height)) {
         j["refund_closes_at"] = unix_to_iso(closes_at);

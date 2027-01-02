@@ -45,6 +45,7 @@ class ConfirmModule : public bsx::BSXModule {
     using bsx::BSXModule::addWatchedTransaction;
     using bsx::BSXModule::findWatchedTx;
     using bsx::BSXModule::isRejectedSpender;
+    using bsx::BSXModule::lockARefundClose;
     using bsx::BSXModule::lockARefundRemaining;
     using bsx::BSXModule::lockBMinMargin;
     using bsx::BSXModule::m_max_rejected_spenders;
@@ -2177,7 +2178,26 @@ MunitResult test_lock_margins(const MunitParameter params[], void *data)
         munit_assert(0 == module.closeDB());
         // The tip's median is 15 blocks after the one lock tx a's lock counts from
         munit_assert_int64(remaining, ==, lock_value - 15 * 600);
+
+        // The time shown is the last at which the release still goes out
+        const int margin = (int)remaining - 10;
+        const int64_t gives_up_at = c_i->getMedianChainTimePast() + remaining - margin;
+        const int64_t offset = module.m_time->m_offset;
+        for (const bool after : {false, true}) {
+            module.m_time->m_offset += gives_up_at + (after ? 1 : 0) - module.getTime();
+            bool close{false};
+            munit_assert(0 == module.openDB());
+            munit_assert(0 == module.lockARefundClose(close, clear, margin));
+            munit_assert(0 == module.closeDB());
+            munit_assert(close == after);
+        }
+        module.m_time->m_offset = offset;
     }
+    nlohmann::json clear_info;
+    munit_assert(0 == module.getSwapInfo(clear_info, clear.m_swap_id, false));
+    munit_assert(clear_info["gives_up_at"] ==
+                 bsx::unix_to_iso(c_i->getMedianChainTimePast() + lock_value - 15 * 600 -
+                                  module.m_settings.m_sc_lock_release_min_margin));
 
     module.m_sent.clear();
     module.m_settings.m_sc_lock_release_min_margin = 600;
@@ -2274,6 +2294,10 @@ MunitResult test_lock_margins(const MunitParameter params[], void *data)
     munit_assert_int(state_of(unpaid), ==, locked);
     munit_assert_int64(events(unpaid, bsx::EventLogTypes::LOCK_RELEASE_ABANDONED_MISSING_FEES), ==,
                        1);
+    // It has given up already, with time left
+    nlohmann::json unpaid_info;
+    munit_assert(0 == module.getSwapInfo(unpaid_info, unpaid.m_swap_id, false));
+    munit_assert(unpaid_info.contains("refund_opens_at") && !unpaid_info.contains("gives_up_at"));
     bsx::SwapInfo paid =
         save_swap(33, true, locked, lock_height, bsx::TxStates::CREATED, {}, packed_fees);
     lock_tx_b(paid, true);
@@ -4238,7 +4262,7 @@ MunitResult test_swap_info_refund_times(const MunitParameter params[],
     const auto info = [&](const std::vector<std::array<int, 3>> &txs,
                           int state = bsx::SwapStates::SCRIPT_COIN_LOCKED,
                           int lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_TIME,
-                          bool initiating = true) {
+                          bool initiating = true, bool released = false) {
         static unsigned char id{0x90};
         bsx::SwapInfo swap_info;
         swap_info.m_swap_id.assign(28, ++id);
@@ -4265,6 +4289,16 @@ MunitResult test_swap_info_refund_times(const MunitParameter params[],
                 stx.m_block_height = height;
                 stx.m_txid.assign(32, (unsigned char)(id + tx_type));
                 munit_assert(0 == module.saveSwapTx(rowid, stx));
+            }
+            // Neither is a release that was sent
+            munit_assert(0 == module.logEvent(swap_info.m_swap_id, bsx::EventLogTypes::SENT_MESSAGE,
+                                              bsx::npb::GLUE_SWAP_SIGN));
+            munit_assert(0 == module.logEvent(swap_info.m_swap_id, bsx::EventLogTypes::RETRY_ACTION,
+                                              bsx::npb::GLUE_SWAP_RELEASE));
+            if (released) {
+                munit_assert(0 == module.logEvent(swap_info.m_swap_id,
+                                                  bsx::EventLogTypes::SENT_MESSAGE,
+                                                  bsx::npb::GLUE_SWAP_RELEASE));
             }
             module.closeDB();
         }
@@ -4296,6 +4330,17 @@ MunitResult test_swap_info_refund_times(const MunitParameter params[],
     expect(info({lock, refund}), opens_at, median_below(38) + seconds_2);
     expect(info({lock, refund, {A_LOCK_REFUND_SPEND, IN_MEMPOOL, -1}}), opens_at,
            median_below(38) + seconds_2);
+    // Only this side's own unreleased lock has a time to give up on it
+    const auto gives_up_at = [](const nlohmann::json &si) { return si.value("gives_up_at", ""); };
+    const int time_lock = bsx::TxLockTypes::SEQUENCE_LOCK_TIME;
+    const int locked = bsx::SwapStates::SCRIPT_COIN_LOCKED;
+    munit_assert(gives_up_at(info({lock})) ==
+                 bsx::unix_to_iso(opens_at - module.m_settings.m_sc_lock_release_min_margin));
+    munit_assert(gives_up_at(info({{A_LOCK, IN_MEMPOOL, -1}})) == "");
+    munit_assert(gives_up_at(info({lock}, locked, time_lock, /* initiating */ false)) == "");
+    const auto released = info({lock}, locked, time_lock, true, /* released */ true);
+    munit_assert(gives_up_at(released) == "");
+    expect(released, opens_at, opens_at + seconds_2);
     // A lock mined below the headers kept has no known start
     expect(info({{A_LOCK, CONFIRMED, TX_HEIGHT - 3}}), 0, 0);
     expect(info({{A_LOCK, CONFIRMED, TX_HEIGHT - 3}, refund}), 0, median_below(38) + seconds_2);
@@ -4725,6 +4770,9 @@ MunitResult test_refund_handover(const MunitParameter params[],
     // One condition short at a time. No server has answered for lock tx b's script yet
     module.m_settings.m_sc_lock_release_min_margin = 3600;
     bsx::SwapInfo swap_info = save(0x81, true);
+    // Neither is a release that was sent
+    log_event(swap_info, bsx::EventLogTypes::SENT_MESSAGE, bsx::npb::GLUE_SWAP_SIGN);
+    log_event(swap_info, bsx::EventLogTypes::RETRY_ACTION, bsx::npb::GLUE_SWAP_RELEASE);
     waits(swap_info);
     answerWatches(100000, 100001);
     waits(swap_info);

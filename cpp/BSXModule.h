@@ -1327,9 +1327,12 @@ class BSXModule : public BSXContext, public BSXDB {
     int timeLockEnd(int64_t &lock_end, const CoinInterface &c_i, int lock_time, int locked_height);
     // Lock tx a's sender can start its refund no sooner than the first time, and its receiver can
     // take the coins no sooner than the second. Both are in the chain's median time, which runs
-    // about six blocks behind the clock. Absent once lock tx a is spent or its refund is
+    // about six blocks behind the clock. Absent once lock tx a is spent or its refund is.
+    // Before both, by the clock, this side stops releasing lock tx a: only if it sent it, hasn't
+    // released it and hasn't stopped already
     void addRefundTimes(nlohmann::json &j, const SwapInfo &swap_info,
-                        const std::vector<SwapTx> &swap_txs);
+                        const std::vector<SwapTx> &swap_txs) REQUIRES(m_mtx_db);
+    int countReleasesSent(int64_t &sent, const SwapId &swap_id) REQUIRES(m_mtx_db);
     bool lockARefundStarted(const SwapId &swap_id) REQUIRES(m_mtx_db);
     int lockARefundClose(bool &close, const SwapInfo &swap_info, int margin) REQUIRES(m_mtx_db);
     // Least time left on lock tx a's refund timelock to send lock tx b with; the release and

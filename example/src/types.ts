@@ -81,6 +81,10 @@ export type SwapDetails = SwapSummary &
     // Blocks reach either time about six blocks late, an hour on Bitcoin.
     refund_opens_at?: string;
     refund_closes_at?: string;
+    // UTC, by the clock: when this side stops going on with the swap, unless the other side's lock
+    // has confirmed. Only while it holds the first lock, hasn't released it and hasn't stopped
+    // already because the other lock doesn't pay the fees.
+    gives_up_at?: string;
     events?: SwapEvent[];
     error?: string;
   };
