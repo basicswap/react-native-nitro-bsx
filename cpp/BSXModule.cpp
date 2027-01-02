@@ -7877,6 +7877,7 @@ int BSXModule::getSwapInfo(nlohmann::json &si, const std::vector<unsigned char> 
         txns_j.push_back(std::move(txn_j));
     }
     si["txns"] = txns_j;
+    addRefundTimes(si, swap_info, swap_txs);
 
     std::vector<Event> events;
     std::vector<FilterData> filters = {FilterData("swap_id", swap_id)};
@@ -21891,23 +21892,88 @@ int BSXModule::lockARefundRemaining(int64_t &remaining, const SwapInfo &swap_inf
         lock_a_tx.m_block_height < 2) {
         return 1;
     }
+    int64_t lock_end{0};
+    const int64_t median_chain_time = c_i->getMedianChainTimePast();
+    if (0 != timeLockEnd(lock_end, *c_i, swap_info.m_lock_time_1, lock_a_tx.m_block_height) ||
+        median_chain_time < 1) {
+        return 1;
+    }
+    remaining = lock_end - std::max(median_chain_time, getTime());
+    return 0;
+}
+
+int BSXModule::timeLockSeconds(int &seconds, const CoinInterface &c_i, int lock_time)
+{
     std::string str_error;
     uint32_t lock_sequence{0};
-    if (0 != c_i->getExpectedSequence(lock_sequence, swap_info.m_lock_type, swap_info.m_lock_time_1,
-                                      str_error)) {
+    if (0 != c_i.getExpectedSequence(lock_sequence, TxLockTypes::SEQUENCE_LOCK_TIME, lock_time,
+                                     str_error)) {
         LOGE("getExpectedSequence failed %s", str_error.c_str());
         return 1;
     }
-    int lock_value{0};
-    c_i->decodeSequence(lock_value, lock_sequence);
-    // No block time fallback: it is later than the lock's MTP, overstating what is left
-    const int64_t locked_tx_mtp = c_i->getMedianChainTimePast(lock_a_tx.m_block_height - 1);
-    const int64_t median_chain_time = c_i->getMedianChainTimePast();
-    if (locked_tx_mtp < 1 || median_chain_time < 1) {
+    c_i.decodeSequence(seconds, lock_sequence);
+    return 0;
+}
+
+int BSXModule::timeLockEnd(int64_t &lock_end, const CoinInterface &c_i, int lock_time,
+                           int locked_height)
+{
+    int seconds{0};
+    if (locked_height < 2 || 0 != timeLockSeconds(seconds, c_i, lock_time)) {
         return 1;
     }
-    remaining = locked_tx_mtp + lock_value - std::max(median_chain_time, getTime());
+    // No block time fallback: it is later than the lock's MTP, overstating what is left
+    const int64_t locked_tx_mtp = c_i.getMedianChainTimePast(locked_height - 1);
+    if (locked_tx_mtp < 1) {
+        return 1;
+    }
+    lock_end = locked_tx_mtp + seconds;
     return 0;
+}
+
+void BSXModule::addRefundTimes(nlohmann::json &j, const SwapInfo &swap_info,
+                               const std::vector<SwapTx> &swap_txs)
+{
+    auto c_i = ci(swap_info.m_coin_from);
+    // Block count locks are regtest only and end at no known time
+    if (!c_i || swap_info.m_lock_type != TxLockTypes::SEQUENCE_LOCK_TIME ||
+        SwapStates::ended(swap_info.m_state)) {
+        return;
+    }
+    int lock_height{-1}, refund_height{-1};
+    for (const auto &stx : swap_txs) {
+        if (stx.m_state < TxStates::IN_CHAIN) {
+            continue;
+        }
+        switch (stx.m_tx_type) {
+            case TxTypes::A_LOCK:
+                lock_height = stx.m_block_height;
+                break;
+            case TxTypes::A_LOCK_REFUND:
+                refund_height = stx.m_block_height;
+                break;
+            case TxTypes::A_LOCK_SPEND:
+            case TxTypes::A_LOCK_REFUND_SPEND:
+            case TxTypes::A_LOCK_REFUND_SWIPE:
+                return;
+            default:
+                break;
+        }
+    }
+    int64_t opens_at{0}, closes_at{0};
+    const bool opens = 0 == timeLockEnd(opens_at, *c_i, swap_info.m_lock_time_1, lock_height);
+    if (opens) {
+        j["refund_opens_at"] = unix_to_iso(opens_at);
+    }
+    if (0 == timeLockEnd(closes_at, *c_i, swap_info.m_lock_time_2, refund_height)) {
+        j["refund_closes_at"] = unix_to_iso(closes_at);
+        return;
+    }
+    // The second lock starts once the refund is mined, which is no sooner than the first one ends
+    int seconds{0};
+    if (opens && 0 == timeLockSeconds(seconds, *c_i, swap_info.m_lock_time_2)) {
+        j["refund_closes_at"] = unix_to_iso(opens_at + seconds);
+    }
 }
 
 bool BSXModule::lockARefundStarted(const SwapId &swap_id)

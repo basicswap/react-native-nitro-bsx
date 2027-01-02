@@ -76,6 +76,11 @@ export type SwapDetails = SwapSummary &
     lock_type?: string;
     lock_time_1?: bigint;
     lock_time_2?: bigint;
+    // UTC: not before the first can whoever sent the first lock refund it, and not before the
+    // second can the other side take its coins. This side sent it when initiating is true.
+    // Blocks reach either time about six blocks late, an hour on Bitcoin.
+    refund_opens_at?: string;
+    refund_closes_at?: string;
     events?: SwapEvent[];
     error?: string;
   };

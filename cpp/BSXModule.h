@@ -1322,6 +1322,14 @@ class BSXModule : public BSXContext, public BSXDB {
     bool isRejectedSpender(const std::vector<unsigned char> &swap_id,
                            const std::vector<unsigned char> &txid) const REQUIRES(m_mtx_swap_state);
     int lockARefundRemaining(int64_t &remaining, const SwapInfo &swap_info) REQUIRES(m_mtx_db);
+    int timeLockSeconds(int &seconds, const CoinInterface &c_i, int lock_time);
+    // The earliest the chain's median time lets a lock mined at locked_height be spent
+    int timeLockEnd(int64_t &lock_end, const CoinInterface &c_i, int lock_time, int locked_height);
+    // Lock tx a's sender can start its refund no sooner than the first time, and its receiver can
+    // take the coins no sooner than the second. Both are in the chain's median time, which runs
+    // about six blocks behind the clock. Absent once lock tx a is spent or its refund is
+    void addRefundTimes(nlohmann::json &j, const SwapInfo &swap_info,
+                        const std::vector<SwapTx> &swap_txs);
     bool lockARefundStarted(const SwapId &swap_id) REQUIRES(m_mtx_db);
     int lockARefundClose(bool &close, const SwapInfo &swap_info, int margin) REQUIRES(m_mtx_db);
     // Least time left on lock tx a's refund timelock to send lock tx b with; the release and

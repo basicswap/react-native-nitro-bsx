@@ -24,6 +24,7 @@
 #include "version.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <filesystem>
 #include <string>
@@ -2069,7 +2070,9 @@ MunitResult test_lock_margins(const MunitParameter params[], void *data)
     anchoredTx(c_i);
     bsx::BlockIndex *tip = c_i->getBlockIndexAtHeight(TX_HEIGHT);
     const uint32_t anchor_time = tip->getBlockTime();
-    for (int i = 1; i <= 20; i++) {
+    // The lowest lock whose median time has all its headers
+    const int lock_height = TX_HEIGHT + 10;
+    for (int i = 1; i <= 24; i++) {
         tip = timedChild(c_i, tip, anchor_time + 600 * i);
     }
     const int64_t clock_offset = module.m_time->m_offset;
@@ -2165,14 +2168,14 @@ MunitResult test_lock_margins(const MunitParameter params[], void *data)
     const int locked = bsx::SwapStates::NOSCRIPT_COIN_LOCKED;
     const int released = bsx::SwapStates::SCRIPT_COIN_LOCK_RELEASED;
 
-    bsx::SwapInfo clear = save_swap(1, true, locked, TX_HEIGHT + 2, bsx::TxStates::CREATED);
+    bsx::SwapInfo clear = save_swap(1, true, locked, lock_height, bsx::TxStates::CREATED);
     {
         BSX_SCOPED_LOCK lock(module.m_mtx_db);
         int64_t remaining{0};
         munit_assert(0 == module.openDB());
         munit_assert(0 == module.lockARefundRemaining(remaining, clear));
         munit_assert(0 == module.closeDB());
-        // The tip's median is 15 blocks after the anchor's, which lock tx a's lock counts from
+        // The tip's median is 15 blocks after the one lock tx a's lock counts from
         munit_assert_int64(remaining, ==, lock_value - 15 * 600);
     }
 
@@ -2183,7 +2186,7 @@ MunitResult test_lock_margins(const MunitParameter params[], void *data)
     munit_assert_size(module.m_sent.size(), ==, 1);
 
     module.m_settings.m_sc_lock_release_min_margin = 3600;
-    bsx::SwapInfo close = save_swap(2, true, locked, TX_HEIGHT + 2, bsx::TxStates::CREATED);
+    bsx::SwapInfo close = save_swap(2, true, locked, lock_height, bsx::TxStates::CREATED);
     module.sendSwapLockARelease(close.m_swap_id);
     munit_assert_int(state_of(close), ==, locked);
     munit_assert_int64(events(close, bsx::EventLogTypes::LOCK_RELEASE_ABANDONED_LOCK_CLOSE), ==, 1);
@@ -2196,14 +2199,14 @@ MunitResult test_lock_margins(const MunitParameter params[], void *data)
                        0);
 
     c_i->setServerTipHeight(client->m_client_id, tip->m_height + 1);
-    bsx::SwapInfo behind = save_swap(11, true, locked, TX_HEIGHT + 2, bsx::TxStates::CREATED);
+    bsx::SwapInfo behind = save_swap(11, true, locked, lock_height, bsx::TxStates::CREATED);
     munit_assert_int(module.sendSwapLockARelease(behind.m_swap_id), ==, bsx::ReturnTypes::RETRY);
     munit_assert_int(state_of(behind), ==, locked);
     c_i->setServerTipHeight(client->m_client_id, tip->m_height);
 
     module.m_settings.m_sc_lock_release_min_margin = lock_value - 15 * 600 - 100;
     module.m_time->m_offset += 300;
-    bsx::SwapInfo clock_ahead = save_swap(12, true, locked, TX_HEIGHT + 2, bsx::TxStates::CREATED);
+    bsx::SwapInfo clock_ahead = save_swap(12, true, locked, lock_height, bsx::TxStates::CREATED);
     munit_assert_int(module.sendSwapLockARelease(clock_ahead.m_swap_id), ==,
                      bsx::ReturnTypes::REMOVE);
     munit_assert_int(state_of(clock_ahead), ==, locked);
@@ -2212,7 +2215,7 @@ MunitResult test_lock_margins(const MunitParameter params[], void *data)
     module.m_time->m_offset -= 300;
     module.m_settings.m_sc_lock_release_min_margin = 600;
 
-    bsx::SwapInfo refunding = save_swap(4, true, locked, TX_HEIGHT + 2, bsx::TxStates::IN_MEMPOOL);
+    bsx::SwapInfo refunding = save_swap(4, true, locked, lock_height, bsx::TxStates::IN_MEMPOOL);
     module.sendSwapLockARelease(refunding.m_swap_id);
     munit_assert_int(state_of(refunding), ==, locked);
     munit_assert_int64(events(refunding, bsx::EventLogTypes::LOCK_RELEASE_ABANDONED_LOCK_CLOSE), ==,
@@ -2261,25 +2264,25 @@ MunitResult test_lock_margins(const MunitParameter params[], void *data)
     };
     size_t sent = module.m_sent.size();
     bsx::SwapInfo unfetched =
-        save_swap(31, true, locked, TX_HEIGHT + 2, bsx::TxStates::CREATED, {}, packed_fees);
+        save_swap(31, true, locked, lock_height, bsx::TxStates::CREATED, {}, packed_fees);
     munit_assert_int(module.sendSwapLockARelease(unfetched.m_swap_id), ==, bsx::ReturnTypes::RETRY);
     munit_assert_int(state_of(unfetched), ==, locked);
     bsx::SwapInfo unpaid =
-        save_swap(32, true, locked, TX_HEIGHT + 2, bsx::TxStates::CREATED, {}, packed_fees);
+        save_swap(32, true, locked, lock_height, bsx::TxStates::CREATED, {}, packed_fees);
     lock_tx_b(unpaid, false);
     munit_assert_int(module.sendSwapLockARelease(unpaid.m_swap_id), ==, bsx::ReturnTypes::REMOVE);
     munit_assert_int(state_of(unpaid), ==, locked);
     munit_assert_int64(events(unpaid, bsx::EventLogTypes::LOCK_RELEASE_ABANDONED_MISSING_FEES), ==,
                        1);
     bsx::SwapInfo paid =
-        save_swap(33, true, locked, TX_HEIGHT + 2, bsx::TxStates::CREATED, {}, packed_fees);
+        save_swap(33, true, locked, lock_height, bsx::TxStates::CREATED, {}, packed_fees);
     lock_tx_b(paid, true);
     module.sendSwapLockARelease(paid.m_swap_id);
     munit_assert_int(state_of(paid), ==, released);
     munit_assert_size(module.m_sent.size(), ==, sent + 1);
 
     const int prerefund = bsx::SwapStates::SCRIPT_COIN_LOCK_PREREFUND;
-    bsx::SwapInfo late = save_swap(5, true, prerefund, TX_HEIGHT + 2, bsx::TxStates::CONFIRMED);
+    bsx::SwapInfo late = save_swap(5, true, prerefund, lock_height, bsx::TxStates::CONFIRMED);
     bsx::SwapTx lock_b;
     lock_b.m_swap_id = late.m_swap_id;
     lock_b.m_txout_value = late.m_amount_to;
@@ -2292,25 +2295,23 @@ MunitResult test_lock_margins(const MunitParameter params[], void *data)
     munit_assert_size(actions.size(), ==, 0);
 
     module.m_settings.m_sc_lock_spend_min_margin = 3600;
-    bsx::SwapInfo spend_close =
-        save_swap(6, false, released, TX_HEIGHT + 2, bsx::TxStates::CREATED);
+    bsx::SwapInfo spend_close = save_swap(6, false, released, lock_height, bsx::TxStates::CREATED);
     munit_assert_int(spend(spend_close), ==, bsx::ReturnTypes::REMOVE);
     munit_assert_int64(events(spend_close, bsx::EventLogTypes::LOCK_SPEND_ABANDONED_LOCK_CLOSE), ==,
                        1);
 
     module.m_settings.m_sc_lock_spend_min_margin = 600;
-    bsx::SwapInfo spend_clear =
-        save_swap(7, false, released, TX_HEIGHT + 2, bsx::TxStates::CREATED);
+    bsx::SwapInfo spend_clear = save_swap(7, false, released, lock_height, bsx::TxStates::CREATED);
     munit_assert_int(spend(spend_clear), ==, bsx::ReturnTypes::SUCCESS);
     munit_assert_int64(events(spend_clear, bsx::EventLogTypes::LOCK_SPEND_ABANDONED_LOCK_CLOSE), ==,
                        0);
 
     bsx::SwapInfo spend_refunding =
-        save_swap(8, false, released, TX_HEIGHT + 2, bsx::TxStates::IN_MEMPOOL);
+        save_swap(8, false, released, lock_height, bsx::TxStates::IN_MEMPOOL);
     munit_assert_int(spend(spend_refunding), ==, bsx::ReturnTypes::REMOVE);
 
-    bsx::SwapInfo spend_sent = save_swap(9, false, released, TX_HEIGHT + 2,
-                                         bsx::TxStates::IN_MEMPOOL, bsx::TxStates::PUBLISHED);
+    bsx::SwapInfo spend_sent = save_swap(9, false, released, lock_height, bsx::TxStates::IN_MEMPOOL,
+                                         bsx::TxStates::PUBLISHED);
     munit_assert_int(spend(spend_sent), ==, bsx::ReturnTypes::SUCCESS);
 
     bsx::SwapInfo spend_unknown =
@@ -2337,23 +2338,23 @@ MunitResult test_lock_margins(const MunitParameter params[], void *data)
         return swap_info;
     };
     module.m_settings.m_sc_lock_release_min_margin = 3600;
-    bsx::SwapInfo lock_b_close = save_following(40, TX_HEIGHT + 2);
+    bsx::SwapInfo lock_b_close = save_following(40, lock_height);
     munit_assert_int(send_lock_b(lock_b_close), ==, bsx::ReturnTypes::REMOVE);
     munit_assert_int64(events(lock_b_close, bsx::EventLogTypes::LOCK_TX_B_ABANDONED_LOCK_CLOSE), ==,
                        1);
-    bsx::SwapInfo lock_b_sent = save_following(43, TX_HEIGHT + 2);
+    bsx::SwapInfo lock_b_sent = save_following(43, lock_height);
     save_tx(lock_b_sent.m_swap_id, bsx::TxTypes::B_LOCK, bsx::TxStates::PUBLISHED, 0);
     send_lock_b(lock_b_sent);
     munit_assert_int64(events(lock_b_sent, bsx::EventLogTypes::LOCK_TX_B_ABANDONED_LOCK_CLOSE), ==,
                        0);
-    bsx::SwapInfo lock_b_publishing = save_following(45, TX_HEIGHT + 2);
+    bsx::SwapInfo lock_b_publishing = save_following(45, lock_height);
     save_tx(lock_b_publishing.m_swap_id, bsx::TxTypes::B_LOCK, bsx::TxStates::PUBLISHING, 0);
     munit_assert_int(send_lock_b(lock_b_publishing), ==, bsx::ReturnTypes::REMOVE);
     munit_assert_int64(
         events(lock_b_publishing, bsx::EventLogTypes::LOCK_TX_B_ABANDONED_LOCK_CLOSE), ==, 0);
     munit_assert_true(watchingTx(std::vector<unsigned char>(
         32, (unsigned char)(lock_b_publishing.m_swap_id.back() * 8 + bsx::TxTypes::B_LOCK))));
-    bsx::SwapInfo lock_b_unsent = save_following(44, TX_HEIGHT + 2);
+    bsx::SwapInfo lock_b_unsent = save_following(44, lock_height);
     save_tx(lock_b_unsent.m_swap_id, bsx::TxTypes::B_LOCK, bsx::TxStates::CREATED, 0);
     munit_assert_int(send_lock_b(lock_b_unsent), ==, bsx::ReturnTypes::REMOVE);
     munit_assert_int64(events(lock_b_unsent, bsx::EventLogTypes::LOCK_TX_B_ABANDONED_LOCK_CLOSE),
@@ -2364,7 +2365,7 @@ MunitResult test_lock_margins(const MunitParameter params[], void *data)
     munit_assert_int64(module.lockBMinMargin(*c_i), >=,
                        c_i->m_blocks_confirmed * c_i->targetSpacing());
     munit_assert_int64(module.lockBMinMargin(*c_i), <, lock_value - 15 * 600);
-    bsx::SwapInfo lock_b_clear = save_following(41, TX_HEIGHT + 2);
+    bsx::SwapInfo lock_b_clear = save_following(41, lock_height);
     send_lock_b(lock_b_clear);
     munit_assert_int64(events(lock_b_clear, bsx::EventLogTypes::LOCK_TX_B_ABANDONED_LOCK_CLOSE), ==,
                        0);
@@ -4218,6 +4219,97 @@ MunitResult test_swap_txns_count_confirms(const MunitParameter params[],
     return MUNIT_OK;
 }
 
+MunitResult test_swap_info_refund_times(const MunitParameter params[],
+                                        void *data) NO_THREAD_SAFETY_ANALYSIS
+{
+    auto c_i = module.ci(bsx::Coins::PART);
+    c_i->setVerifyStake(false);
+    anchoredTx(c_i);
+    bsx::BlockIndex *tip = c_i->getBlockIndexAtHeight(TX_HEIGHT);
+    const int64_t anchor_time = tip->getBlockTime();
+    for (int i = 1; i <= 40; i++) {
+        tip = timedChild(c_i, tip, anchor_time + 600 * i);
+    }
+    const int lock_1 = 14400, lock_2 = 7200;
+    // Counted in steps of 512 seconds, rounded up
+    const int64_t seconds_1 = 29 * 512, seconds_2 = 15 * 512;
+    const auto median_below = [&](int blocks) { return anchor_time + 600 * (blocks - 6); };
+
+    const auto info = [&](const std::vector<std::array<int, 3>> &txs,
+                          int state = bsx::SwapStates::SCRIPT_COIN_LOCKED,
+                          int lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_TIME,
+                          bool initiating = true) {
+        static unsigned char id{0x90};
+        bsx::SwapInfo swap_info;
+        swap_info.m_swap_id.assign(28, ++id);
+        swap_info.m_request_id.assign(28, id);
+        swap_info.m_state = state;
+        swap_info.m_initiating = initiating;
+        swap_info.m_participating = !initiating;
+        swap_info.m_coin_from = bsx::Coins::PART;
+        swap_info.m_coin_to = bsx::Coins::LTC;
+        swap_info.m_lock_type = lock_type;
+        swap_info.m_lock_time_1 = lock_1;
+        swap_info.m_lock_time_2 = lock_2;
+        {
+            BSX_SCOPED_LOCK lock(module.m_mtx_db);
+            munit_assert(0 == module.openDB());
+            int64_t rowid;
+            munit_assert(0 == module.saveSwapInfo(rowid, swap_info));
+            for (const auto &[tx_type, tx_state, height] : txs) {
+                bsx::SwapTx stx;
+                stx.m_swap_id = swap_info.m_swap_id;
+                stx.m_coin_type = bsx::Coins::PART;
+                stx.m_tx_type = tx_type;
+                stx.m_state = tx_state;
+                stx.m_block_height = height;
+                stx.m_txid.assign(32, (unsigned char)(id + tx_type));
+                munit_assert(0 == module.saveSwapTx(rowid, stx));
+            }
+            module.closeDB();
+        }
+        nlohmann::json si;
+        munit_assert(0 == module.getSwapInfo(si, swap_info.m_swap_id, false));
+        return si;
+    };
+    const auto expect = [](const nlohmann::json &si, int64_t opens_at, int64_t closes_at) {
+        const std::string opens = si.value("refund_opens_at", "");
+        const std::string closes = si.value("refund_closes_at", "");
+        const std::string expect_opens = opens_at ? bsx::unix_to_iso(opens_at) : "";
+        const std::string expect_closes = closes_at ? bsx::unix_to_iso(closes_at) : "";
+        munit_assert_string_equal(opens.c_str(), expect_opens.c_str());
+        munit_assert_string_equal(closes.c_str(), expect_closes.c_str());
+    };
+    using namespace bsx::TxTypes;
+    using namespace bsx::TxStates;
+    const std::array<int, 3> lock{A_LOCK, CONFIRMED, TX_HEIGHT + 12};
+    const std::array<int, 3> refund{A_LOCK_REFUND, IN_CHAIN, TX_HEIGHT + 38};
+    const int64_t opens_at = median_below(12) + seconds_1;
+
+    expect(info({{A_LOCK, IN_MEMPOOL, -1}}), 0, 0);
+    expect(info({lock}), opens_at, opens_at + seconds_2);
+    expect(info({lock}, bsx::SwapStates::SCRIPT_COIN_LOCKED, bsx::TxLockTypes::SEQUENCE_LOCK_TIME,
+                /* initiating */ false),
+           opens_at, opens_at + seconds_2);
+    expect(info({lock, {A_LOCK_REFUND, IN_MEMPOOL, -1}}), opens_at, opens_at + seconds_2);
+    // The second lock counts from the refund, however late that was mined
+    expect(info({lock, refund}), opens_at, median_below(38) + seconds_2);
+    expect(info({lock, refund, {A_LOCK_REFUND_SPEND, IN_MEMPOOL, -1}}), opens_at,
+           median_below(38) + seconds_2);
+    // A lock mined below the headers kept has no known start
+    expect(info({{A_LOCK, CONFIRMED, TX_HEIGHT - 3}}), 0, 0);
+    expect(info({{A_LOCK, CONFIRMED, TX_HEIGHT - 3}, refund}), 0, median_below(38) + seconds_2);
+
+    expect(info({lock, {A_LOCK_SPEND, IN_CHAIN, TX_HEIGHT + 20}}), 0, 0);
+    expect(info({lock, refund, {A_LOCK_REFUND_SPEND, IN_CHAIN, TX_HEIGHT + 39}}), 0, 0);
+    expect(info({lock, refund, {A_LOCK_REFUND_SWIPE, IN_CHAIN, TX_HEIGHT + 39}}), 0, 0);
+    expect(info({lock}, bsx::SwapStates::FAILED_REFUNDED), 0, 0);
+    expect(
+        info({lock}, bsx::SwapStates::SCRIPT_COIN_LOCKED, bsx::TxLockTypes::SEQUENCE_LOCK_BLOCKS),
+        0, 0);
+    return MUNIT_OK;
+}
+
 MunitResult test_broadcast_lock_never_times_out(const MunitParameter params[],
                                                 void *data) NO_THREAD_SAFETY_ANALYSIS
 {
@@ -4570,7 +4662,9 @@ MunitResult test_refund_handover(const MunitParameter params[],
     anchoredTx(c_i);
     bsx::BlockIndex *tip = c_i->getBlockIndexAtHeight(TX_HEIGHT);
     const uint32_t anchor_time = tip->getBlockTime();
-    for (int i = 1; i <= 20; i++) {
+    // The lowest lock whose median time has all its headers
+    const int lock_height = TX_HEIGHT + 10;
+    for (int i = 1; i <= 24; i++) {
         tip = timedChild(c_i, tip, anchor_time + 600 * i);
     }
     const int64_t clock_offset = module.m_time->m_offset;
@@ -4600,7 +4694,7 @@ MunitResult test_refund_handover(const MunitParameter params[],
         swap_info.m_lock_tx_a_script.assign(40, 0x43);
         bsx::SwapTx lock_a =
             refundTx(swap_info.m_swap_id, bsx::TxTypes::A_LOCK, tag, bsx::TxStates::CONFIRMED);
-        lock_a.m_block_height = TX_HEIGHT + 2;
+        lock_a.m_block_height = lock_height;
         queueAction(swap_info, {lock_a}, bsx::ActionTypes::SEND_REFUND_HANDOVER);
         watchScript(swap_info, watch_type, payTo(tag));
         module.m_sent.clear();
@@ -4696,8 +4790,8 @@ MunitResult test_refund_handover(const MunitParameter params[],
     for (const bool passed : {false, true}) {
         bsx::SwapInfo blocks = save(passed ? 0x8a : 0x8b, true);
         blocks.m_lock_type = bsx::TxLockTypes::SEQUENCE_LOCK_BLOCKS;
-        // Lock tx a is 18 blocks below the tip
-        blocks.m_lock_time_1 = passed ? 18 : 19;
+        // Lock tx a is 14 blocks below the tip
+        blocks.m_lock_time_1 = passed ? 14 : 15;
         {
             BSX_SCOPED_LOCK lock(module.m_mtx_db);
             munit_assert(0 == module.openDB());
@@ -5386,6 +5480,8 @@ static MunitTest tests[] = {
     {(char *)"unsettled_swap_keeps_a_sent_lock", test_unsettled_swap_keeps_a_sent_lock,
      setup_test_confirm, teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"swap_txns_count_confirms", test_swap_txns_count_confirms, setup_test_confirm,
+     teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
+    {(char *)"swap_info_refund_times", test_swap_info_refund_times, setup_test_confirm,
      teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
     {(char *)"broadcast_lock_never_times_out", test_broadcast_lock_never_times_out,
      setup_test_confirm, teardown_test_confirm, MUNIT_TEST_OPTION_NONE, NULL},
